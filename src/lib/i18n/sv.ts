@@ -46,6 +46,7 @@ export const sv = {
     onlyAdminCode: "Bara admin kan byta lagkod",
     ownAccountBelow: "Det gör du för ditt eget konto längre ner",
     noSuchAccount: "Kontot finns inte",
+    accountChanged: "Kontot ändrades just av någon annan. Ladda om sidan och försök igen.",
     makePlayerFirst: "Gör kontot till spelare först",
     accountIsAdmin: "Kontot är admin. Gör det till spelare först.",
     lastAdmin: "Du är enda admin. Gör någon annan till admin först.",

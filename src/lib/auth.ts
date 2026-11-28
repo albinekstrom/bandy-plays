@@ -14,11 +14,19 @@ export async function currentUser(): Promise<{ name: string; role: Role } | null
     const a = await u.account(s.name);
     if (a && a.version === s.version) return { name: s.name, role: a.role };
   }
-  if (DEV_NO_LOGIN) {
-    const a = await u.account(SEED_NAME);
-    if (a) return { name: SEED_NAME, role: a.role };
-  }
+  if (DEV_NO_LOGIN) return devUser();
   return null;
+}
+
+/** Local dev without login: the seed account, else the first admin. null when the file
+    store has no admin yet; then /login is shown instead of bouncing back to /. */
+export async function devUser(): Promise<{ name: string; role: Role } | null> {
+  if (!DEV_NO_LOGIN) return null;
+  const u = await usersReady();
+  const a = await u.account(SEED_NAME);
+  if (a) return { name: SEED_NAME, role: a.role };
+  const admin = (await u.list()).find(x => x.role === "admin");
+  return admin ? { name: admin.name, role: admin.role } : null;
 }
 
 export async function isAdmin() {

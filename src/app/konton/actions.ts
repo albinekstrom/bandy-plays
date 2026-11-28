@@ -3,7 +3,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
 import { usersReady, hashPassword, checkPassword, NAME_RE, type Role } from "@/lib/users";
-import { passwordProblem, MAX_PASSWORD } from "@/lib/password";
+import { passwordProblem } from "@/lib/password";
 import { MIN_TEAM_CODE } from "@/lib/teamcode";
 import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
@@ -23,23 +23,27 @@ function newPassword(form: FormData, name: string, t: Dict): { pass: string } | 
 }
 
 
-/** Is `given` my current password? Rate-limited per account; null when it is. */
-async function wrongPassword(me: string, given: string, t: Dict): Promise<string | null> {
+/** Is `given` my current password? Rate-limited per account. The session version read
+    with the hash it was checked against, so the change that follows is made only if
+    nothing (a reset, "log out everywhere") happened in between. Any length is checked:
+    older passwords may be longer than today's limit. */
+async function currentPassword(me: string, given: string, t: Dict): Promise<{ version: number } | { msg: string }> {
   const key = "pw:name:" + me;
   const g = await gate([{ key, limit: LIMITS.name }]);
-  if (g.wait) return t.errors.tooMany;
-  const hash = (await (await usersReady()).credentials(me))?.hash;
-  if (!hash || given.length > MAX_PASSWORD || !(await checkPassword(given, hash))) {
+  if (g.wait) return { msg: t.errors.tooMany };
+  const cred = await (await usersReady()).credentials(me);
+  if (!cred || !(await checkPassword(given, cred.hash))) {
     // gate() already counted it
     await new Promise(r => setTimeout(r, 600));
-    return t.errors.wrongCurrentPassword;
+    return { msg: t.errors.wrongCurrentPassword };
   }
   await g.passed([key]);
-  return null;
+  return { version: cred.version };
 }
 
-/** An admin may reset or remove a player who is not himself (admins are made players first). */
-async function playerToManage(form: FormData, t: Dict): Promise<{ name: string } | { msg: string }> {
+/** An admin may reset or remove a player who is not himself (admins are made players first).
+    The version and role seen here are checked again by the write itself. */
+async function playerToManage(form: FormData, t: Dict): Promise<{ name: string; version: number } | { msg: string }> {
   const me = await currentUser();
   if (me?.role !== "admin") return { msg: t.errors.onlyAdmin };
   const name = String(form.get("name") ?? "");
@@ -47,7 +51,7 @@ async function playerToManage(form: FormData, t: Dict): Promise<{ name: string }
   const a = await (await usersReady()).account(name);
   if (!a) return { msg: t.errors.noSuchAccount };
   if (a.role !== "player") return { msg: t.errors.makePlayerFirst };
-  return { name };
+  return { name, version: a.version };
 }
 
 export async function addUser(_prev: Result, form: FormData): Promise<Result> {
@@ -68,14 +72,15 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   const t = await getT();
   const me = (await currentUser())?.name;
   if (!me) return notLoggedIn(t);
-  const wrong = await wrongPassword(me, String(form.get("old") ?? ""), t);
-  if (wrong) return { ok: false, msg: wrong };
+  const cur = await currentPassword(me, String(form.get("old") ?? ""), t);
+  if ("msg" in cur) return { ok: false, msg: cur.msg };
   const pw = newPassword(form, me, t);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
-  // ends every other session; this browser gets a cookie for the version this very update wrote
-  const version = await (await usersReady()).setHash(me, await hashPassword(pw.pass));
-  if (version == null) return notLoggedIn(t);
-  await startSession(me, version);
+  // only over the version whose password was just checked: a reset or "log out everywhere"
+  // in between wins. Ends every other session; this browser gets the version written here.
+  const r = await (await usersReady()).setHash(me, await hashPassword(pw.pass), { version: cur.version });
+  if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
+  await startSession(me, r.version);
   return { ok: true, msg: t.accounts.changed };
 }
 
@@ -86,7 +91,9 @@ export async function resetPassword(_prev: Result, form: FormData): Promise<Resu
   if ("msg" in who) return { ok: false, msg: who.msg };
   const pw = newPassword(form, who.name, t);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
-  await (await usersReady()).setHash(who.name, await hashPassword(pw.pass));
+  // only if he is still the same player (not promoted, not changed) when it is written
+  const r = await (await usersReady()).setHash(who.name, await hashPassword(pw.pass), { version: who.version, role: "player" });
+  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : t.errors.accountChanged };
   await forgetName(who.name); // a locked-out player can log in with the new password at once
   return { ok: true, msg: t.accounts.passwordReset(who.name.toUpperCase()) };
 }
@@ -96,8 +103,8 @@ export async function removeUser(_prev: Result, form: FormData): Promise<Result>
   const t = await getT();
   const who = await playerToManage(form, t);
   if ("msg" in who) return { ok: false, msg: who.msg };
-  const r = await (await usersReady()).remove(who.name);
-  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : t.errors.accountIsAdmin };
+  const r = await (await usersReady()).remove(who.name, { version: who.version, role: "player" });
+  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.accountIsAdmin };
   await forgetName(who.name);
   revalidatePath("/konton");
   return { ok: true, msg: t.accounts.removed(who.name.toUpperCase()) };
@@ -111,10 +118,10 @@ export async function removeMyAccount(_prev: Result, form: FormData): Promise<Re
   const u = await usersReady();
   // a quick answer before asking for the password; the store enforces it atomically below
   if (me.role === "admin" && (await u.list()).filter(x => x.role === "admin").length <= 1) return { ok: false, msg: t.errors.lastAdmin };
-  const wrong = await wrongPassword(me.name, String(form.get("old") ?? ""), t);
-  if (wrong) return { ok: false, msg: wrong };
-  const r = await u.remove(me.name);
-  if (!r.ok) return { ok: false, msg: r.why === "last-admin" ? t.errors.lastAdmin : t.errors.noSuchAccount };
+  const cur = await currentPassword(me.name, String(form.get("old") ?? ""), t);
+  if ("msg" in cur) return { ok: false, msg: cur.msg };
+  const r = await u.remove(me.name, { version: cur.version });
+  if (!r.ok) return { ok: false, msg: r.why === "last-admin" ? t.errors.lastAdmin : r.why === "changed" ? t.errors.accountChanged : t.errors.noSuchAccount };
   await forgetName(me.name);
   await endSession();
   redirect("/login");
