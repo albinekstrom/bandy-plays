@@ -29,11 +29,11 @@ async function wrongPassword(me: string, given: string): Promise<string | null> 
   if (g.wait) return TOO_MANY;
   const hash = (await (await usersReady()).credentials(me))?.hash;
   if (!hash || given.length > MAX_PASSWORD || !(await checkPassword(given, hash))) {
-    await g.fail();
+    // gate() already counted it
     await new Promise(r => setTimeout(r, 600));
     return "Nuvarande lösenord stämmer inte";
   }
-  await g.clear([key]);
+  await g.passed([key]);
   return null;
 }
 

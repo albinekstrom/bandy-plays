@@ -19,8 +19,8 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   if (g.wait) { await slow(); return TOO_MANY; }
   const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
   const ok = pass.length <= MAX_PASSWORD && await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
-  if (!cred || !ok) { await g.fail(); await slow(); return "Fel namn eller lösenord"; }
-  await g.clear([nameKey]); // the IP count stays: one good login must not reset a guessing run
+  if (!cred || !ok) { await slow(); return "Fel namn eller lösenord"; } // gate() already counted it
+  await g.passed([nameKey]); // the IP keeps its failures: one good login must not reset a guessing run
   // the version read with the hash we checked: a password changed meanwhile makes this cookie stale
   await startSession(name, cred.version);
   redirect("/");
@@ -35,7 +35,8 @@ export async function register(_prev: string | null, form: FormData): Promise<st
   // codes are shown in capitals, so "k7m4qx9p" counts too; older codes keep their exact case
   const given = String(form.get("code") ?? "").trim();
   const codeOk = !!code && ((await checkPassword(given, code)) || (given !== given.toUpperCase() && await checkPassword(given.toUpperCase(), code)));
-  if (!codeOk) { await g.fail(); await slow(); return "Fel lagkod"; }
+  if (!codeOk) { await slow(); return "Fel lagkod"; } // gate() already counted it
+  await g.passed([]);
   const name = String(form.get("name") ?? "").trim().toLowerCase();
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
   if (!NAME_RE.test(name)) return "Namnet ska vara 2–20 bokstäver (A–Ö), inga mellanslag eller siffror";
