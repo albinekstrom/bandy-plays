@@ -17,11 +17,12 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const nameKey = "login:name:" + (NAME_RE.test(name) ? name : "?");
   const g = await gate([{ key: "login:ip:" + await clientKey(), limit: LIMITS.ip }, { key: nameKey, limit: LIMITS.name }]);
   if (g.wait) { await slow(); return TOO_MANY; }
-  const hash = NAME_RE.test(name) ? await u.hash(name) : null;
-  const ok = pass.length <= MAX_PASSWORD && await checkPassword(pass, hash ?? DUMMY_HASH);
-  if (!hash || !ok) { await g.fail(); await slow(); return "Fel namn eller lösenord"; }
+  const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
+  const ok = pass.length <= MAX_PASSWORD && await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
+  if (!cred || !ok) { await g.fail(); await slow(); return "Fel namn eller lösenord"; }
   await g.clear([nameKey]); // the IP count stays: one good login must not reset a guessing run
-  await startSession(name);
+  // the version read with the hash we checked: a password changed meanwhile makes this cookie stale
+  await startSession(name, cred.version);
   redirect("/");
 }
 
@@ -41,8 +42,9 @@ export async function register(_prev: string | null, form: FormData): Promise<st
   const bad = passwordProblem(pass, name);
   if (bad) return bad;
   if (pass !== pass2) return "Lösenorden är inte lika";
-  if (!(await u.add(name, await hashPassword(pass), "player"))) return "Namnet är upptaget";
-  await startSession(name);
+  const version = await u.add(name, await hashPassword(pass), "player");
+  if (version == null) return "Namnet är upptaget";
+  await startSession(name, version);
   redirect("/");
 }
 

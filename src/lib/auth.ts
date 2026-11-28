@@ -25,11 +25,10 @@ export async function isAdmin() {
   return (await currentUser())?.role === "admin";
 }
 
-/** Set the session cookie for `name` at his current session version (server actions only). */
-export async function startSession(name: string, version?: number) {
-  const v = version ?? (await (await usersReady()).account(name))?.version;
-  if (v == null) return;
-  (await cookies()).set(COOKIE, await makeToken(name, v), COOKIE_OPTIONS);
+/** Set the session cookie for `name` at `version`, which must come from the same read or
+    write that checked or changed his password (server actions only). */
+export async function startSession(name: string, version: number) {
+  (await cookies()).set(COOKIE, await makeToken(name, version), COOKIE_OPTIONS);
 }
 
 export async function endSession() {

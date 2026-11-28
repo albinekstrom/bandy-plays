@@ -32,21 +32,30 @@ export const ROLE_NAMES: Record<Role, string> = { admin: "Admin", player: "Spela
    like cookies from before versions. */
 const firstVersion = () => randomBytes(4).readUInt32BE() >>> 2;
 
+/** Outcome of a change that must leave at least one admin. */
+export type Guarded = { ok: true; version: number } | { ok: false; why: "missing" | "last-admin" };
+// serialises role changes and removals in Postgres, so two of them can't each see "2 admins"
+const ADMIN_LOCK = 7_331_001;
+
 interface UserStore {
   count(): Promise<number>;
   list(): Promise<{ name: string; role: Role }[]>;
-  hash(name: string): Promise<string | null>;
+  /** Password hash and session version from one read, so a cookie is issued for
+      exactly the version whose password was checked. */
+  credentials(name: string): Promise<{ hash: string; version: number } | null>;
   /** Role and session version, or null if there is no such account. */
   account(name: string): Promise<{ role: Role; version: number } | null>;
-  setRole(name: string, role: Role): Promise<void>;
-  /** false if the name is taken */
-  add(name: string, hash: string, role: Role): Promise<boolean>;
+  /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
+  setRole(name: string, role: Role): Promise<Guarded>;
+  /** The new account's session version, or null if the name is taken. */
+  add(name: string, hash: string, role: Role): Promise<number | null>;
   /** New password; also ends all sessions. The new session version, or null. */
   setHash(name: string, hash: string): Promise<number | null>;
   /** Ends all sessions of `name`. The new session version, or null. */
   bump(name: string): Promise<number | null>;
-  /** Deletes the account (name, password hash, role: all we store about a person). */
-  remove(name: string): Promise<boolean>;
+  /** Deletes the account (name, password hash, role: all we store about a person).
+      Refused atomically if it is the last admin. */
+  remove(name: string): Promise<Guarded>;
   /** The team code people need to create their own account (hashed). */
   teamCode(): Promise<string | null>;
   setTeamCode(hash: string): Promise<void>;
@@ -62,22 +71,28 @@ const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
 const fileStore: UserStore = {
   async count() { return (await readAll()).length; },
   async list() { return (await readAll()).map(u => ({ name: u.name, role: u.role ?? "player" as Role })).sort((a, b) => a.name.localeCompare(b.name)); },
-  async hash(name) { return (await readAll()).find(u => u.name === name)?.hash ?? null; },
+  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0 } : null; },
   async account(name) { const u = (await readAll()).find(x => x.name === name); return u ? { role: u.role ?? "player", version: u.ver ?? 0 } : null; },
   async setRole(name, role) {
     return locked(FILE, async () => {
       const all = await readAll();
       const u = all.find(x => x.name === name);
-      if (u) { u.role = role; await writeAll(all); }
+      if (!u) return { ok: false, why: "missing" };
+      if ((u.role ?? "player") === role) return { ok: true, version: u.ver ?? 0 };
+      if (role !== "admin" && !all.some(x => x.role === "admin" && x.name !== name)) return { ok: false, why: "last-admin" };
+      u.role = role; u.ver = (u.ver ?? 0) + 1;
+      await writeAll(all);
+      return { ok: true, version: u.ver };
     });
   },
   async add(name, hash, role) {
     return locked(FILE, async () => {
       const all = await readAll();
-      if (all.some(u => u.name === name)) return false;
-      all.push({ name, hash, role, ver: firstVersion() });
+      if (all.some(u => u.name === name)) return null;
+      const ver = firstVersion();
+      all.push({ name, hash, role, ver });
       await writeAll(all);
-      return true;
+      return ver;
     });
   },
   async setHash(name, hash) {
@@ -103,10 +118,11 @@ const fileStore: UserStore = {
   async remove(name) {
     return locked(FILE, async () => {
       const all = await readAll();
-      const rest = all.filter(x => x.name !== name);
-      if (rest.length === all.length) return false;
-      await writeAll(rest);
-      return true;
+      const u = all.find(x => x.name === name);
+      if (!u) return { ok: false, why: "missing" };
+      if (u.role === "admin" && !all.some(x => x.role === "admin" && x.name !== name)) return { ok: false, why: "last-admin" };
+      await writeAll(all.filter(x => x.name !== name));
+      return { ok: true, version: u.ver ?? 0 };
     });
   },
   async teamCode() { return (await readSettings()).teamCode ?? null; },
@@ -136,16 +152,34 @@ function neonStore(url: string): UserStore {
   return {
     async count() { await init(); return Number(((await sql`SELECT count(*)::int AS n FROM users`) as { n: number }[])[0].n); },
     async list() { await init(); return (await sql`SELECT name, role FROM users ORDER BY name`) as { name: string; role: Role }[]; },
-    async hash(name) { await init(); return ((await sql`SELECT hash FROM users WHERE name = ${name}`) as { hash: string }[])[0]?.hash ?? null; },
+    async credentials(name) {
+      await init();
+      const r = ((await sql`SELECT hash, session_version FROM users WHERE name = ${name}`) as { hash: string; session_version: number }[])[0];
+      return r ? { hash: r.hash, version: r.session_version } : null;
+    },
     async account(name) {
       await init();
       const r = ((await sql`SELECT role, session_version FROM users WHERE name = ${name}`) as { role: Role; session_version: number }[])[0];
       return r ? { role: r.role, version: r.session_version } : null;
     },
-    async setRole(name, role) { await init(); await sql`UPDATE users SET role = ${role} WHERE name = ${name}`; },
+    async setRole(name, role) {
+      await init();
+      // one transaction behind a lock: the admin count is read after any other change has committed
+      const [, rows] = await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(${ADMIN_LOCK})`,
+        sql`UPDATE users SET role = ${role}, session_version = session_version + 1
+            WHERE name = ${name} AND role <> ${role}
+              AND (${role} = 'admin' OR EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND name <> ${name}))
+            RETURNING session_version`,
+      ]) as [unknown, { session_version: number }[]];
+      if (rows[0]) return { ok: true, version: rows[0].session_version };
+      const a = await this.account(name);
+      if (!a) return { ok: false, why: "missing" };
+      return a.role === role ? { ok: true, version: a.version } : { ok: false, why: "last-admin" };
+    },
     async add(name, hash, role) {
       await init();
-      return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING name`) as unknown[]).length > 0;
+      return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
     },
     async setHash(name, hash) {
       await init();
@@ -155,7 +189,17 @@ function neonStore(url: string): UserStore {
       await init();
       return ((await sql`UPDATE users SET session_version = session_version + 1 WHERE name = ${name} RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
     },
-    async remove(name) { await init(); return ((await sql`DELETE FROM users WHERE name = ${name} RETURNING name`) as unknown[]).length > 0; },
+    async remove(name) {
+      await init();
+      const [, rows] = await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(${ADMIN_LOCK})`,
+        sql`DELETE FROM users WHERE name = ${name}
+              AND (role <> 'admin' OR EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND name <> ${name}))
+            RETURNING session_version`,
+      ]) as [unknown, { session_version: number }[]];
+      if (rows[0]) return { ok: true, version: rows[0].session_version };
+      return (await this.account(name)) ? { ok: false, why: "last-admin" } : { ok: false, why: "missing" };
+    },
     async teamCode() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_code'`) as { value: string }[])[0]?.value ?? null; },
     async setTeamCode(hash) {
       await init();

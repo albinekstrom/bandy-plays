@@ -20,12 +20,14 @@ function newPassword(form: FormData, name: string): { pass: string } | { msg: st
   return { pass };
 }
 
+const LAST_ADMIN = "Du är enda admin. Gör någon annan till admin först.";
+
 /** Is `given` my current password? Rate-limited per account; null when it is. */
 async function wrongPassword(me: string, given: string): Promise<string | null> {
   const key = "pw:name:" + me;
   const g = await gate([{ key, limit: LIMITS.name }]);
   if (g.wait) return TOO_MANY;
-  const hash = await (await usersReady()).hash(me);
+  const hash = (await (await usersReady()).credentials(me))?.hash;
   if (!hash || given.length > MAX_PASSWORD || !(await checkPassword(given, hash))) {
     await g.fail();
     await new Promise(r => setTimeout(r, 600));
@@ -55,7 +57,7 @@ export async function addUser(_prev: Result, form: FormData): Promise<Result> {
   if (!NAME_RE.test(name)) return { ok: false, msg: "Namnet ska vara 2–20 bokstäver (A–Ö), inga mellanslag eller siffror" };
   const pw = newPassword(form, name);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
-  if (!(await u.add(name, await hashPassword(pw.pass), role))) return { ok: false, msg: "Namnet är upptaget" };
+  if ((await u.add(name, await hashPassword(pw.pass), role)) == null) return { ok: false, msg: "Namnet är upptaget" };
   revalidatePath("/konton");
   return { ok: true, msg: `Kontot ${name.toUpperCase()} är skapat` };
 }
@@ -67,8 +69,10 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   if (wrong) return { ok: false, msg: wrong };
   const pw = newPassword(form, me);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
-  // ends every other session; this browser gets a fresh cookie and stays logged in
-  await startSession(me, (await (await usersReady()).setHash(me, await hashPassword(pw.pass))) ?? undefined);
+  // ends every other session; this browser gets a cookie for the version this very update wrote
+  const version = await (await usersReady()).setHash(me, await hashPassword(pw.pass));
+  if (version == null) return NOT_LOGGED_IN;
+  await startSession(me, version);
   return { ok: true, msg: "Lösenordet är bytt. Du är utloggad på alla andra enheter." };
 }
 
@@ -87,7 +91,8 @@ export async function resetPassword(_prev: Result, form: FormData): Promise<Resu
 export async function removeUser(_prev: Result, form: FormData): Promise<Result> {
   const who = await playerToManage(form);
   if ("msg" in who) return { ok: false, msg: who.msg };
-  await (await usersReady()).remove(who.name);
+  const r = await (await usersReady()).remove(who.name);
+  if (!r.ok) return { ok: false, msg: r.why === "missing" ? "Kontot finns inte" : "Kontot är admin. Gör det till spelare först." };
   await forgetName(who.name);
   revalidatePath("/konton");
   return { ok: true, msg: `Kontot ${who.name.toUpperCase()} är borttaget` };
@@ -98,12 +103,12 @@ export async function removeMyAccount(_prev: Result, form: FormData): Promise<Re
   const me = await currentUser();
   if (!me) return NOT_LOGGED_IN;
   const u = await usersReady();
-  if (me.role === "admin" && (await u.list()).filter(x => x.role === "admin").length <= 1) {
-    return { ok: false, msg: "Du är enda admin. Gör någon annan till admin först." };
-  }
+  // a quick answer before asking for the password; the store enforces it atomically below
+  if (me.role === "admin" && (await u.list()).filter(x => x.role === "admin").length <= 1) return { ok: false, msg: LAST_ADMIN };
   const wrong = await wrongPassword(me.name, String(form.get("old") ?? ""));
   if (wrong) return { ok: false, msg: wrong };
-  await u.remove(me.name);
+  const r = await u.remove(me.name);
+  if (!r.ok) return { ok: false, msg: r.why === "last-admin" ? LAST_ADMIN : "Kontot finns inte" };
   await forgetName(me.name);
   await endSession();
   redirect("/login");
@@ -124,14 +129,9 @@ export async function setUserRole(form: FormData) {
   const me = await currentUser();
   if (me?.role !== "admin") return;
   const name = String(form.get("name") ?? ""), role: Role = form.get("role") === "admin" ? "admin" : "player";
-  const u = await usersReady();
-  const all = await u.list();
-  if (!all.some(x => x.name === name)) return;
-  if (role === "player" && all.filter(x => x.role === "admin" && x.name !== name).length === 0) return;
-  await u.setRole(name, role);
-  // a new role starts new sessions (the role itself counts at once anyway)
-  const v = await u.bump(name);
-  if (name === me.name && v != null) await startSession(name, v);
+  // the store refuses (atomically) to demote the last admin; a new role also starts new sessions
+  const r = await (await usersReady()).setRole(name, role);
+  if (r.ok && name === me.name) await startSession(name, r.version);
   revalidatePath("/konton");
 }
 
