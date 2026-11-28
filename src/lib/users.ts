@@ -64,6 +64,9 @@ interface UserStore {
   /** The team code people need to create their own account (hashed). */
   teamCode(): Promise<string | null>;
   setTeamCode(hash: string): Promise<void>;
+  /** The team's lineup as JSON (see lineup.ts), or null before anyone has saved one. */
+  lineup(): Promise<string | null>;
+  setLineup(json: string): Promise<void>;
 }
 
 const FILE = join(process.cwd(), ".data", "users.json");
@@ -137,6 +140,14 @@ const fileStore: UserStore = {
     return locked(SETTINGS, async () => {
       const s = await readSettings();
       s.teamCode = hash;
+      await writeJson(SETTINGS, s);
+    });
+  },
+  async lineup() { return (await readSettings()).lineup ?? null; },
+  async setLineup(json) {
+    return locked(SETTINGS, async () => {
+      const s = await readSettings();
+      s.lineup = json;
       await writeJson(SETTINGS, s);
     });
   },
@@ -222,6 +233,11 @@ function neonStore(url: string): UserStore {
     async setTeamCode(hash) {
       await init();
       await sql`INSERT INTO settings (key, value) VALUES ('team_code', ${hash}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    },
+    async lineup() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'lineup'`) as { value: string }[])[0]?.value ?? null; },
+    async setLineup(json) {
+      await init();
+      await sql`INSERT INTO settings (key, value) VALUES ('lineup', ${json}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     },
   };
 }
