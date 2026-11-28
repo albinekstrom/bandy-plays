@@ -44,7 +44,9 @@ test("saving keeps tags and unknown fields", async () => {
   assert.equal((got as unknown as Record<string, unknown>).future, 7);
 });
 
-test("two simultaneous saves from the same rev: one wins, one conflicts, the winner is stored", async () => {
+// File store only: this exercises the in-process lock in the file store. The Postgres
+// path (a conditional UPDATE ... WHERE revision = rev) is not covered by these tests.
+test("file store: two simultaneous saves from the same rev: one wins, one conflicts, the winner is stored", async () => {
   const s = store();
   const play = await s.create("Race", newPlayData());
   const [x, y] = await Promise.all([
