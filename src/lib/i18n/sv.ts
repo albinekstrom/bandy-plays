@@ -362,7 +362,7 @@ export const sv = {
     ours: "Egna",
     opponents: "Motståndare",
     autoPlace: "Placera övriga automatiskt",
-    autoNote: "Spelare utan egna pilar följer bollen i alla steg. Går att ångra och justera för hand.",
+    autoNote: "Spelare som inte deltar i ritade åkningar eller passningar förskjuter sig från sina startpositioner och håller lagets form. Går att ångra och justera för hand.",
     stepsNav: "Steg",
     stepAriaN: (n: number, pass: "lob" | "pass" | null) => `Steg ${n}${pass ? `, sedan ${pass === "lob" ? "lyra" : "passning"}` : ""}`,
     lobTitle: "Lyra",

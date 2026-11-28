@@ -358,7 +358,7 @@ export const en: Dict = {
     ours: "Ours",
     opponents: "Opponents",
     autoPlace: "Place the others automatically",
-    autoNote: "Players without arrows of their own follow the ball in every step. You can undo this and adjust by hand.",
+    autoNote: "Players who take no part in the drawn runs or passes shift from their starting spots and keep the team's shape. You can undo this and adjust by hand.",
     stepsNav: "Steps",
     stepAriaN: (n: number, pass: "lob" | "pass" | null) => `Step ${n}${pass ? `, then ${pass === "lob" ? "lob" : "pass"}` : ""}`,
     lobTitle: "Lob",
