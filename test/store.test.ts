@@ -43,3 +43,20 @@ test("saving keeps tags and unknown fields", async () => {
   assert.deepEqual(got?.tags, ["a"]);
   assert.equal((got as unknown as Record<string, unknown>).future, 7);
 });
+
+test("two simultaneous saves from the same rev: one wins, one conflicts, the winner is stored", async () => {
+  const s = store();
+  const play = await s.create("Race", newPlayData());
+  const [x, y] = await Promise.all([
+    s.update(play.id, "A", newPlayData(), 0),
+    s.update(play.id, "B", newPlayData(), 0),
+  ]);
+  const results: unknown[] = [x, y];
+  assert.equal(results.filter(r => r === "conflict").length, 1);
+  const winner = results.find(r => r !== "conflict") as Awaited<ReturnType<typeof s.get>>;
+  assert.ok(winner);
+  const got = await s.get(play.id);
+  assert.equal(got?.revision, 1);
+  assert.equal(got?.name, winner.name);
+  assert.deepEqual(got?.steps, winner.steps);
+});

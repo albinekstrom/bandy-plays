@@ -46,12 +46,21 @@ test("nobody teleports: positions move at most skating speed between frames", ()
   }
 });
 
-test("a run takes length / SKATE seconds and the step lasts at least 0.8 s", () => {
-  const { a, b, runner } = twoSteps();
+test("a run covers the drawn distance in distance / SKATE seconds; the step lasts at least 0.8 s", () => {
+  const { a, b, runner, end } = twoSteps();
+  const start = a.pos[runner];
+  const d = dist([start.x, start.y], end);
+  const dur = d / SKATE;
   const pl = plan(a, b);
-  near(pl.movers[runner].dur, pl.movers[runner].len / SKATE, 1e-9);
   assert.ok(pl.T >= 0.8);
-  assert.ok(pl.T >= pl.movers[runner].dur);
+  assert.ok(pl.T >= dur);
+  // halfway through the time he is halfway along (the easing is symmetric)
+  const mid = frameAt(pl, dur / 2).pos[runner];
+  near(mid.x, (start.x + end[0]) / 2, 0.3); near(mid.y, (start.y + end[1]) / 2, 0.3);
+  // just before the run is done he is not there yet; when it is done he is
+  assert.ok(dist([frameAt(pl, dur * 0.8).pos[runner].x, frameAt(pl, dur * 0.8).pos[runner].y], end) > 0.5);
+  const done = frameAt(pl, dur + 0.01).pos[runner];
+  near(done.x, end[0], 0.1); near(done.y, end[1], 0.1);
 });
 
 test("a holder keeps the ball in front of him while it is not passed", () => {
