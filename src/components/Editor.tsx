@@ -1,7 +1,8 @@
 "use client";
 /* The play editor: draw on the rink step by step, then play it back.
    Play mode also has branch choices, a quiz, passing lanes and the 3D view;
-   readOnly (a shared link) is play mode only, without saving. */
+   readOnly (a shared link, a player, or a play for a sport this version doesn't know)
+   is play mode only, without saving. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { pollWhileVisible } from "@/lib/poll";
@@ -10,7 +11,7 @@ import { dataOf } from "@/lib/schema";
 import dynamic from "next/dynamic";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Arrow, ArrowKind, Play, PlayData, Pt, Step } from "@/lib/types";
-import { positionCode, positionName, sportById, sportOf, zoneOf } from "@/lib/sports";
+import { knownSport, positionCode, positionName, sportById, sportOf, zoneOf } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
 import Rich from "./Rich";
 import { clamp, dist, fitStroke, heading, pathD, spline } from "@/lib/geom";
@@ -49,7 +50,7 @@ interface Quiz {
   feedback: { ok: boolean; tapped: string; right: string[] } | null;
 }
 
-export default function Editor({ initial, readOnly = false, shared = false, role, present = false }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false }: {
   initial: Play;
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -57,6 +58,9 @@ export default function Editor({ initial, readOnly = false, shared = false, role
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
 }) {
   const t = useT();
+  // a play from a newer version (unknown sport): watch only, never write to it
+  const unknownSport = !knownSport(initial);
+  const readOnly = readOnlyProp || unknownSport;
   const [name, setName] = useState(initial.name);
   // all of the play's data, fields this version doesn't know included, so saving never drops them
   const [data, setData] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
@@ -871,6 +875,9 @@ export default function Editor({ initial, readOnly = false, shared = false, role
           </div>
         )}
       </header>
+      {unknownSport && (
+        <p className="sport-unknown" role="note">{t.editor.unknownSport}</p>
+      )}
 
       <figure className="rink">
         <svg

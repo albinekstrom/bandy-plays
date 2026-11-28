@@ -30,8 +30,8 @@ Personuppgiftsansvarig godkänner följande underbiträden:
 
 | Underbiträde | Tjänst | Plats |
 |---|---|---|
-| Neon, Inc. | databas (Postgres) | EU, Frankfurt |
-| Vercel Inc. | hosting | EU, Frankfurt (funktioner), global CDN för statiska filer |
+| Neon, Inc. | databas (Postgres) | EU (region att bekräfta: [region]) |
+| Vercel Inc. | hosting | EU (region att bekräfta: [region]) för funktioner, global CDN för statiska filer; amerikanskt bolag, överföring enligt DPF/SCC [bekräfta] |
 
 Personuppgiftsbiträdet ska underrätta Personuppgiftsansvarig om planerade byten eller tillägg av underbiträden minst [30] dagar i förväg, så att Personuppgiftsansvarig kan invända. Underbiträden ska omfattas av motsvarande skyldigheter som i detta avtal.
 

@@ -4,7 +4,7 @@ import { SCHEMA_VERSION, upgrade, parsePlayData, dataOf } from "../src/lib/schem
 import { newPlayData } from "../src/lib/play";
 import { bandy } from "../src/lib/sports";
 
-const ZONE_MIN = bandy.zone!.min, ZONE_MAX = bandy.zone!.max;
+const { min: ZONE_MIN, max: ZONE_MAX } = bandy.zone!;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const fresh = (): any => JSON.parse(JSON.stringify(newPlayData()));

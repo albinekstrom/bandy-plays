@@ -30,11 +30,11 @@ async function wrongPassword(me: string, given: string, t: Dict): Promise<string
   if (g.wait) return t.errors.tooMany;
   const hash = (await (await usersReady()).credentials(me))?.hash;
   if (!hash || given.length > MAX_PASSWORD || !(await checkPassword(given, hash))) {
-    await g.fail();
+    // gate() already counted it
     await new Promise(r => setTimeout(r, 600));
     return t.errors.wrongCurrentPassword;
   }
-  await g.clear([key]);
+  await g.passed([key]);
   return null;
 }
 

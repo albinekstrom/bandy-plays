@@ -4,13 +4,13 @@ What the app logs, and what the owner switches on. Vercel's alert features depen
 
 ## What the code logs (already in place)
 
-Server-side, in `src/app/api/plays/[id]/route.ts`, one `console.error` line per event. Each carries a stable code, the play id and a request id (the `x-vercel-id` header, or a random UUID). Play content, names, passwords and raw database error messages are never logged; for unexpected errors only the error class name is logged.
+Server-side, in `src/app/api/plays/[id]/route.ts`, one log line per event: `console.error` for `PLAY_SAVE_FAILED` and `PLAY_SAVE_REJECTED`, `console.warn` for `PLAY_SAVE_CONFLICT`. Each carries a stable code, the play id and a request id (the `x-vercel-id` header, or a random UUID). Play content, names, passwords and raw database error messages are never logged; for unexpected errors only the error class name is logged.
 
 | Code | Meaning |
 |---|---|
 | `PLAY_SAVE_FAILED` | the database or store threw while saving; the API answers 500 |
 | `PLAY_SAVE_REJECTED` | the save body did not pass validation (400) |
-| `PLAY_SAVE_CONFLICT` | someone saved a newer revision first (409; not an error as such, but a spike means trouble) |
+| `PLAY_SAVE_CONFLICT` | someone saved a newer revision first (409, logged as a warning: normal now and then with two tabs open; a spike means trouble) |
 
 Find them in Vercel: Project > Logs, search for the code (for example `PLAY_SAVE_FAILED`). The request id lets you match a line to a specific request.
 

@@ -16,6 +16,11 @@ export const sportById = (id: unknown): Sport =>
 
 export const sportOf = (d: Pick<PlayData, "sport">): Sport => sportById(d.sport);
 
+/** False for a play made for a sport this version doesn't know (a newer app wrote it).
+    Such a play is shown as bandy but opened read-only, so nothing is saved over it. */
+export const knownSport = (d: Pick<PlayData, "sport">) =>
+  d.sport === undefined || (typeof d.sport === "string" && Object.hasOwn(SPORTS, d.sport));
+
 /** The texts a sport needs from the dictionary (`sports.<id>` in src/lib/i18n). */
 export interface SportText {
   name: string;
