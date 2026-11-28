@@ -13,6 +13,9 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/plays/[id]">) {
   return play ? NextResponse.json(play) : NextResponse.json({ error: "not found" }, { status: 404 });
 }
 
+/** Request id for correlating log lines: Vercel's if present, else a random one. */
+const requestId = (req: Request) => req.headers.get("x-vercel-id") ?? crypto.randomUUID();
+
 export async function PUT(req: Request, ctx: RouteContext<"/api/plays/[id]">) {
   const foreign = foreignOrigin(req);
   if (foreign) return foreign;
@@ -21,11 +24,26 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/plays/[id]">) {
   const name = typeof body?.name === "string" ? body.name.trim().slice(0, 80) || "Namnlöst" : null;
   // everything but the name and request fields is play data, fields this version doesn't know included
   const parsed = body && parsePlayData(dataOf(body));
-  if (!name || !parsed) return NextResponse.json({ error: "bad request" }, { status: 400 });
+  const { id } = await ctx.params;
+  if (!name || !parsed) {
+    console.error("[plays:save] PLAY_SAVE_REJECTED", { id, requestId: requestId(req) }); // never log the body: it is play content
+    return NextResponse.json({ error: "bad request" }, { status: 400 });
+  }
   // rev: the revision the editor built on. Tabs from before revisions don't send it and simply save.
   const rev = Number.isInteger(body.rev) ? (body.rev as number) : undefined;
-  const play = await store().update((await ctx.params).id, name, upgrade({ ...parsed, variants: parsed.variants ?? [] }), rev);
-  if (play === "conflict") return NextResponse.json({ error: "conflict" }, { status: 409 });
+  let play;
+  try {
+    play = await store().update(id, name, upgrade({ ...parsed, variants: parsed.variants ?? [] }), rev);
+  } catch (err) {
+    // stable code and error class only: raw driver messages can contain data
+    console.error("[plays:save] PLAY_SAVE_FAILED", { id, requestId: requestId(req), errorClass: err instanceof Error ? err.constructor.name : "unknown" });
+    return NextResponse.json({ error: "save failed" }, { status: 500 });
+  }
+  if (play === "conflict") {
+    // a warning, not an error: with two tabs open a 409 is normal now and then
+    console.warn("[plays:conflict] PLAY_SAVE_CONFLICT", { id, requestId: requestId(req), rev });
+    return NextResponse.json({ error: "conflict" }, { status: 409 });
+  }
   return play ? NextResponse.json({ updatedAt: play.updatedAt, revision: play.revision ?? 0 }) : NextResponse.json({ error: "not found" }, { status: 404 });
 }
 
