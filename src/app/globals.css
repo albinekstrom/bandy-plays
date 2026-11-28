@@ -542,3 +542,5 @@ select.field{appearance:auto}
 .legal a{color:var(--morkrosa);font-weight:600}
 .sport-unknown{margin:0 0 10px;padding:8px 12px;border:2px solid var(--gul);background:#FFF8E1;font-size:14px}
 .legal-draft{padding:8px 12px;border:2px solid var(--gul);background:#FFF8E1;font-size:14px}
+.lang{flex:none}
+.gate .lang{align-self:center;margin-top:4px}

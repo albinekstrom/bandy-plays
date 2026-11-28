@@ -1,4 +1,4 @@
-export const SUGGESTED_TAGS = ["Anfall", "Försvar", "Hörna", "Frislag", "Inslag", "Avslag"];
+/* The tag suggestions are in the dictionaries (list.suggestedTags); a chosen tag is stored as text. */
 export const MAX_TAGS = 8;
 export const MAX_TAG_LEN = 24;
 

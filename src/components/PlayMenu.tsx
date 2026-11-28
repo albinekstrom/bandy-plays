@@ -1,11 +1,13 @@
 "use client";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
+import { useT } from "@/lib/i18n/client";
 
 /* The ⋯ menu on a play in the list (button and menu sit straight in the row, so the button
    is sized like the Taggar button next to it): duplicate it, or delete it (two taps, no confirm() dialog). */
 export default function PlayMenu({ id, name }: { id: string; name: string }) {
   const router = useRouter();
+  const t = useT();
   const [open, setOpen] = useState(false);
   const [armed, setArmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -39,7 +41,7 @@ export default function PlayMenu({ id, name }: { id: string; name: string }) {
       const res = await fetch("/api/plays", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ copyOf: id }) });
       if (!res.ok) throw new Error();
       router.push(`/spel/${(await res.json()).id}`);
-    } catch { setBusy(false); setErr("Kunde inte duplicera."); }
+    } catch { setBusy(false); setErr(t.list.duplicateFailed); }
   }
 
   async function remove() {
@@ -50,23 +52,23 @@ export default function PlayMenu({ id, name }: { id: string; name: string }) {
       if (!res.ok) throw new Error();
       close();
       router.refresh();
-    } catch { setErr("Kunde inte ta bort."); }
+    } catch { setErr(t.list.removeFailed); }
     setBusy(false);
   }
 
   return (
     <>
       <button ref={toggle} className={"btn ghost sm pmenu-btn" + (open ? " on" : "")} type="button" aria-haspopup="menu" aria-expanded={open}
-        aria-label={`Fler val för ${name}`} onClick={() => (open ? close() : setOpen(true))}>
+        aria-label={t.list.moreFor(name)} onClick={() => (open ? close() : setOpen(true))}>
         <svg width="20" height="4" viewBox="0 0 20 4" aria-hidden="true"><circle cx="2" cy="2" r="2" /><circle cx="10" cy="2" r="2" /><circle cx="18" cy="2" r="2" /></svg>
       </button>
       {open && (
         <div className="pmenu-list" role="menu" ref={menu}>
           <button type="button" role="menuitem" disabled={busy} onClick={duplicate}>
-            <b>Duplicera</b>
+            <b>{t.list.duplicate}</b>
           </button>
           <button type="button" role="menuitem" disabled={busy} className={"danger" + (armed ? " armed" : "")} onClick={remove}>
-            <b>{armed ? "Säker? Tryck igen" : "Ta bort"}</b>
+            <b>{armed ? t.list.sure : t.list.remove}</b>
           </button>
           {err && <p className="msg" role="alert">{err}</p>}
         </div>

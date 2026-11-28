@@ -2,12 +2,15 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import PlayMenu from "./PlayMenu";
-import { SUGGESTED_TAGS, MAX_TAGS, MAX_TAG_LEN, cleanTags } from "@/lib/tags";
+import { MAX_TAGS, MAX_TAG_LEN, cleanTags } from "@/lib/tags";
+import { useT } from "@/lib/i18n/client";
 
 interface Item { id: string; name: string; date: string; tags?: string[] }
 const lc = (s: string) => s.toLocaleLowerCase("sv");
 
 export default function PlayList({ plays, canEdit = false }: { plays: Item[]; canEdit?: boolean }) {
+  const t = useT();
+  const SUGGESTED_TAGS = t.list.suggestedTags;
   const [over, setOver] = useState<Record<string, string[]>>({});
   const [q, setQ] = useState("");
   const [sel, setSel] = useState<string[]>([]); // lower-cased
@@ -41,32 +44,32 @@ export default function PlayList({ plays, canEdit = false }: { plays: Item[]; ca
       if (!r.ok) throw new Error();
     } catch {
       setOver(o => { const n = { ...o }; if (prev) n[id] = prev; else delete n[id]; return n; });
-      setErr("Kunde inte spara taggar.");
+      setErr(t.list.saveTagsFailed);
     }
   }
 
-  function toggle(p: Item, t: string) {
+  function toggle(p: Item, tag: string) {
     const cur = tagsOf(p);
-    const has = cur.some(x => lc(x) === lc(t));
-    if (!has && cur.length >= MAX_TAGS) { setErr(`Högst ${MAX_TAGS} taggar.`); return; }
-    save(p.id, has ? cur.filter(x => lc(x) !== lc(t)) : [...cur, t]);
+    const has = cur.some(x => lc(x) === lc(tag));
+    if (!has && cur.length >= MAX_TAGS) { setErr(t.list.maxTags(MAX_TAGS)); return; }
+    save(p.id, has ? cur.filter(x => lc(x) !== lc(tag)) : [...cur, tag]);
   }
   function add(p: Item) {
-    const t = draft.trim();
-    if (!t) return;
+    const tag = draft.trim();
+    if (!tag) return;
     const cur = tagsOf(p);
-    if (cur.length < MAX_TAGS || cur.some(x => lc(x) === lc(t))) save(p.id, [...cur, t]);
-    else setErr(`Högst ${MAX_TAGS} taggar.`);
+    if (cur.length < MAX_TAGS || cur.some(x => lc(x) === lc(tag))) save(p.id, [...cur, tag]);
+    else setErr(t.list.maxTags(MAX_TAGS));
     setDraft("");
   }
 
   return (
     <>
       <div className="find">
-        <input className="search" type="search" placeholder="Sök spel" aria-label="Sök spel" value={q} onChange={e => setQ(e.target.value)} />
+        <input className="search" type="search" placeholder={t.list.search} aria-label={t.list.search} value={q} onChange={e => setQ(e.target.value)} />
         {inUse.length > 0 && (
-          <div className="chips" role="group" aria-label="Filtrera på tagg">
-            <button className="tg" type="button" aria-pressed={activeSel.length === 0} onClick={() => setSel([])}>Alla</button>
+          <div className="chips" role="group" aria-label={t.list.filterTags}>
+            <button className="tg" type="button" aria-pressed={activeSel.length === 0} onClick={() => setSel([])}>{t.list.all}</button>
             {inUse.map(([k, label]) => (
               <button key={k} className="tg" type="button" aria-pressed={sel.includes(k)}
                 onClick={() => setSel(s => s.includes(k) ? s.filter(x => x !== k) : [...s, k])}>{label}</button>
@@ -76,7 +79,7 @@ export default function PlayList({ plays, canEdit = false }: { plays: Item[]; ca
       </div>
       {err && <p className="msg" role="alert">{err}</p>}
       {shown.length === 0 ? (
-        <p className="nomatch">Inga spel matchar.</p>
+        <p className="nomatch">{t.list.noMatch}</p>
       ) : (
         <ul className="plays">
           {shown.map(p => {
@@ -93,22 +96,22 @@ export default function PlayList({ plays, canEdit = false }: { plays: Item[]; ca
                 </Link>
                 {canEdit && <>
                   <button className={"btn ghost sm" + (isOpen ? " on" : "")} type="button" aria-expanded={isOpen}
-                    onClick={() => { setOpen(isOpen ? null : p.id); setDraft(""); setErr(""); }}>Taggar</button>
+                    onClick={() => { setOpen(isOpen ? null : p.id); setDraft(""); setErr(""); }}>{t.list.tags}</button>
                   <PlayMenu id={p.id} name={p.name} />
                 </>}
                 {canEdit && isOpen && (
                   <div className="tagedit">
                     <div className="chips">
-                      {SUGGESTED_TAGS.map(t => (
-                        <button key={t} className="tg sm" type="button" aria-pressed={tags.some(x => lc(x) === lc(t))} onClick={() => toggle(p, t)}>{t}</button>
+                      {SUGGESTED_TAGS.map(tag => (
+                        <button key={tag} className="tg sm" type="button" aria-pressed={tags.some(x => lc(x) === lc(tag))} onClick={() => toggle(p, tag)}>{tag}</button>
                       ))}
-                      {tags.filter(t => !SUGGESTED_TAGS.some(s => lc(s) === lc(t))).map(t => (
-                        <button key={t} className="tg sm" type="button" aria-label={`Ta bort ${t}`} onClick={() => toggle(p, t)}>{t} ×</button>
+                      {tags.filter(tag => !SUGGESTED_TAGS.some(s => lc(s) === lc(tag))).map(tag => (
+                        <button key={tag} className="tg sm" type="button" aria-label={t.list.removeTag(tag)} onClick={() => toggle(p, tag)}>{tag} ×</button>
                       ))}
                     </div>
                     <form className="tagadd" onSubmit={e => { e.preventDefault(); add(p); }}>
-                      <input value={draft} maxLength={MAX_TAG_LEN} placeholder="Egen tagg" aria-label="Egen tagg" onChange={e => setDraft(e.target.value)} />
-                      <button className="btn ghost sm" type="submit">Lägg till</button>
+                      <input value={draft} maxLength={MAX_TAG_LEN} placeholder={t.list.ownTag} aria-label={t.list.ownTag} onChange={e => setDraft(e.target.value)} />
+                      <button className="btn ghost sm" type="submit">{t.list.add}</button>
                     </form>
                   </div>
                 )}

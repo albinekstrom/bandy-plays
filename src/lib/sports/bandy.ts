@@ -1,15 +1,14 @@
 /* Bandy: 105 × 65 m of ice, eleven a side. */
 import type { Marking, Sport } from "./types";
-import { namesOf } from "./util";
 
 const L = 105, W = 65, MIDY = W / 2, P = Math.PI;
 
 const positions = [
-  { code: "MV", name: "Målvakt" }, { code: "L", name: "Libero" },
-  { code: "VB", name: "Vänster back" }, { code: "HB", name: "Höger back" },
-  { code: "VH", name: "Vänster halv" }, { code: "HH", name: "Höger halv" },
-  { code: "VM", name: "Vänster mitt" }, { code: "MM", name: "Mitt mitt" }, { code: "HM", name: "Höger mitt" },
-  { code: "VT", name: "Vänster topp" }, { code: "HT", name: "Höger topp" },
+  { code: "MV" }, { code: "L" },
+  { code: "VB" }, { code: "HB" },
+  { code: "VH" }, { code: "HH" },
+  { code: "VM" }, { code: "MM" }, { code: "HM" },
+  { code: "VT" }, { code: "HT" },
 ];
 
 const markings: Marking[] = [
@@ -31,12 +30,10 @@ const markings: Marking[] = [
 
 export const bandy: Sport = {
   id: "bandy",
-  name: "Bandy",
   length: L,
   width: W,
   players: 11,
   positions,
-  names: namesOf(positions),
   /* Starting shape: our 11 defending the left goal, theirs the right. */
   start: {
     us: [
@@ -56,6 +53,5 @@ export const bandy: Sport = {
      Set per play (PlayData.zone); plays without it use the default. */
   zone: {
     default: 5, min: 2, max: 15,
-    label: z => `VÄXLINGSZON ±${String(z).replace(".", ",")} M`,
   },
 };
