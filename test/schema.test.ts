@@ -2,7 +2,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SCHEMA_VERSION, upgrade, parsePlayData, dataOf } from "../src/lib/schema";
 import { newPlayData } from "../src/lib/play";
-import { ZONE_MIN, ZONE_MAX } from "../src/lib/rink";
+import { bandy } from "../src/lib/sports";
+
+const ZONE_MIN = bandy.zone!.min, ZONE_MAX = bandy.zone!.max;
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 const fresh = (): any => JSON.parse(JSON.stringify(newPlayData()));
