@@ -1,17 +1,20 @@
 import { NextResponse } from "next/server";
-import { loggedIn, isAdmin } from "@/lib/auth";
+import { foreignOrigin } from "@/lib/origin";
+import { currentUser, isAdmin } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { newPlayData } from "@/lib/play";
 import { dataOf } from "@/lib/schema";
 
 export async function GET() {
-  if (!(await loggedIn())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  if (!(await currentUser())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   return NextResponse.json(await store().list());
 }
 
 /* A new empty play, or with { copyOf: id } a copy of an existing one
    (all its data and tags, but not its share link). */
 export async function POST(req: Request) {
+  const foreign = foreignOrigin(req);
+  if (foreign) return foreign;
   if (!(await isAdmin())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const body = await req.json().catch(() => null);
   const copyOf = typeof body?.copyOf === "string" ? body.copyOf : null;
