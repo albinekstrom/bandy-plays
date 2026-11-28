@@ -150,6 +150,7 @@ export const en: Dict = {
     randomize: "Randomise",
     saveTeamCode: "Save the team code",
     teamCodeSaved: "The team code is saved. The old one stops working. Give the new one to the team:",
+    languageNote: "The language applies in this browser.",
     changeTitle: "Change your password",
     currentPassword: "Current password",
     newPassword: (n: number) => `New password (at least ${n} characters)`,

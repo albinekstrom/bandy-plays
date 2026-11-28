@@ -152,6 +152,7 @@ export const sv = {
     randomize: "Slumpa",
     saveTeamCode: "Spara lagkoden",
     teamCodeSaved: "Lagkoden är sparad. Den gamla slutar fungera. Ge den nya till laget:",
+    languageNote: "Språket gäller i den här webbläsaren.",
     changeTitle: "Byt ditt lösenord",
     currentPassword: "Nuvarande lösenord",
     newPassword: (n: number) => `Nytt lösenord (minst ${n} tecken)`,
