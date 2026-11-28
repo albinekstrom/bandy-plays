@@ -3,7 +3,9 @@ import type { Dict } from "./i18n/sv";
 /* Rules for new passwords (sign-up, new account, change and reset). Existing
    passwords keep working; this only runs when a password is set. */
 export const MIN_PASSWORD = 8;
-export const MAX_PASSWORD = 200; // scrypt of a huge input is a cheap way to tie up the server
+/* New passwords only. Login and current-password checks accept any length, so an older,
+   longer password keeps working and its owner can still change it. */
+export const MAX_PASSWORD = 32;
 
 // The most used passwords that pass the length rule, plus obvious ones for this team.
 const COMMON = new Set([

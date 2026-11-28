@@ -44,6 +44,7 @@ export const en: Dict = {
     onlyAdminCode: "Only an admin can change the team code",
     ownAccountBelow: "Do that for your own account further down",
     noSuchAccount: "The account does not exist",
+    accountChanged: "Someone else just changed the account. Reload the page and try again.",
     makePlayerFirst: "Make the account a player first",
     accountIsAdmin: "The account is an admin. Make it a player first.",
     lastAdmin: "You are the only admin. Make someone else an admin first.",

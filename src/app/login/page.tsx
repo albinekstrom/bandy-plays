@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import LoginForm from "./LoginForm";
-import { DEV_NO_LOGIN } from "@/lib/session";
+import { devUser } from "@/lib/auth";
 import { getT } from "@/lib/i18n/server";
 import LangSwitch from "@/components/LangSwitch";
 
@@ -12,7 +12,7 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function LoginPage() {
-  if (DEV_NO_LOGIN) redirect("/"); // local dev without login (never in a build)
+  if (await devUser()) redirect("/"); // local dev without login (never in a build), if there is an account to be
   const t = await getT();
   return (
     <main className="gate">

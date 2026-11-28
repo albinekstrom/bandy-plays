@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { startSession, endSession } from "@/lib/auth";
 import { usersReady, hashPassword, checkPassword, NAME_RE } from "@/lib/users";
-import { passwordProblem, MAX_PASSWORD } from "@/lib/password";
+import { passwordProblem } from "@/lib/password";
 import { gate, clientKey, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
 
@@ -20,7 +20,7 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const g = await gate([{ key: "login:ip:" + await clientKey(), limit: LIMITS.ip }, { key: nameKey, limit: LIMITS.name }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
-  const ok = pass.length <= MAX_PASSWORD && await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
+  const ok = await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
   if (!cred || !ok) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
   await g.passed([nameKey]); // the IP keeps its failures: one good login must not reset a guessing run
   // the version read with the hash we checked: a password changed meanwhile makes this cookie stale
