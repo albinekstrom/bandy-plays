@@ -10,6 +10,7 @@ const dev = process.env.NODE_ENV !== "production";
      need proxy.ts to set one per request and force every page dynamic. Everything else is
      still locked to 'self', so injected <script src=...> from elsewhere is blocked.
      'unsafe-eval' only in dev (React's debugging needs it).
+     TODO: per-request nonce would remove 'unsafe-inline' at the cost of dynamic rendering.
    - style-src 'unsafe-inline': React inline style={{}} attributes and next/font's inline @font-face.
    - fonts: next/font self-hosts Barlow Condensed and Inter at build time, so 'self' is enough.
    - blob:/data: in img/media: video export builds a Blob URL from canvas + MediaRecorder.
