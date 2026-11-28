@@ -1,3 +1,5 @@
+import type { Dict } from "./i18n/sv";
+
 /* Rules for new passwords (sign-up, new account, change and reset). Existing
    passwords keep working; this only runs when a password is set. */
 export const MIN_PASSWORD = 8;
@@ -16,14 +18,14 @@ const COMMON = new Set([
   "innebandy", "fotboll1", "fotboll123", "göteborg", "goteborg", "goteborg1", "stockholm", "kalleanka",
 ]);
 
-/** What is wrong with `pass` as a new password for `name` (in Swedish), or null. */
-export function passwordProblem(pass: string, name: string): string | null {
-  if (pass.length < MIN_PASSWORD) return `Lösenordet ska vara minst ${MIN_PASSWORD} tecken`;
-  if (pass.length > MAX_PASSWORD) return `Lösenordet får vara högst ${MAX_PASSWORD} tecken`;
+/** What is wrong with `pass` as a new password for `name` (in the language of `t`), or null. */
+export function passwordProblem(pass: string, name: string, t: Pick<Dict, "errors">): string | null {
+  if (pass.length < MIN_PASSWORD) return t.errors.passwordShort(MIN_PASSWORD);
+  if (pass.length > MAX_PASSWORD) return t.errors.passwordLong(MAX_PASSWORD);
   const low = pass.toLowerCase();
   const n = name.toLowerCase();
   if (COMMON.has(low) || /^(.)\1+$/.test(low) || (n && (low === n || new RegExp(`^${n}\\d*$`).test(low))) || (n && low === n + n)) {
-    return "Lösenordet är för vanligt eller lätt att gissa. Välj ett annat";
+    return t.errors.passwordCommon;
   }
   return null;
 }

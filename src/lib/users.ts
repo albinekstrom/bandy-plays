@@ -26,7 +26,6 @@ export async function checkPassword(pw: string, stored: string) {
 export const SEED_NAME = "daniel";
 /** admin: edits plays and accounts. player: watches, quizzes, changes his own password. */
 export type Role = "admin" | "player";
-export const ROLE_NAMES: Record<Role, string> = { admin: "Admin", player: "Spelare" };
 /* A new account starts at a random session version, so a cookie from a removed
    account with the same name can never fit the new one. Existing accounts are 0,
    like cookies from before versions. */

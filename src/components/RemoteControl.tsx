@@ -2,6 +2,7 @@
 /* The coach's phone as a remote for a presentation screen. */
 import Link from "next/link";
 import { pollWhileVisible } from "@/lib/poll";
+import { useT } from "@/lib/i18n/client";
 import { useEffect, useState } from "react";
 
 export interface ScreenState {
@@ -15,6 +16,7 @@ export interface ScreenState {
 }
 
 export default function RemoteControl({ code }: { code: string }) {
+  const t = useT();
   const [state, setState] = useState<ScreenState | null>(null);
   const [lost, setLost] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -49,24 +51,24 @@ export default function RemoteControl({ code }: { code: string }) {
 
   if (lost) return (
     <main className="gate">
-      <div className="title"><h1>Kopplingen bröts</h1></div>
-      <p>Koden {code} finns inte längre. Öppna presentationen igen och använd den nya koden.</p>
-      <Link className="btn" href="/fjarr">Ange ny kod</Link>
+      <div className="title"><h1>{t.remote.lostTitle}</h1></div>
+      <p>{t.remote.lostText(code)}</p>
+      <Link className="btn" href="/fjarr">{t.remote.enterNew}</Link>
     </main>
   );
 
   return (
     <main className="remote">
       <header className="title">
-        <span className="kicker">Fjärrkontroll · kod {code}</span>
-        <h1>{state?.name ?? "Ansluter…"}</h1>
+        <span className="kicker">{t.remote.kicker(code)}</span>
+        <h1>{state?.name ?? t.remote.connecting}</h1>
       </header>
-      {error && <p className="msg" role="alert">Kunde inte skicka kommandot. Försök igen.</p>}
+      {error && <p className="msg" role="alert">{t.remote.sendFailed}</p>}
       {state && <>
-        <p className="remote-step"><b>Steg {state.k + 1}/{state.n}</b>{state.line ? ` · ${state.line}` : ""}<br />{state.text}</p>
+        <p className="remote-step"><b>{t.remote.stepOf(state.k + 1, state.n)}</b>{state.line ? ` · ${state.line}` : ""}<br />{state.text}</p>
         {state.choice ? (
           <div className="remote-choice">
-            <p>Vem får bollen?</p>
+            <p>{t.remote.whoGets}</p>
             {state.choice.map(o => (
               <button key={o.id} type="button" className="btn" disabled={busy} onClick={() => send("pick:" + o.id)}>
                 {o.badge ? `${o.badge} · ` : ""}{o.label}
@@ -75,10 +77,10 @@ export default function RemoteControl({ code }: { code: string }) {
           </div>
         ) : (
           <div className="remote-pad">
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("prev")} aria-label="Föregående steg">←</button>
-            <button type="button" className="btn big" disabled={busy} onClick={() => send(state.playing ? "stop" : "next")}>{state.playing ? "Paus" : "Spela steg"}</button>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("first")}>Till början</button>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("all")}>Spela allt</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("prev")} aria-label={t.common.prevStep}>←</button>
+            <button type="button" className="btn big" disabled={busy} onClick={() => send(state.playing ? "stop" : "next")}>{state.playing ? t.common.pause : t.common.playStep}</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("first")}>{t.remote.toStart}</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("all")}>{t.common.playAll}</button>
           </div>
         )}
       </>}

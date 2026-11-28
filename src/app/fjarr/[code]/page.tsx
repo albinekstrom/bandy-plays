@@ -1,8 +1,12 @@
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import RemoteControl from "@/components/RemoteControl";
+import { getT } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: "Fjärrkontroll · Bandyspel" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: `${t.remote.title} · ${t.app.name}` };
+}
 
 export default async function RemotePage({ params }: PageProps<"/fjarr/[code]">) {
   const { code } = await params;
