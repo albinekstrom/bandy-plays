@@ -1,85 +1,84 @@
-/* "Placera övriga automatiskt": players without their own arrows follow the
-   ball by simple rules (the same idea as the Uppspel page). Ours shift with
-   the ball; theirs close in on it, the nearest one presses, the keepers stay. */
-import type { Piece, Pos, Step } from "./types";
-import { L, W, MIDY, US_START } from "./rink";
-import { ballPoint } from "./play";
+import type { Piece, Pos, Pt, Step } from "./types";
+import { L, MIDY, W } from "./rink";
+import { ballPoint, plan, TURN } from "./play";
 import { clamp } from "./geom";
 
-const facing = (p: { x: number; y: number }, b: [number, number]) => Math.round((Math.atan2(b[1] - p.y, b[0] - p.x) * 180) / Math.PI);
+const GLIDE_SPEED = 2.4; // metres per second during the coach's action
+const ENGAGE = 10, RELEASE = 14, STAND_OFF = 6; // metres
+
+function glide(from: Pos, x: number, y: number, budget: number, look: Pt): Pos {
+  const dx = x - from.x, dy = y - from.y;
+  const distance = Math.hypot(dx, dy);
+  const fraction = distance > budget ? budget / distance : 1;
+  x = from.x + dx * fraction;
+  y = from.y + dy * fraction;
+  return { ...from, x, y, dir: Math.round(Math.atan2(look[1] - y, look[0] - x) * 180 / Math.PI) };
+}
 
 export function autoPlace(steps: Step[], pieces: Piece[], opts: { us: boolean; them: boolean }): Step[] {
-  const out = steps.map(s => ({ ...s, pos: { ...s.pos } }));
-  // keepers: the player of each side closest to his own goal at the start
-  const keeper = (side: "us" | "them") => {
-    const gx = side === "us" ? 0 : L;
-    let best: string | null = null, bd = 6;
+  if (steps.length < 2) return steps;
+  const first = steps[0];
+  const origin = ballPoint(first.ball, first.pos);
+  // Preserve the full paths of passers, receivers and drawn runs, including approach steps.
+  const involved = new Set(steps.flatMap(s => [s.ball.holder, ...s.arrows.map(a => a.piece)]));
+  const sides = new Map(pieces.map(p => [p.id, p.side]));
+  const automatic = pieces.filter(p => opts[p.side] && !involved.has(p.id) && first.pos[p.id]);
+  if (!automatic.length) return steps;
+  const autoIds = new Set(automatic.map(p => p.id));
+  const keepers = new Set<string>();
+  for (const side of ["us", "them"] as const) {
+    let nearest = "", distance = 6;
     for (const p of pieces) {
-      const q = steps[0].pos[p.id];
+      const q = first.pos[p.id];
       if (p.side !== side || !q) continue;
-      const d = Math.hypot(q.x - gx, q.y - MIDY);
-      if (d < bd) { bd = d; best = p.id; }
+      const d = Math.hypot(q.x - (side === "us" ? 0 : L), q.y - MIDY);
+      if (d < distance) { distance = d; nearest = p.id; }
     }
-    return best;
-  };
-  const keepers = new Set([keeper("us"), keeper("them")].filter(Boolean));
-
-  // Players who never get an arrow keep their place in the shape relative to the ball,
-  // from a home spot: ours from the standard formation (or worked back from step 1),
-  // theirs worked back from where they stand in step 1.
-  const b0 = ballPoint(steps[0].ball, steps[0].pos);
-  const scriptedEver = new Set(steps.flatMap(s => s.arrows.map(a => a.piece)).filter(Boolean));
-  const home: Record<string, { x: number; y: number }> = {};
-  for (const p of pieces) {
-    const q = steps[0].pos[p.id];
-    if (!q) continue;
-    if (p.side === "us") {
-      const f = US_START.find(([lbl]) => lbl === p.label);
-      home[p.id] = f ? { x: f[1], y: f[2] } : { x: q.x - (b0[0] - 30) * 0.45, y: q.y - (b0[1] - MIDY) * 0.2 };
-    } else {
-      home[p.id] = { x: (q.x - 0.3 * b0[0]) / 0.7, y: (q.y - 0.3 * b0[1]) / 0.7 };
-    }
+    if (nearest) keepers.add(nearest);
   }
-
-  for (let k = 1; k < out.length; k++) {
-    const prev = out[k - 1], cur = out[k];
-    const b0 = ballPoint(prev.ball, prev.pos), b1 = ballPoint(cur.ball, cur.pos);
-    const dx = b1[0] - b0[0], dy = b1[1] - b0[1];
-    const scripted = new Set(prev.arrows.map(a => a.piece).filter(Boolean));
-    const free = (p: Piece) => !scripted.has(p.id) && cur.ball.holder !== p.id && prev.ball.holder !== p.id && cur.pos[p.id];
-
-    // the opponent nearest the ball presses it, between ball and their goal
-    let presser: string | null = null, pd = Infinity;
-    if (opts.them) for (const p of pieces) {
-      if (p.side !== "them" || keepers.has(p.id) || !free(p)) continue;
-      const q = prev.pos[p.id], d = Math.hypot(q.x - b1[0], q.y - b1[1]);
-      if (d < pd) { pd = d; presser = p.id; }
-    }
-
-    for (const p of pieces) {
-      if (!free(p) || (p.side === "us" ? !opts.us : !opts.them)) continue;
+  const out = [first];
+  let presser: string | undefined;
+  for (const cur of steps.slice(1)) {
+    const prev = out[out.length - 1];
+    // Only coach-controlled skates set the clock, even when placement is applied twice.
+    const fixed = Object.fromEntries(Object.entries(prev.pos).filter(([id]) => !autoIds.has(id)));
+    const motion = plan({ ...prev, pos: fixed }, cur);
+    const budget = GLIDE_SPEED * (motion.pass?.start ?? Math.max(0, motion.T - TURN));
+    const focus = motion.pass?.path[0] ?? ballPoint(cur.ball, cur.pos);
+    const carrierSide = prev.ball.holder ? sides.get(prev.ball.holder) : undefined;
+    const pos = { ...cur.pos };
+    let closest = ENGAGE;
+    let choice: string | undefined;
+    for (const p of automatic) {
       const q = prev.pos[p.id];
-      let next: Pos;
-      if (keepers.has(p.id)) {
-        const gx = p.side === "us" ? 1.5 : L - 1.5;
-        next = { x: gx, y: clamp(MIDY + (b1[1] - MIDY) * 0.06, MIDY - 1.6, MIDY + 1.6), dir: 0 };
-      } else if (p.side === "us" && !scriptedEver.has(p.id)) {
-        const h = home[p.id];
-        next = { x: clamp(h.x + (b1[0] - 30) * 0.45, 2, 100), y: clamp(h.y + (b1[1] - MIDY) * 0.2, 2, W - 2), dir: 0 };
-      } else if (p.side === "us") {
-        next = { x: clamp(q.x + dx * 0.45, 2, L - 2), y: clamp(q.y + dy * 0.2, 2, W - 2), dir: 0 };
-      } else if (p.id === presser) {
-        const gx = L - b1[0], gy = MIDY - b1[1], m = Math.hypot(gx, gy) || 1;
-        next = { x: b1[0] + (gx / m) * 2.5, y: b1[1] + (gy / m) * 2.5, dir: 0 };
-      } else if (!scriptedEver.has(p.id)) {
-        const h = home[p.id];
-        next = { x: clamp(h.x + (b1[0] - h.x) * 0.3, 30, L - 2), y: clamp(h.y + (b1[1] - h.y) * 0.3, 2, W - 2), dir: 0 };
-      } else {
-        next = { x: clamp(q.x + dx * 0.3 + (b1[0] - q.x) * 0.08, 2, L - 2), y: clamp(q.y + dy * 0.3 + (b1[1] - q.y) * 0.08, 2, W - 2), dir: 0 };
-      }
-      next.dir = facing(next, b1);
-      cur.pos[p.id] = next;
+      if (!q || !pos[p.id] || !carrierSide || p.side === carrierSide || keepers.has(p.id)) continue;
+      const d = Math.hypot(q.x - focus[0], q.y - focus[1]);
+      if (p.id === presser && d <= RELEASE) { choice = p.id; break; }
+      if (d <= closest) { choice = p.id; closest = d; }
     }
+    presser = choice;
+    for (const side of ["us", "them"] as const) {
+      const group = automatic.filter(p => p.side === side && prev.pos[p.id] && pos[p.id]);
+      const homes = group.filter(p => !keepers.has(p.id)).map(p => first.pos[p.id]);
+      // Limit the translation for the whole formation at the boards.
+      const shiftX = clamp((focus[0] - origin[0]) * 0.3, -Math.min(...homes.map(q => q.x)), L - Math.max(...homes.map(q => q.x)));
+      const shiftY = clamp((focus[1] - origin[1]) * 0.18, -Math.min(...homes.map(q => q.y)), W - Math.max(...homes.map(q => q.y)));
+      for (const p of group) {
+        const home = first.pos[p.id];
+        let x = home.x + shiftX, y = home.y + shiftY;
+        if (keepers.has(p.id)) {
+          x = home.x;
+          y = home.y + clamp(shiftY, -1.6, 1.6);
+        } else if (p.id === presser) {
+          const dx = (side === "us" ? 0 : L) - focus[0], dy = MIDY - focus[1];
+          const distance = Math.hypot(dx, dy) || 1;
+          x = focus[0] + STAND_OFF * dx / distance;
+          y = focus[1] + STAND_OFF * dy / distance;
+        }
+        pos[p.id] = glide(prev.pos[p.id], clamp(x, 0, L), clamp(y, 0, W), budget, focus);
+      }
+    }
+    out.push({ ...cur, pos });
   }
   return out;
 }

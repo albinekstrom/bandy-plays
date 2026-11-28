@@ -1096,7 +1096,7 @@ export default function Editor({ initial, readOnly = false, shared = false, role
                   <button className="tg" type="button" aria-pressed={autoOpts.them} onClick={() => setAutoOpts(o => ({ ...o, them: !o.them }))}>Motståndare</button>
                   <button className="btn" type="button" onClick={runAuto} disabled={playing || steps.length < 2 || (!autoOpts.us && !autoOpts.them)}>Placera övriga automatiskt</button>
                 </div>
-                <p className="more-note">Spelare utan egna pilar följer bollen i alla steg. Går att ångra och justera för hand.</p>
+                <p className="more-note">Spelare som inte deltar i ritade åkningar eller passningar förskjuter sig från sina startpositioner och håller lagets form. Går att ångra och justera för hand.</p>
               </>}
             </div>
           )}
