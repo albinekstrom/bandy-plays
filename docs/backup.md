@@ -27,6 +27,10 @@ Order of work for a whole-database restore:
 3. **Bump every play's revision past its pre-restore value**, so editors left open from before the restore get a 409 instead of silently overwriting restored data. Before restoring, note `SELECT max(revision) FROM plays;` on production (call it `M`). After restoring, run:
    `UPDATE plays SET revision = revision + <M + 1>;`
    (a large offset is fine; revisions only ever need to move forward).
+   **Sessions and accounts (applies once the auth hardening PR #21 is merged, i.e. when `users.session_version` and `auth_attempts` exist).** A restore rewinds account state too: passwords, roles and removed accounts come back as they were at the restore point. Before reopening the app:
+   - (a) Invalidate every pre-restore session. Simplest: rotate `AUTH_SECRET` in Vercel env and redeploy (everyone logs in again). Alternative: `UPDATE users SET session_version = session_version + <large offset>;`
+   - (b) Reconcile account changes made after the restore point: re-remove accounts that were removed, re-apply password resets and role changes, and check the admin list.
+   - (c) `DELETE FROM auth_attempts;` is harmless and clears rate-limit state.
 4. Bring the app back, open the site, check the play list, open a play, check `/api/version`.
 5. Tell all coaches to **reload** the editor before they continue, and that saves made after the restore point are lost.
 
