@@ -10,7 +10,7 @@ import { onFlush } from "@/lib/unsaved";
 import { dataOf } from "@/lib/schema";
 import dynamic from "next/dynamic";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Arrow, ArrowKind, Play, PlayData, Pt, Step } from "@/lib/types";
+import type { Arrow, ArrowKind, Piece, Play, PlayData, Pt, Step } from "@/lib/types";
 import { knownSport, positionCode, positionName, sportById, sportOf, zoneOf } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
 import Rich from "./Rich";
@@ -50,11 +50,18 @@ interface Quiz {
   feedback: { ok: boolean; tapped: string; right: string[] } | null;
 }
 
+/** The player a "Min uppgift" link is for: by piece id, or by label for links made before ids. */
+function rolePiece(pieces: Piece[], role: string | undefined) {
+  if (!role) return undefined;
+  const us = pieces.filter(p => p.side === "us");
+  return us.find(p => p.id === role) ?? us.find(p => p.label === role);
+}
+
 export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false }: {
   initial: Play;
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
-  role?: string;     // a shared "Min uppgift" link: the label of the player it is for
+  role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
 }) {
   const t = useT();
@@ -74,7 +81,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const [save, setSave] = useState<Save>("saved");
   const [portrait, setPortrait] = useState(false);
   const [viewer, setViewer] = useState<string | null>(() =>
-    role ? initial.pieces.find(p => p.side === "us" && p.label === role)?.id ?? null : null);
+    rolePiece(initial.pieces, role)?.id ?? null);
   // finished plays open for watching; a fresh one opens for drawing
   const [mode, setMode] = useState<Mode>(readOnly || initial.steps.length > 1 ? "play" : "edit");
   const [show3d, setShow3d] = useState(false);
@@ -133,7 +140,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const posName = (code: string) => positionName(t, sport, code);
   const variants = data.variants ?? [];
   const own = ownFrom(data, line);
-  const roleId = role ? data.pieces.find(p => p.side === "us" && p.label === role)?.id ?? null : null;
+  const roleId = rolePiece(data.pieces, role)?.id ?? null;
   const labelOf = (id: string | null | undefined) => {
     const p = id ? pieceById[id] : undefined;
     return p ? (p.label ? positionCode(t, sport, p.label) : t.editor.opponentCode) : "";
@@ -690,8 +697,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     setShare(s => (res.ok ? { open: false, token: null, copied: false, busy: false } : { ...s, busy: false }));
   }
   async function copyRoleLink(e: React.MouseEvent<HTMLButtonElement>) {
-    const r = e.currentTarget.dataset.role!;
-    try { await navigator.clipboard.writeText(`${shareUrl}?roll=${encodeURIComponent(r)}`); setShare(s => ({ ...s, copiedRole: r })); } catch { /* ignore */ }
+    const r = e.currentTarget.dataset.role!; // the piece id: two players can share a position
+    try { await navigator.clipboard.writeText(`${shareUrl}?spelare=${encodeURIComponent(r)}`); setShare(s => ({ ...s, copiedRole: r })); } catch { /* ignore */ }
   }
   async function copyShare() {
     try { await navigator.clipboard.writeText(shareUrl); setShare(s => ({ ...s, copied: true })); } catch { /* select it by hand */ }
@@ -872,7 +879,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       <header className="top">
         <div className="title">
           {present ? <Link className="back" href={`/spel/${initial.id}`} onClick={leave}>{t.editor.endPresentation}</Link>
-            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(role!)) : t.editor.shared}</span>
+            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(rolePiece(data.pieces, role)!.label)) : t.editor.shared}</span>
             : <Link className="back" href="/" onClick={leave}>{t.editor.myPlays}</Link>}
           <input className="name" value={name} onChange={e => setName(e.target.value)} aria-label={t.editor.playNameAria} maxLength={80} readOnly={readOnly || mode === "play"} />
         </div>
@@ -913,8 +920,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 <p>{t.editor.roleLinkInfo}</p>
                 <div className="role-links">
                   {data.pieces.filter(p => p.side === "us" && p.label).map(p => (
-                    <button key={p.id} type="button" className="tg" data-role={p.label} onClick={copyRoleLink}>
-                      {share.copiedRole === p.label ? t.common.copied : positionCode(t, sport, p.label)}
+                    <button key={p.id} type="button" className="tg" data-role={p.id} onClick={copyRoleLink}>
+                      {share.copiedRole === p.id ? t.common.copied : positionCode(t, sport, p.label)}
                     </button>
                   ))}
                 </div>

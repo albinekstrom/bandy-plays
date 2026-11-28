@@ -286,7 +286,8 @@ export function endState(step: Step, pieces: Piece[]): { pos: Record<string, Pos
 /** After an edit in step k: carry it through the later steps, so nobody teleports and the
     ball stays with whoever had it. Only what was carried before the edit is carried now
     (a player who stood still between two steps, a ball kept without a pass), matched by
-    step id, so deliberate changes in old plays are left alone. Facing is never touched. */
+    step id, so deliberate changes in old plays are left alone, and so is whatever the edit
+    itself changed in a later step. Facing is never touched. */
 export function settleFrom(before: Step[], after: Step[], k: number): Step[] {
   const was = new Map(before.map(s => [s.id, s]));
   let out = after;
@@ -300,6 +301,7 @@ export function settleFrom(before: Step[], after: Step[], k: number): Step[] {
       if (!p || !bp || !bq) continue;
       if (prev.arrows.some(a => a.kind !== "pass" && a.piece === id)) continue; // his run takes him there
       if (bPrev.arrows.some(a => a.kind !== "pass" && a.piece === id)) continue;
+      if (q.x !== bq.x || q.y !== bq.y) continue; // the edit placed him here itself (auto-place)
       const stood = bq.x === bp.x && bq.y === bp.y;
       if (stood && (q.x !== p.x || q.y !== p.y)) {
         if (pos === cur.pos) pos = { ...cur.pos };
@@ -307,7 +309,8 @@ export function settleFrom(before: Step[], after: Step[], k: number): Step[] {
       }
     }
     let ball = cur.ball;
-    const kept = !bPrev.arrows.some(a => a.kind === "pass") && bCur.ball.holder === bPrev.ball.holder;
+    const kept = !bPrev.arrows.some(a => a.kind === "pass") && bCur.ball.holder === bPrev.ball.holder
+      && cur.ball.holder === bCur.ball.holder; // a holder the edit set itself stays
     if (kept && !prev.arrows.some(a => a.kind === "pass") && cur.ball.holder !== prev.ball.holder) ball = { ...cur.ball, holder: prev.ball.holder, ...(prev.ball.holder ? {} : { x: prev.ball.x, y: prev.ball.y }) };
     if (pos !== cur.pos || ball !== cur.ball) {
       if (out === after) out = after.slice();

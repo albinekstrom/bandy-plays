@@ -588,11 +588,11 @@ select.field{appearance:auto}
 .pop-yn .btn{min-height:52px}
 
 @media (max-width:700px){
-  .steps-bar.playing-bar{grid-template-columns:minmax(0, 1fr) auto;grid-template-areas:"pb pb" "dots set";row-gap:8px;gap:8px 12px}
-  .steps-bar.playing-bar .play-bar{grid-area:pb;justify-self:stretch}
-  .steps-bar.playing-bar .dots{grid-area:dots;justify-self:start}
-  .steps-bar.playing-bar .bar-right{grid-area:set}
-  .steps-bar.playing-bar .play-bar #playstep{flex:1;min-width:0}
+  .steps-bar{grid-template-columns:minmax(0, 1fr) auto;grid-template-areas:"pb pb" "dots set";row-gap:8px;gap:8px 12px}
+  .steps-bar .play-bar{grid-area:pb;justify-self:stretch}
+  .steps-bar .dots{grid-area:dots;justify-self:start}
+  .steps-bar .bar-right{grid-area:set}
+  .steps-bar .play-bar #playstep{flex:1;min-width:0}
 }
 
 /* edit mode is clearly marked: pink frame and a striped band with a tag over the rink, pink edge on the step bar */

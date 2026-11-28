@@ -3,6 +3,8 @@
    two-letter position. Substitutes (avbytare) sit on the bench by the middle line, under
    the rink; drag a player between bench and ice. Saves by itself. */
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
 import Rink from "./Rink";
 import { DEFAULT_SPORT } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
@@ -47,21 +49,42 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
   const rows = Math.max(1, Math.ceil(bench.length / PER_ROW));
   const viewH = W + 3 + 4 + rows * BENCH_ROW;
 
+  // the newest edit, for a save started from a timer or from a link
+  const latest = useRef({ json, saved, bad });
+  useEffect(() => { latest.current = { json, saved, bad }; });
+
+  /** Save what is shown now (after a save already on its way); true when it is all saved. */
+  const flush = async (): Promise<boolean> => {
+    while (busy.current) await new Promise(r => setTimeout(r, 50));
+    const { json: now, saved: done, bad: invalid } = latest.current;
+    if (now === done) return true;
+    if (invalid) return false;
+    busy.current = true;
+    setStatus({ busy: true, error: null });
+    const r = await saveLineup({ players: JSON.parse(now) }).catch(() => ({ ok: false, msg: t.lineup.saveFailed }));
+    busy.current = false;
+    if (r.ok) { setSaved(now); latest.current = { ...latest.current, saved: now }; }
+    setStatus({ busy: false, error: r.ok ? null : r.msg ?? t.lineup.saveFailed });
+    return r.ok && latest.current.json === now;
+  };
+
   // save by itself a moment after the last change (one request at a time; a change made
   // while one is out is saved when it returns)
   useEffect(() => {
     if (!canEdit || !dirty || bad || drag) return;
-    const timer = setTimeout(async () => {
-      if (busy.current) return;
-      busy.current = true;
-      setStatus({ busy: true, error: null });
-      const r = await saveLineup({ players: JSON.parse(json) }).catch(() => ({ ok: false, msg: t.lineup.saveFailed }));
-      busy.current = false;
-      if (r.ok) setSaved(json);
-      setStatus({ busy: false, error: r.ok ? null : r.msg ?? t.lineup.saveFailed });
-    }, 700);
+    const timer = setTimeout(() => { if (!busy.current) void flush(); }, 700);
     return () => clearTimeout(timer);
-  }, [canEdit, dirty, bad, drag, json, status.busy, t]);
+  }, [canEdit, dirty, bad, drag, json, status.busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // leaving through an app link saves first (beforeunload doesn't run for those), and stays
+  // here if the save fails
+  const router = useRouter();
+  const leave = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!canEdit || (!dirty && !status.busy)) return;
+    e.preventDefault();
+    const href = e.currentTarget.getAttribute("href")!;
+    void flush().then(ok => { if (ok) router.push(href); });
+  };
 
   // warn before leaving with changes not yet saved
   useEffect(() => {
@@ -151,6 +174,13 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
   const benchW = Math.min(PER_ROW, Math.max(1, bench.length)) * BENCH_GAP + 2;
 
   return (
+    <>
+    <header className="top">
+      <div className="title">
+        <Link className="back" href="/" onClick={leave}>{t.lineup.back}</Link>
+        <h1>{t.lineup.title}</h1>
+      </div>
+    </header>
     <div className="lineup">
       <div className="lu-bar">
         {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
@@ -185,5 +215,6 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
         {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
       </section>
     </div>
+    </>
   );
 }
