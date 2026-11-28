@@ -5,8 +5,12 @@ import type { Arrow, Piece, Pos, Pt, Step } from "./types";
 import { DEFAULT_SPORT, type Sport } from "./sports";
 import { arrowCurve, arrowKind, frameAt, plan, stillFrame, type Frame, type Plan } from "./play";
 import { clamp } from "./geom";
+import { sportText } from "./sports";
+import type { Dict } from "./i18n/sv";
 
 export interface VideoOpts {
+  /** The dictionary of the language the video is made in (texts drawn into it, errors). */
+  t: Dict;
   name: string;
   pieces: Piece[];
   steps: Step[];
@@ -157,6 +161,7 @@ interface Scene {
   ctx: CanvasRenderingContext2D;
   lay: Layout;
   f: Fonts;
+  t: Dict;
   name: string;
   pieces: Piece[];
   steps: Step[];
@@ -169,7 +174,7 @@ interface Scene {
   world: DOMMatrix;
 }
 
-type SceneOpts = Required<Pick<VideoOpts, "name" | "pieces" | "steps" | "sport" | "showText" | "showThem">> & { zone: number | null };
+type SceneOpts = Required<Pick<VideoOpts, "t" | "name" | "pieces" | "steps" | "sport" | "showText" | "showThem">> & { zone: number | null };
 
 function makeScene(ctx: CanvasRenderingContext2D, lay: Layout, f: Fonts, o: SceneOpts): Scene {
   // the editor's viewBox, standing (attack upwards) in portrait
@@ -235,7 +240,7 @@ function drawRink(sc: Scene) {
     line(ctx, 0, MIDY - z, L, MIDY - z);
     line(ctx, 0, MIDY + z, L, MIDY + z);
     ctx.setLineDash([]);
-    rinkText(sc, 1.5, MIDY - z - 0.6, sport.zone.label(z), 1.4, "700", C.skiffer, "left", "alphabetic");
+    rinkText(sc, 1.5, MIDY - z - 0.6, sportText(sc.t, sport).zoneLabel(z), 1.4, "700", C.skiffer, "left", "alphabetic");
     toWorld(sc);
   }
   // red markings
@@ -382,8 +387,8 @@ function drawHeader(sc: Scene, k: number) {
   ctx.textBaseline = "top";
   ctx.font = `600 ${head.kicker}px ${f.body}`;
   ctx.fillStyle = C.morkrosa;
-  ctx.fillText("Bandyspel", x, head.y);
-  const nm = (sc.name || "Namnlöst spel").toUpperCase();
+  ctx.fillText(sc.t.video.drawn.app, x, head.y);
+  const nm = (sc.name || sc.t.video.drawn.unnamed).toUpperCase();
   setSpacing(ctx, head.name * 0.02);
   fitFont(ctx, nm, "800", f.head, head.name, Math.round(head.name * 0.6), w - pad - countW - x);
   ctx.textBaseline = "alphabetic";
@@ -398,7 +403,7 @@ function drawCaption(sc: Scene, k: number) {
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.fillStyle = C.rod;
   ctx.fillRect(pad, foot.y, w - 2 * pad, 3);
-  const label = `Steg ${k + 1}/${sc.steps.length}`.toUpperCase();
+  const label = sc.t.video.drawn.stepLabel(k + 1, sc.steps.length).toUpperCase();
   const text = sc.showText ? sc.steps[k].text.trim().toUpperCase() : "";
   const width = w - 2 * pad;
   ctx.textAlign = "left";
@@ -444,7 +449,7 @@ function drawTitle(sc: Scene, alpha: number) {
   ctx.textAlign = "left";
   ctx.textBaseline = "alphabetic";
   setSpacing(ctx, big * 0.02);
-  const nm = (sc.name || "Namnlöst spel").toUpperCase();
+  const nm = (sc.name || sc.t.video.drawn.unnamed).toUpperCase();
   let size = big, lines: string[] = [];
   for (; size >= big * 0.5; size -= 4) {
     ctx.font = `800 ${size}px ${f.head}`;
@@ -462,7 +467,7 @@ function drawTitle(sc: Scene, alpha: number) {
   ctx.font = `600 ${kick}px ${f.body}`;
   ctx.fillStyle = C.rosa;
   ctx.textBaseline = "top";
-  ctx.fillText("Bandyspel", x, y);
+  ctx.fillText(sc.t.video.drawn.app, x, y);
   y += kick + 16;
   ctx.font = `800 ${size}px ${f.head}`;
   setSpacing(ctx, size * 0.02);
@@ -473,7 +478,7 @@ function drawTitle(sc: Scene, alpha: number) {
   ctx.font = `700 ${sub}px ${f.head}`;
   ctx.fillStyle = C.isgra;
   const n = sc.steps.length;
-  ctx.fillText(`${n} STEG · VI ANFALLER ${lay.portrait ? "UPPÅT" : "ÅT HÖGER"}`, x, y);
+  ctx.fillText(sc.t.video.drawn.titleLine(n, lay.portrait).toUpperCase(), x, y);
   setSpacing(ctx, 0);
   ctx.globalAlpha = 1;
 }
@@ -523,33 +528,34 @@ function pickType(): [string, "mp4" | "webm"] | null {
   return null;
 }
 
-const abortError = () => new DOMException("Videoexporten avbröts.", "AbortError");
+const abortError = (t: Dict) => new DOMException(t.video.errors.aborted, "AbortError");
 
 export async function exportVideo(opts: VideoOpts): Promise<VideoResult> {
   const { signal } = opts;
-  if (signal?.aborted) throw abortError();
-  if (!opts.steps.length) throw new Error("Spelet har inga steg att visa.");
+  const E = opts.t.video.errors;
+  if (signal?.aborted) throw abortError(opts.t);
+  if (!opts.steps.length) throw new Error(E.noSteps);
   if (typeof document === "undefined" || typeof MediaRecorder === "undefined")
-    throw new Error("Den här webbläsaren kan inte spela in video. Prova Chrome, Edge, Firefox eller Safari i en nyare version.");
+    throw new Error(E.noRecorder);
   const canvas = opts.canvas ?? document.createElement("canvas");
   if (typeof canvas.captureStream !== "function")
-    throw new Error("Den här webbläsaren kan inte spela in video från en bild (captureStream saknas). Prova Chrome, Edge, Firefox eller Safari i en nyare version.");
+    throw new Error(E.noCapture);
   const type = pickType();
-  if (!type) throw new Error("Den här webbläsaren kan inte skapa MP4- eller WebM-video.");
+  if (!type) throw new Error(E.noType);
 
   const lay = layout(opts.format ?? "16:9");
   canvas.width = lay.w;
   canvas.height = lay.h;
   const ctx = canvas.getContext("2d", { alpha: false });
-  if (!ctx) throw new Error("Kunde inte rita videon (canvas saknas).");
+  if (!ctx) throw new Error(E.noCanvas);
   const f = fonts();
   await loadFonts(f);
-  if (signal?.aborted) throw abortError();
+  if (signal?.aborted) throw abortError(opts.t);
 
   const speed = opts.speed && opts.speed > 0 ? opts.speed : 1;
   const sport = opts.sport ?? DEFAULT_SPORT;
   const sc = makeScene(ctx, lay, f, {
-    name: opts.name, pieces: opts.pieces, steps: opts.steps, sport,
+    t: opts.t, name: opts.name, pieces: opts.pieces, steps: opts.steps, sport,
     zone: sport.zone ? opts.zone ?? sport.zone.default : null,
     showText: opts.showText ?? true, showThem: opts.showThem ?? true,
   });
@@ -572,7 +578,7 @@ export async function exportVideo(opts: VideoOpts): Promise<VideoResult> {
   } catch {
     stream.getTracks().forEach(t => t.stop());
     hidden?.remove();
-    throw new Error("Den här webbläsaren kunde inte starta videoinspelningen.");
+    throw new Error(E.noStart);
   }
 
   return new Promise<VideoResult>((resolve, reject) => {
@@ -588,7 +594,7 @@ export async function exportVideo(opts: VideoOpts): Promise<VideoResult> {
     const onAbort = () => {
       if (done) return;
       aborted = true;
-      if (rec.state !== "inactive") rec.stop(); else { cleanup(); reject(abortError()); }
+      if (rec.state !== "inactive") rec.stop(); else { cleanup(); reject(abortError(opts.t)); }
     };
     signal?.addEventListener("abort", onAbort);
 
@@ -597,17 +603,17 @@ export async function exportVideo(opts: VideoOpts): Promise<VideoResult> {
       if (done) return;
       done = true;
       cleanup();
-      reject(new Error("Videoinspelningen misslyckades."));
+      reject(new Error(E.failed));
     };
     rec.onstop = () => {
       if (done) return;
       done = true;
       cleanup();
-      if (aborted) { reject(abortError()); return; }
+      if (aborted) { reject(abortError(opts.t)); return; }
       const mime = rec.mimeType || type[0];
       const ext: "mp4" | "webm" = mime.includes("mp4") ? "mp4" : mime.includes("webm") ? "webm" : type[1];
       const blob = new Blob(chunks, { type: mime.split(";")[0] || (ext === "mp4" ? "video/mp4" : "video/webm") });
-      if (!blob.size) { reject(new Error("Videon blev tom. Försök igen med fliken öppen.")); return; }
+      if (!blob.size) { reject(new Error(E.empty)); return; }
       opts.onProgress?.(1);
       resolve({ blob, ext });
     };

@@ -2,11 +2,13 @@
 /* Shows a small notice when a newer version of the site has been deployed. */
 import { useEffect, useState } from "react";
 import { flushAll } from "@/lib/unsaved";
+import { useT } from "@/lib/i18n/client";
 
 const MINE = process.env.BUILD_ID;
 const EVERY = 5 * 60 * 1000;
 
 export default function UpdateNotice() {
+  const t = useT();
   const [stale, setStale] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -40,9 +42,9 @@ export default function UpdateNotice() {
   if (!stale || hidden) return null;
   return (
     <div className="update" role="status">
-      <span>{failed ? "Kunde inte spara dina ändringar. Försök igen om en stund." : "Ny version av sidan finns."}</span>
-      <button type="button" className="update-go" onClick={reload} disabled={busy}>{busy ? "Sparar…" : "Ladda om"}</button>
-      <button type="button" className="update-x" aria-label="Stäng" onClick={() => setHidden(true)}>×</button>
+      <span>{failed ? t.update.saveFailed : t.update.newVersion}</span>
+      <button type="button" className="update-go" onClick={reload} disabled={busy}>{busy ? t.update.saving : t.update.reload}</button>
+      <button type="button" className="update-x" aria-label={t.common.close} onClick={() => setHidden(true)}>×</button>
     </div>
   );
 }

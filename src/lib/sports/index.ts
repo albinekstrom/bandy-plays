@@ -21,8 +21,21 @@ export const sportOf = (d: Pick<PlayData, "sport">): Sport => sportById(d.sport)
 export const knownSport = (d: Pick<PlayData, "sport">) =>
   d.sport === undefined || (typeof d.sport === "string" && Object.hasOwn(SPORTS, d.sport));
 
-/** Swedish name for a piece's label (position code), else the label itself. */
-export const positionName = (sport: Sport, label: string) => sport.names[label] ?? label;
+/** The texts a sport needs from the dictionary (`sports.<id>` in src/lib/i18n). */
+export interface SportText {
+  name: string;
+  positions: Record<string, string>;
+  codes: Record<string, string>;
+  zoneLabel: (half: number) => string;
+}
+type WithSports = { sports: { bandy: SportText } };
+export const sportText = (t: WithSports, sport: Sport): SportText =>
+  (t.sports as Record<string, SportText>)[sport.id] ?? t.sports.bandy;
+
+/** Name of a piece's position (its label is the code), else the label itself. */
+export const positionName = (t: WithSports, sport: Sport, label: string) => sportText(t, sport).positions[label] ?? label;
+/** What the board shows on a piece: the code in the language's own abbreviation, else the label. */
+export const positionCode = (t: WithSports, sport: Sport, label: string) => sportText(t, sport).codes[label] ?? label;
 
 /** The half width of the play's substitution zone, or null when the sport has none. */
 export function zoneOf(d: { zone?: number }, sport: Sport): number | null {

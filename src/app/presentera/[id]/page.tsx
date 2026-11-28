@@ -3,8 +3,12 @@ import { notFound, redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { store } from "@/lib/store";
 import Editor from "@/components/Editor";
+import { getT } from "@/lib/i18n/server";
 
-export const metadata: Metadata = { title: "Presentation · Bandyspel" };
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: `${t.editor.present} · ${t.app.name}` };
+}
 
 export default async function PresentPage({ params }: PageProps<"/presentera/[id]">) {
   if (!(await currentUser())) redirect("/login");

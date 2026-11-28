@@ -3,6 +3,7 @@ import { foreignOrigin } from "@/lib/origin";
 import { currentUser, isAdmin } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { dataOf, parsePlayData, upgrade } from "@/lib/schema";
+import { getT } from "@/lib/i18n/server";
 
 const unauthorized = () => NextResponse.json({ error: "unauthorized" }, { status: 401 });
 const forbidden = () => NextResponse.json({ error: "forbidden" }, { status: 403 });
@@ -21,7 +22,7 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/plays/[id]">) {
   if (foreign) return foreign;
   if (!(await isAdmin())) return forbidden();
   const body = await req.json().catch(() => null) as Record<string, unknown> | null;
-  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 80) || "Namnlöst" : null;
+  const name = typeof body?.name === "string" ? body.name.trim().slice(0, 80) || (await getT()).common.unnamedPlay : null;
   // everything but the name and request fields is play data, fields this version doesn't know included
   const parsed = body && parsePlayData(dataOf(body));
   const { id } = await ctx.params;

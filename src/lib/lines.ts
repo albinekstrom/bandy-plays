@@ -2,7 +2,6 @@
 import type { PlayData, Step, Variant } from "./types";
 
 export type Line = string | null; // null = main line, else a variant id
-export const MAIN_NAME = "Huvudspår";
 
 const variantOf = (d: PlayData, line: Line): Variant | undefined =>
   line ? d.variants?.find(v => v.id === line) : undefined;
@@ -30,8 +29,9 @@ export function ownFrom(d: PlayData, line: Line) {
   return variantOf(d, line)?.from ?? 0;
 }
 
-export function lineName(d: PlayData, line: Line) {
-  return variantOf(d, line)?.name ?? MAIN_NAME;
+/** A variant's own (stored) name, else `mainName` (the main line's label comes from the dictionary). */
+export function lineName(d: PlayData, line: Line, mainName: string) {
+  return variantOf(d, line)?.name ?? mainName;
 }
 
 /** The lines you can continue on from step k of `line` (more than one = a choice). */

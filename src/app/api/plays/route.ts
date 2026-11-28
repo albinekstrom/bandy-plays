@@ -4,6 +4,7 @@ import { currentUser, isAdmin } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { newPlayData } from "@/lib/play";
 import { dataOf } from "@/lib/schema";
+import { getT } from "@/lib/i18n/server";
 
 export async function GET() {
   if (!(await currentUser())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
@@ -16,11 +17,12 @@ export async function POST(req: Request) {
   const foreign = foreignOrigin(req);
   if (foreign) return foreign;
   if (!(await isAdmin())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  const t = await getT(); // names given at creation are stored text, in the creator's language
   const body = await req.json().catch(() => null);
   const copyOf = typeof body?.copyOf === "string" ? body.copyOf : null;
-  if (!copyOf) return NextResponse.json(await store().create("Nytt spel", newPlayData()), { status: 201 });
+  if (!copyOf) return NextResponse.json(await store().create(t.common.newPlay, newPlayData()), { status: 201 });
   const src = await store().get(copyOf);
   if (!src) return NextResponse.json({ error: "not found" }, { status: 404 });
-  const play = await store().create(`${src.name} (kopia)`.slice(0, 80), dataOf({ ...src }), src.tags ?? []);
+  const play = await store().create(t.common.copyOf(src.name).slice(0, 80), dataOf({ ...src }), src.tags ?? []);
   return NextResponse.json({ id: play.id }, { status: 201 });
 }

@@ -29,7 +29,6 @@ export const LIMITS = {
   ip: 20,
 } as const;
 
-export const TOO_MANY = "För många försök. Vänta en stund och försök igen.";
 
 type Rec = { fails: number; last: number }; // last = unix seconds of the latest counted attempt
 

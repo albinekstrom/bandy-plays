@@ -1,8 +1,14 @@
 # bandy-plays
 
-A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **All UI text is Swedish**; code and comments are English.
+A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
 
 Read `AGENTS.md` first: this is Next.js 16 (App Router, `proxy.ts` instead of middleware, async `params`). Docs ship in `node_modules/next/dist/docs/`.
+
+## Languages (i18n)
+- All UI text lives in `src/lib/i18n/sv.ts` (source of truth) and `en.ts` (typed as the same shape, so a missing key fails `npm run check`). **New UI text goes into both dictionaries**; never hard-code user-visible strings in components, server actions, route handlers or `src/lib`. Functions are fine for plurals and interpolation; `**bold**` and `[label](/path)` work in strings shown through `<Rich>`. `test/i18n.test.ts` checks the key sets match and nothing is empty.
+- Locale: `lang` cookie (`sv`|`en`), else Accept-Language, else Swedish; no URL prefix. Server: `await getT()` / `await locale()` from `src/lib/i18n/server.ts`. Client: `useT()` / `useLocale()` from `src/lib/i18n/client.tsx` (the root layout passes the locale; the dictionary is looked up on the client because it holds functions). The switcher is `components/LangSwitch.tsx` (server action `setLocale`).
+- Sport definitions hold no text: position names, short codes and the zone label are `sports.<id>` in the dictionaries (`positionName`, `positionCode`, `sportText` in `src/lib/sports`). The code stored on a piece (e.g. `VB`) is data and stays; only its display changes.
+- Stored data is never translated (play names, step texts, tags, variant names). Names given at creation (new play, copy, unnamed) use the creator's language.
 
 ## Commands
 - `npm run dev` — local server (http://localhost:3000)
