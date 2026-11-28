@@ -61,8 +61,11 @@ Column names are defined in `src/lib/store.ts` (`plays`: id, name, data, updated
 `scripts/export-plays.ts` dumps all plays to a JSON file. It reads `DATABASE_URL` from the environment (it is never stored in the repo):
 
 ```
-DATABASE_URL='postgres://...' npx tsx scripts/export-plays.ts backup-plays.json
+DATABASE_URL='postgres://...' npx tsx scripts/export-plays.ts                     # OS temp dir, prints the path
+DATABASE_URL='postgres://...' npx tsx scripts/export-plays.ts --out /private/path/plays.json
 ```
+
+By default the file lands in the OS temp directory, outside the repo; `--out` picks a path (keep it outside the repo too). `plays-export-*.json` is git-ignored as a safety net.
 
 The export contains only recovery fields (id, name, data, tags, revision, updated_at). Share tokens are deliberately left out, so plays restored from an export come back unshared.
 

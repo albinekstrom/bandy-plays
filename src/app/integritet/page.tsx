@@ -20,6 +20,8 @@ export default function PrivacyPage() {
         <li><b>Lösenord.</b> Sparas aldrig i klartext, bara som en envägs-hash (scrypt).</li>
         <li><b>Spel.</b> De spel och taktiker tränaren ritar, med namn och etiketter.</li>
         <li><b>Inloggningskaka.</b> En signerad session-kaka som håller dig inloggad.</li>
+        <li><b>Misslyckade inloggningsförsök.</b> För att stoppa lösenordsgissning sparas kontonamnet och en nyckelad hash av IP-adressen (inte adressen i klartext) i högst ett dygn. Rättslig grund: berättigat intresse (säkerhet).</li>
+        <li><b>Vald miljö i 3D-vyn.</b> Sparas i din webbläsares localStorage, inte som kaka, och skickas aldrig till oss.</li>
       </ul>
       <p>Vi samlar inte in e-postadress, personnummer, foton eller platsdata. Vi använder inga spårningsskript, ingen reklam och ingen analys. Den enda kakan är den nödvändiga inloggningskakan, därför visas ingen kakbanner.</p>
 
@@ -27,7 +29,8 @@ export default function PrivacyPage() {
       <p>Uppgifterna behövs för att du ska kunna logga in och för att laget ska kunna se och öva på spelen. Vi använder dem inte för något annat och säljer dem inte.</p>
 
       <h2>Var uppgifterna finns</h2>
-      <p>Databasen ligger hos Neon (Postgres) i EU, Frankfurt. Webbtjänsten körs hos Vercel, med funktionerna i Frankfurt. Utöver dessa leverantörer delas inga uppgifter med andra.</p>
+      <p>Databasen ligger hos Neon (Postgres) i EU (region att bekräfta: [region]). Webbtjänsten körs hos Vercel, med funktionerna i EU (region att bekräfta: [region]). Utöver dessa leverantörer delas inga uppgifter med andra.</p>
+      <p>Vercel Inc. är ett amerikanskt företag. Uppgifter kan därför överföras till USA, med stöd av EU–US Data Privacy Framework eller EU-kommissionens standardavtalsklausuler. [bekräfta]</p>
 
       <h2>Barn och unga</h2>
       <p>Spelare kan vara under 18 år. Därför ber vi inte om riktiga namn. Använd gärna ett smeknamn eller en förkortning. Det är klubben som ansvarar för att inhämta vårdnadshavares samtycke där det behövs.</p>

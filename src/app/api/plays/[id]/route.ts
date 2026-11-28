@@ -40,7 +40,8 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/plays/[id]">) {
     return NextResponse.json({ error: "save failed" }, { status: 500 });
   }
   if (play === "conflict") {
-    console.error("[plays:conflict] PLAY_SAVE_CONFLICT", { id, requestId: requestId(req), rev });
+    // a warning, not an error: with two tabs open a 409 is normal now and then
+    console.warn("[plays:conflict] PLAY_SAVE_CONFLICT", { id, requestId: requestId(req), rev });
     return NextResponse.json({ error: "conflict" }, { status: 409 });
   }
   return play ? NextResponse.json({ updatedAt: play.updatedAt, revision: play.revision ?? 0 }) : NextResponse.json({ error: "not found" }, { status: 404 });
