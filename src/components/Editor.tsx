@@ -10,15 +10,15 @@ import { onFlush } from "@/lib/unsaved";
 import { dataOf } from "@/lib/schema";
 import dynamic from "next/dynamic";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { Arrow, ArrowKind, Play, PlayData, Pt, Step } from "@/lib/types";
+import type { Arrow, ArrowKind, Piece, Play, PlayData, Pt, Step } from "@/lib/types";
 import { knownSport, positionCode, positionName, sportById, sportOf, zoneOf } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
 import Rich from "./Rich";
 import { clamp, dist, fitStroke, heading, pathD, spline } from "@/lib/geom";
 import {
-  arrowCurve, arrowKind, ballPoint, endState, holderRun, lobArc, passOrigin, runHandles, frameAt, movePiece, nearestPiece, placeFromStart, plan, runEndDir, skatedBefore, stepAfter, stillFrame, uid, type Frame, type Plan,
+  arrowCurve, arrowKind, ballPoint, endState, holderRun, lobArc, passOrigin, runHandles, frameAt, movePiece, nearestPiece, placeFromStart, plan, runEndDir, selfPasses, skatedBefore, stepAfter, stillFrame, uid, type Frame, type Plan,
 } from "@/lib/play";
-import { choicesAt, everyStep, lineName, lineSteps, ownFrom, receiverAt, writeLine, type Line } from "@/lib/lines";
+import { choicesAt, everyStep, lineName, lineSteps, ownFrom, receiverAt, settleLines, writeLine, type Line } from "@/lib/lines";
 import { laneStatus, type Lane } from "@/lib/lanes";
 import { autoPlace } from "@/lib/auto";
 import { spaceControl, CELL } from "@/lib/space";
@@ -50,11 +50,18 @@ interface Quiz {
   feedback: { ok: boolean; tapped: string; right: string[] } | null;
 }
 
+/** The player a "Min uppgift" link is for: by piece id, or by label for links made before ids. */
+function rolePiece(pieces: Piece[], role: string | undefined) {
+  if (!role) return undefined;
+  const us = pieces.filter(p => p.side === "us");
+  return us.find(p => p.id === role) ?? us.find(p => p.label === role);
+}
+
 export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false }: {
   initial: Play;
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
-  role?: string;     // a shared "Min uppgift" link: the label of the player it is for
+  role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
 }) {
   const t = useT();
@@ -74,7 +81,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const [save, setSave] = useState<Save>("saved");
   const [portrait, setPortrait] = useState(false);
   const [viewer, setViewer] = useState<string | null>(() =>
-    role ? initial.pieces.find(p => p.side === "us" && p.label === role)?.id ?? null : null);
+    rolePiece(initial.pieces, role)?.id ?? null);
   // finished plays open for watching; a fresh one opens for drawing
   const [mode, setMode] = useState<Mode>(readOnly || initial.steps.length > 1 ? "play" : "edit");
   const [show3d, setShow3d] = useState(false);
@@ -85,7 +92,25 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     { open: false, token: initial.shareToken ?? null, copied: false, busy: false });
   const [speed, setSpeed] = useState(1);
   const [space, setSpace] = useState(false);
-  const [more, setMore] = useState(false);
+  const [analysis, setAnalysis] = useState(false); // the settings popup on the step bar
+  const [askRemove, setAskRemove] = useState(false); // "Vill du ta bort?" before the last step goes
+  const analysisRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!analysis) return;
+    const off = (e: PointerEvent) => { if (!analysisRef.current?.contains(e.target as Node)) setAnalysis(false); };
+    document.addEventListener("pointerdown", off);
+    return () => document.removeEventListener("pointerdown", off);
+  }, [analysis]);
+  // player size on the rink in play mode (a per-viewer convenience, remembered in this browser)
+  const [bigness, setBigness] = useState(1.25);
+  useEffect(() => {
+    // read after mount, so the server render and the first client render agree
+    const load = () => {
+      try { const v = Number(localStorage.getItem("bp-size")); if (v >= 1 && v <= 1.75) setBigness(v); } catch { /* storage blocked */ }
+    };
+    load();
+  }, []);
+  const pickSize = (v: number) => { setBigness(v); try { localStorage.setItem("bp-size", String(v)); } catch { /* storage blocked */ } };
   const [video, setVideo] = useState(false);
   const [autoOpts, setAutoOpts] = useState({ us: true, them: true });
   const [sel, setSel] = useState<string | null>(null);
@@ -115,7 +140,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const posName = (code: string) => positionName(t, sport, code);
   const variants = data.variants ?? [];
   const own = ownFrom(data, line);
-  const roleId = role ? data.pieces.find(p => p.side === "us" && p.label === role)?.id ?? null : null;
+  const roleId = rolePiece(data.pieces, role)?.id ?? null;
   const labelOf = (id: string | null | undefined) => {
     const p = id ? pieceById[id] : undefined;
     return p ? (p.label ? positionCode(t, sport, p.label) : t.editor.opponentCode) : "";
@@ -134,7 +159,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     setData(fn);
   }, []);
   /** Change the steps of the line being edited (shared steps land in the main line). */
-  const commitLine = (fn: (s: Step[], d: PlayData) => Step[]) => commit(d => writeLine(d, line, fn(lineSteps(d, line), d)));
+  // an edit in step kk is carried through the later steps (and branches sharing it), so nobody teleports
+  const commitLine = (fn: (s: Step[], d: PlayData) => Step[]) => commit(d => settleLines(d, writeLine(d, line, fn(lineSteps(d, line), d)), line, kk));
   const setSteps = (fn: (s: Step[]) => Step[]) => setData(d => writeLine(d, line, fn(lineSteps(d, line))));
   const undo = useCallback(() => {
     if (!past.length) return;
@@ -648,7 +674,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   };
   const runAuto = () => {
     commitLine((s, d) => autoPlace(s, d.pieces, autoOpts, sportOf(d)));
-    setMore(false);
+    setAnalysis(false);
   };
   const setNote = (id: string, text: string) =>
     setSteps(s => s.map((x, i) => (i === kk ? { ...x, notes: { ...x.notes, [id]: text.slice(0, 120) } } : x)));
@@ -671,8 +697,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     setShare(s => (res.ok ? { open: false, token: null, copied: false, busy: false } : { ...s, busy: false }));
   }
   async function copyRoleLink(e: React.MouseEvent<HTMLButtonElement>) {
-    const r = e.currentTarget.dataset.role!;
-    try { await navigator.clipboard.writeText(`${shareUrl}?roll=${encodeURIComponent(r)}`); setShare(s => ({ ...s, copiedRole: r })); } catch { /* ignore */ }
+    const r = e.currentTarget.dataset.role!; // the piece id: two players can share a position
+    try { await navigator.clipboard.writeText(`${shareUrl}?spelare=${encodeURIComponent(r)}`); setShare(s => ({ ...s, copiedRole: r })); } catch { /* ignore */ }
   }
   async function copyShare() {
     try { await navigator.clipboard.writeText(shareUrl); setShare(s => ({ ...s, copied: true })); } catch { /* select it by hand */ }
@@ -774,7 +800,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   /* ---------- render ---------- */
   const lbl = portrait ? "rotate(90)" : undefined;
-  const holder = shownStep.ball.holder ? pieceById[shownStep.ball.holder] : null;
   const saveText = t.editor.saveState[save];
   const hideArrows = quizAsking; // the arrows would give the answer away
   const trails = useMemo(() => {
@@ -806,8 +831,38 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       : t.editor.noBall;
   }
 
+  const quizBox = quiz ? (
+    <div className={"quiz" + (quiz.feedback ? (quiz.feedback.ok ? " ok" : " wrong") : "")} role="status" aria-live="polite">
+      {quiz.done ? <>
+        <b>{t.editor.quizDone(quiz.score, quiz.asked)}</b>
+        <button className="btn" type="button" onClick={startQuiz}>{t.editor.quizAgain}</button>
+        <button className="btn ghost" type="button" onClick={endQuiz}>{t.editor.quizEnd}</button>
+      </> : quiz.feedback ? (
+        <b>{quiz.feedback.ok ? t.editor.quizRight : t.editor.quizWrong(quiz.feedback.right.map(labelOf).join(t.editor.quizOr))}</b>
+      ) : quiz.q ? (
+        <span><b>{t.editor.quizQuestion(quiz.asked + 1)}</b> {t.editor.quizAsk(nameOf(quiz.q.passer))}</span>
+      ) : <span>{t.editor.quizPlaying}</span>}
+      {!quiz.done && <><span className="quiz-score">{quiz.score}/{quiz.asked}</span>
+        <button className="btn ghost" type="button" onClick={endQuiz}>{t.editor.quizEnd}</button></>}
+    </div>
+  ) : null;
+
+  // passes left pointing at their own passer after an earlier step changed who has the ball
+  const selfBad = mode === "edit" ? selfPasses(steps) : [];
+
+  const playButtons = (
+    <div className="bar play-bar">
+      <button className="btn ghost" type="button" onClick={() => { stop(); setK(Math.max(0, kk - 1)); }} disabled={(kk === 0 && !playing) || !!quiz} aria-label={t.common.prevStep}>←</button>
+      <button className="btn" type="button" id="playstep" onClick={() => (playing ? stop() : play(kk, false))} disabled={(!playing && !next && choicesAt(data, line, kk).length < 2) || !!quiz}>
+        {playing ? t.common.pause : t.common.playStep}
+      </button>
+      <button className="btn ghost" type="button" onClick={() => { stop(); setK(Math.min(steps.length - 1, kk + 1)); }} disabled={(!next && !playing) || !!quiz} aria-label={t.common.nextStep}>→</button>
+      <button className="btn ghost" type="button" onClick={() => { setLine(null); play(0, true, { line: null }); }} disabled={playing || !!quiz || data.steps.length < 2}>{t.common.playAll}</button>
+    </div>
+  );
+
   return (
-    <main className={"wrap editor" + (present ? " present" : "")}>
+    <main className={"wrap editor" + (present ? " present" : "") + (mode === "edit" ? " editing" : "") + " bare"}>
       {save === "conflict" && (
         <div className="update conflict" role="alert">
           <span>{t.editor.conflict}</span>
@@ -824,7 +879,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       <header className="top">
         <div className="title">
           {present ? <Link className="back" href={`/spel/${initial.id}`} onClick={leave}>{t.editor.endPresentation}</Link>
-            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(role!)) : t.editor.shared}</span>
+            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(rolePiece(data.pieces, role)!.label)) : t.editor.shared}</span>
             : <Link className="back" href="/" onClick={leave}>{t.editor.myPlays}</Link>}
           <input className="name" value={name} onChange={e => setName(e.target.value)} aria-label={t.editor.playNameAria} maxLength={80} readOnly={readOnly || mode === "play"} />
         </div>
@@ -834,6 +889,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               {remoteCode ? <Rich text={t.editor.remoteOpen(typeof window !== "undefined" ? location.host : "", remoteCode)} /> : t.editor.remoteConnecting}
             </span>
             <button className="btn ghost" type="button" onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}>{t.editor.fullscreen}</button>
+            <Link className="btn" href={`/spel/${initial.id}`} onClick={e => { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); leave(e); }}>{t.editor.endPresentationShort}</Link>
           </div>
         )}
         {!readOnly && (
@@ -864,8 +920,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 <p>{t.editor.roleLinkInfo}</p>
                 <div className="role-links">
                   {data.pieces.filter(p => p.side === "us" && p.label).map(p => (
-                    <button key={p.id} type="button" className="tg" data-role={p.label} onClick={copyRoleLink}>
-                      {share.copiedRole === p.label ? t.common.copied : positionCode(t, sport, p.label)}
+                    <button key={p.id} type="button" className="tg" data-role={p.id} onClick={copyRoleLink}>
+                      {share.copiedRole === p.id ? t.common.copied : positionCode(t, sport, p.label)}
                     </button>
                   ))}
                 </div>
@@ -880,6 +936,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       )}
 
       <figure className="rink">
+        {mode === "edit" && <span className="edit-flag" aria-hidden="true">Redigeringsläge</span>}
         <svg
           ref={svgRef}
           id="field"
@@ -955,7 +1012,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 const fb = quiz?.feedback;
                 const mark = fb ? (fb.right.includes(pc.id) ? " quiz-right" : fb.tapped === pc.id ? " quiz-wrong" : "") : "";
                 return (
-                  <g key={pc.id} transform={`translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})`}>
+                  <g key={pc.id} transform={`translate(${p.x.toFixed(2)} ${p.y.toFixed(2)})` + (mode === "play" && bigness !== 1 ? ` scale(${bigness})` : "")}>
                     <path className={"nose nose-" + pc.side} d="M1.15 -0.75 L2.05 0 L1.15 0.75 Z" transform={`rotate(${p.dir.toFixed(1)})`} />
                     <circle className={(pc.side === "us" ? "p-us" : "p-them") + (key ? " key" : "") + (mode === "play" && !quiz && viewer === pc.id ? " viewer" : "") + (roleId === pc.id ? " role" : "") + (mode === "edit" && sel === pc.id ? " selected" : "") + mark} r={pc.side === "us" ? 1.4 : 1.2} />
                     {pc.label && <text className="p-lbl" y={0.05} transform={lbl} style={positionCode(t, sport, pc.label).length > 1 ? { fontSize: "1px" } : undefined}>{positionCode(t, sport, pc.label)}</text>}
@@ -971,176 +1028,176 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         </svg>
       </figure>
 
-      <aside className="side" aria-label={t.editor.controls}>
-        <section className="sec">
-          <h2 className="sec-h">{t.editor.playback}</h2>
-          <div className="bar play-bar">
-            <button className="btn ghost" type="button" onClick={() => { stop(); setK(Math.max(0, kk - 1)); }} disabled={(kk === 0 && !playing) || !!quiz} aria-label={t.common.prevStep}>←</button>
-            <button className="btn" type="button" id="playstep" onClick={() => (playing ? stop() : play(kk, false))} disabled={(!playing && !next && choicesAt(data, line, kk).length < 2) || !!quiz}>
-              {playing ? t.common.pause : t.common.playStep}
+      {/* no side panel in either mode: the rink gets the room. Edit mode has its tools in a row above
+          the rink; both modes have a caption line under it and the step bar at the bottom. */}
+      {mode === "edit" && (
+        <nav className="tools-bar" aria-label={t.editor.toolsTitle}>
+          {TOOL_IDS.map(id => (
+            <button key={id} type="button" aria-pressed={tool === id} className={"tool tool-" + id} title={t.editor.tools[id].hint} onClick={() => { setTool(id); setNotice(null); }} disabled={playing}>
+              {t.editor.tools[id].label}
             </button>
-            <button className="btn ghost" type="button" onClick={() => { stop(); setK(Math.min(steps.length - 1, kk + 1)); }} disabled={(!next && !playing) || !!quiz} aria-label={t.common.nextStep}>→</button>
-            <button className="btn ghost" type="button" onClick={() => { setLine(null); play(0, true, { line: null }); }} disabled={playing || !!quiz || data.steps.length < 2}>{t.common.playAll}</button>
-          </div>
-          {quiz && (
-            <div className={"quiz" + (quiz.feedback ? (quiz.feedback.ok ? " ok" : " wrong") : "")} role="status" aria-live="polite">
-              {quiz.done ? <>
-                <b>{t.editor.quizDone(quiz.score, quiz.asked)}</b>
-                <button className="btn" type="button" onClick={startQuiz}>{t.editor.quizAgain}</button>
-                <button className="btn ghost" type="button" onClick={endQuiz}>{t.editor.quizEnd}</button>
-              </> : quiz.feedback ? (
-                <b>{quiz.feedback.ok ? t.editor.quizRight : t.editor.quizWrong(quiz.feedback.right.map(labelOf).join(t.editor.quizOr))}</b>
-              ) : quiz.q ? (
-                <span><b>{t.editor.quizQuestion(quiz.asked + 1)}</b> {t.editor.quizAsk(nameOf(quiz.q.passer))}</span>
-              ) : <span>{t.editor.quizPlaying}</span>}
-              {!quiz.done && <><span className="quiz-score">{quiz.score}/{quiz.asked}</span>
-                <button className="btn ghost" type="button" onClick={endQuiz}>{t.editor.quizEnd}</button></>}
-            </div>
-          )}
-          {mode === "play" && !quiz && hint && <p className="hint">{hint}</p>}
-        </section>
+          ))}
+        </nav>
+      )}
 
-        {mode === "edit" && (
-          <section className="sec">
-            <h2 className="sec-h">{t.editor.toolsTitle}</h2>
-            <nav className="tools" aria-label={t.editor.toolsTitle}>
-              {TOOL_IDS.map(id => (
-                <button key={id} type="button" aria-pressed={tool === id} className={"tool tool-" + id} title={t.editor.tools[id].hint} onClick={() => { setTool(id); setNotice(null); }} disabled={playing}>
-                  {t.editor.tools[id].label}
-                </button>
-              ))}
-            </nav>
-            {notice && <p className="hint notice" role="status">{notice}</p>}
-          </section>
-        )}
+      <div className="play-caption" aria-live="polite">
+        {quizBox ?? <>
+          <span className="cap-k">{t.editor.stepHeading((anim ? anim.from : kk) + 1, steps.length)}</span>
+          {mode === "edit" ? <>
+            <input
+              className="step-text cap-input"
+              placeholder={t.editor.stepPlaceholder}
+              value={shownStep.text}
+              onFocus={snapshot}
+              onChange={e => setSteps(s => s.map((x, i) => (i === kk ? { ...x, text: e.target.value.slice(0, 140) } : x)))}
+              disabled={playing}
+              aria-label={t.editor.stepAria}
+            />
+            {sel && pieceById[sel]?.side === "us" && (
+              <label className="task-edit">
+                <span>{t.editor.taskEditFor(labelOf(sel))}</span>
+                <input
+                  value={step.notes?.[sel] ?? ""}
+                  placeholder={taskFor(sel, { ...step, notes: {} }, next, data.pieces, t, sport).text}
+                  onFocus={snapshot}
+                  onChange={e => setNote(sel, e.target.value)}
+                  disabled={playing}
+                />
+              </label>
+            )}
+            {notice && <span className="hint notice" role="status">{notice}</span>}
+            {selfBad.length > 0 && (
+              <span className="hint notice" role="status">
+                {t.editor.selfPass(selfBad.map(i => i + 1).join(", "))}
+              </span>
+            )}
+            {line && kk < own && <span className="hint">{t.editor.hintShared}</span>}
+          </> : <>
+            {!hideArrows && shownStep.text && <span className="cap-text">{shownStep.text}</span>}
+            {viewer && pieceById[viewer]?.side === "us" && (
+              <span className={"task" + (roleId === viewer ? " mine" : "")}>
+                <b>{roleId === viewer ? t.editor.yourTask : t.editor.taskFor(labelOf(viewer))}:</b> {taskFor(viewer, shownStep, shownNext, data.pieces, t, sport).text}
+              </span>
+            )}
+            {(lanes || space) && !anim && <span className="hint">{hint}</span>}
+          </>}
+        </>}
+      </div>
 
-        <section className="sec">
-          <h2 className="sec-h">{t.editor.stepHeading((anim ? anim.from : kk) + 1, steps.length)}</h2>
-          {mode === "play" ? (
-            <p className="step-text">{hideArrows ? "" : shownStep.text}</p>
-          ) : <input
-            className="step-text"
-            placeholder={t.editor.stepPlaceholder}
-            value={shownStep.text}
-            onFocus={snapshot}
-            onChange={e => setSteps(s => s.map((x, i) => (i === kk ? { ...x, text: e.target.value.slice(0, 140) } : x)))}
-            disabled={playing}
-            aria-label={t.editor.stepAria}
-          />}
-          {mode === "play" && !quiz && viewer && pieceById[viewer]?.side === "us" && (() => {
-            const task = taskFor(viewer, shownStep, shownNext, data.pieces, t, sport);
-            return (
-              <p className={"task" + (roleId === viewer ? " mine" : "")}>
-                <b>{roleId === viewer ? t.editor.yourTask : t.editor.taskFor(labelOf(viewer))}:</b> {task.text}
-              </p>
-            );
-          })()}
-          {mode === "edit" && sel && pieceById[sel]?.side === "us" && (
-            <label className="task-edit">
-              <span>{t.editor.taskEditFor(labelOf(sel))}</span>
-              <input
-                value={step.notes?.[sel] ?? ""}
-                placeholder={taskFor(sel, { ...step, notes: {} }, next, data.pieces, t, sport).text}
-                onFocus={snapshot}
-                onChange={e => setNote(sel, e.target.value)}
-                disabled={playing}
-              />
-            </label>
-          )}
-          {mode === "edit" && (
-            <div className="bar small">
-              <button className="tg" type="button" onClick={addStep} disabled={playing || (line !== null && kk < own)}>{t.editor.addStep}</button>
-              <button className="tg" type="button" onClick={removeStep} disabled={playing || steps.length < 2 || kk !== steps.length - 1 || (line !== null && kk <= own)} title={t.editor.removeLastTitle}>{t.editor.removeLast}</button>
-            </div>
-          )}
-          {holder && !hideArrows && <span className="holder">{t.editor.ball(holder.label ? posName(holder.label) : t.editor.opponentLowerNoArticle)}</span>}
-        </section>
-
-        {mode === "play" && (
-          <section className="sec">
-            <h2 className="sec-h">{t.editor.analysis}</h2>
-            <div className="bar small">
-              <button className="tg" type="button" aria-pressed={lanes} onClick={() => setLanes(v => !v)}>{t.editor.lanes}</button>
-              <button className="tg" type="button" aria-pressed={space} onClick={() => setSpace(v => !v)}>{t.editor.space}</button>
-              {!quiz && <button className="tg" type="button" onClick={startQuiz} disabled={data.steps.length < 2}>{t.editor.quiz}</button>}
-              {!quiz && viewer && pieceById[viewer] && <button className="btn" type="button" onClick={open3d}>{t.editor.see3d}</button>}
-            </div>
-          </section>
-        )}
-
-        <section className="sec more-sec">
-          <button className="tg more-btn" type="button" aria-expanded={more} onClick={() => setMore(v => !v)}>{t.editor.moreSettings} {more ? "▴" : "▾"}</button>
-          {more && (
-            <div className="more" role="dialog" aria-label={t.editor.moreSettings}>
-              <div className="more-head">
-                <span>{t.editor.moreSettings}</span>
-                <button type="button" className="more-x" aria-label={t.common.close} onClick={() => setMore(false)}>✕</button>
-              </div>
-              <div className="more-row">
-                <span className="more-lbl">{t.editor.tempo}</span>
-                <div className="seg-mini" role="group" aria-label={t.editor.tempoAria}>
-                  {[0.5, 0.75, 1, 1.5, 2].map(v => (
-                    <button key={v} type="button" aria-pressed={speed === v} data-speed={v} onClick={onSpeed}>{t.editor.speed(v)}</button>
-                  ))}
-                </div>
-              </div>
-              {mode === "play" && !present && (
-                <div className="more-row">
-                  <button className="btn" type="button" onClick={() => { stop(); setVideo(true); setMore(false); }}>{t.editor.exportVideo}</button>
-                  <span className="more-note">{t.editor.exportNote(variants.length ? lineName(data, line, t.editor.mainLine) : null)}</span>
-                </div>
-              )}
-              {!readOnly && mode === "play" && (
-                <div className="more-row">
-                  <Link className="btn" href={`/presentera/${initial.id}`} onClick={leave}>{t.editor.present}</Link>
-                  <span className="more-note">{t.editor.presentNote}</span>
-                </div>
-              )}
-              {mode === "edit" && sport.zone && zone !== null && (
-                <div className="more-row">
-                  <span className="more-lbl">{t.editor.zone}</span>
-                  <input type="range" min={sport.zone.min} max={sport.zone.max} step={0.5} value={zone} disabled={playing}
-                    onPointerDown={snapshot} onKeyDown={snapshot} onChange={e => setData(d => ({ ...d, zone: Number(e.target.value) }))}
-                    aria-label={t.editor.zoneAria} />
-                  <span className="more-note">{t.editor.zoneNote(zone)}</span>
-                </div>
-              )}
-              <div className="more-row">
-                <button className="tg" type="button" aria-pressed={showThem} onClick={() => setShowThem(v => !v)}>{t.editor.showOpponents}</button>
-                {mode === "edit" && <button className="tg" type="button" onClick={addOpponent} disabled={playing}>{t.editor.addOpponent}</button>}
-              </div>
-              {mode === "edit" && <>
-                <div className="more-row">
-                  <span className="more-lbl">{t.editor.others}</span>
-                  <button className="tg" type="button" aria-pressed={autoOpts.us} onClick={() => setAutoOpts(o => ({ ...o, us: !o.us }))}>{t.editor.ours}</button>
-                  <button className="tg" type="button" aria-pressed={autoOpts.them} onClick={() => setAutoOpts(o => ({ ...o, them: !o.them }))}>{t.editor.opponents}</button>
-                  <button className="btn" type="button" onClick={runAuto} disabled={playing || steps.length < 2 || (!autoOpts.us && !autoOpts.them)}>{t.editor.autoPlace}</button>
-                </div>
-                <p className="more-note">{t.editor.autoNote}</p>
-              </>}
-            </div>
-          )}
-        </section>
-      </aside>
-
-      <nav className="steps-bar" aria-label={t.editor.stepsNav}>
-        <span className="steps-lbl">{t.editor.stepsNav}</span>
+      <nav className={"steps-bar" + (mode === "play" ? " playing-bar" : "")} aria-label={t.editor.stepsNav}>
+        {playButtons}
         <div className="dots">
           {steps.map((s, i) => {
             const pass = s.arrows.find(a => a.kind === "pass");
             return (
-              <Fragment key={s.id}>
-                <button type="button" className={i === (anim ? anim.from : kk) ? "cur" : i < kk ? "done" : ""} onClick={() => { stop(); setK(i); }} aria-label={t.editor.stepAriaN(i + 1, pass ? (pass.lob ? "lob" : "pass") : null)} aria-current={i === kk ? "step" : undefined} disabled={!!quiz}>
-                  {i + 1}
-                </button>
-                {/* the pass is an in-between step: a small pink ball between the steps (a marker only;
-                    the step's own button says it) */}
-                {pass && <span className={"pass-dot" + (pass.lob ? " lob" : "")} aria-hidden="true" title={pass.lob ? t.editor.lobTitle : t.editor.passTitle} />}
-              </Fragment>
+              // a step that ends in a pass is drawn as a ball instead of a square
+              <button key={s.id} type="button" className={(i === (anim ? anim.from : kk) ? "cur" : i < kk ? "done" : "") + (pass ? " pass" : "")} onClick={() => { stop(); setK(i); }} aria-label={t.editor.stepAriaN(i + 1, pass ? (pass.lob ? "lob" : "pass") : null)} title={pass ? t.editor.stepAriaN(i + 1, pass.lob ? "lob" : "pass") : undefined} aria-current={i === kk ? "step" : undefined} disabled={!!quiz}>
+                {i + 1}
+              </button>
             );
           })}
         </div>
+        <div className="bar-right">
+          {mode === "edit" && (
+            <div className="step-edit">
+              <button type="button" onClick={addStep} disabled={playing || (line !== null && kk < own)} aria-label={t.editor.addStepAria} title={t.editor.addStepAria}>+</button>
+              <button type="button" onClick={() => setAskRemove(true)} disabled={playing || steps.length < 2 || kk !== steps.length - 1 || (line !== null && kk <= own)} aria-label={t.editor.removeLast} title={`${t.editor.removeLast}. ${t.editor.removeLastTitle}`}>−</button>
+            </div>
+          )}
+          <div className="analysis-wrap" ref={analysisRef}>
+            <button type="button" className={"analysis-btn" + (mode === "play" && (lanes || space) ? " on" : "")} aria-expanded={analysis} aria-haspopup="dialog" onClick={() => setAnalysis(v => !v)} disabled={!!quiz}>
+              {t.editor.settings} <span aria-hidden="true">{analysis ? "▾" : "▴"}</span>
+            </button>
+            {analysis && (
+              <div className="analysis-pop" role="dialog" aria-label={t.editor.settings} onKeyDown={e => { if (e.key === "Escape") setAnalysis(false); }}>
+                <div className="more-head">
+                  <span>{t.editor.settings}</span>
+                  <button type="button" className="more-x" aria-label={t.common.close} onClick={() => setAnalysis(false)}>✕</button>
+                </div>
+                {mode === "play" && <>
+                  <p className="pop-sub">{t.editor.analysis}</p>
+                  <button type="button" className="an-opt" aria-pressed={lanes} onClick={() => setLanes(v => !v)}>
+                    <b>{t.editor.lanes}</b><span>{t.editor.lanesNote}</span>
+                  </button>
+                  <button type="button" className="an-opt" aria-pressed={space} onClick={() => setSpace(v => !v)}>
+                    <b>{t.editor.space}</b><span>{t.editor.spaceNote}</span>
+                  </button>
+                  <button type="button" className="an-opt go" onClick={() => { setAnalysis(false); startQuiz(); }} disabled={data.steps.length < 2}>
+                    <b>{t.editor.quiz}</b><span>{t.editor.quizNote}</span>
+                  </button>
+                  {viewer && pieceById[viewer] && (
+                    <button type="button" className="an-opt go" onClick={() => { setAnalysis(false); open3d(); }}>
+                      <b>{t.editor.see3d}</b><span>{t.editor.see3dNote(labelOf(viewer))}</span>
+                    </button>
+                  )}
+                </>}
+                <p className="pop-sub">{t.editor.display}</p>
+                <div className="more-row">
+                  <span className="more-lbl">{t.editor.tempo}</span>
+                  <div className="seg-mini" role="group" aria-label={t.editor.tempoAria}>
+                    {[0.5, 0.75, 1, 1.5, 2].map(v => (
+                      <button key={v} type="button" aria-pressed={speed === v} data-speed={v} onClick={onSpeed}>{t.editor.speed(v)}</button>
+                    ))}
+                  </div>
+                </div>
+                {mode === "play" && (
+                  <div className="more-row">
+                    <span className="more-lbl">{t.editor.playerSize}</span>
+                    <div className="seg-mini" role="group" aria-label={t.editor.playerSizeAria}>
+                      {([[1, "normal"], [1.25, "bigger"], [1.5, "biggest"]] as const).map(([v, k]) => (
+                        <button key={v} type="button" aria-pressed={bigness === v} onClick={() => pickSize(v)}>{t.editor.sizes[k]}</button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className="more-row">
+                  <button className="tg" type="button" aria-pressed={showThem} onClick={() => setShowThem(v => !v)}>{t.editor.showOpponents}</button>
+                  {mode === "edit" && <button className="tg" type="button" onClick={addOpponent} disabled={playing}>{t.editor.addOpponent}</button>}
+                </div>
+                {mode === "edit" && <>
+                  {sport.zone && zone !== null && <>
+                    <p className="pop-sub">{t.editor.pitch}</p>
+                    <div className="more-row">
+                      <span className="more-lbl">{t.editor.zone}</span>
+                      <input type="range" min={sport.zone.min} max={sport.zone.max} step={0.5} value={zone} disabled={playing}
+                        onPointerDown={snapshot} onKeyDown={snapshot} onChange={e => setData(d => ({ ...d, zone: Number(e.target.value) }))}
+                        aria-label={t.editor.zoneAria} />
+                      <span className="more-note">{t.editor.zoneNote(zone)}</span>
+                    </div>
+                  </>}
+                  <p className="pop-sub">{t.editor.others}</p>
+                  <div className="more-row">
+                    <button className="tg" type="button" aria-pressed={autoOpts.us} onClick={() => setAutoOpts(o => ({ ...o, us: !o.us }))}>{t.editor.ours}</button>
+                    <button className="tg" type="button" aria-pressed={autoOpts.them} onClick={() => setAutoOpts(o => ({ ...o, them: !o.them }))}>{t.editor.opponents}</button>
+                    <button className="btn" type="button" onClick={runAuto} disabled={playing || steps.length < 2 || (!autoOpts.us && !autoOpts.them)}>{t.editor.autoPlace}</button>
+                  </div>
+                  <p className="more-note">{t.editor.autoNote}</p>
+                </>}
+                {mode === "play" && !present && <>
+                  <p className="pop-sub">{t.editor.share}</p>
+                  <div className="more-row">
+                    <button className="btn" type="button" onClick={() => { stop(); setVideo(true); setAnalysis(false); }}>{t.editor.exportVideo}</button>
+                    {!readOnly && <Link className="btn ghost" href={`/presentera/${initial.id}`} onClick={leave}>{t.editor.present}</Link>}
+                  </div>
+                </>}
+              </div>
+            )}
+          </div>
+        </div>
       </nav>
+
+      {askRemove && (
+        <div className="pop" role="dialog" aria-modal="true" aria-labelledby="rm-h" onKeyDown={e => { if (e.key === "Escape") setAskRemove(false); }}
+          onClick={e => { if (e.target === e.currentTarget) setAskRemove(false); }}>
+          <div className="pop-card">
+            <p className="pop-k">{t.editor.stepHeading(steps.length, steps.length)}</p>
+            <h2 id="rm-h">{t.editor.askRemove}</h2>            <div className="pop-yn">
+              <button className="btn" type="button" onClick={() => { setAskRemove(false); removeStep(); }}>{t.common.yes}</button>
+              <button className="btn ghost" type="button" onClick={() => setAskRemove(false)} autoFocus>{t.common.no}</button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {choice && (
         <div className="pop" role="dialog" aria-modal="true" aria-labelledby="pop-h">

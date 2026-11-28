@@ -1,0 +1,220 @@
+"use client";
+/* The team's lineup: drag the players on the ice into place, name them, give each a
+   two-letter position. Substitutes (avbytare) sit on the bench by the middle line, under
+   the rink; drag a player between bench and ice. Saves by itself. */
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import Rink from "./Rink";
+import { DEFAULT_SPORT } from "@/lib/sports";
+import { useT } from "@/lib/i18n/client";
+import { ON_ICE, MAX_PLAYERS, POS_RE, onIce, type Lineup, type LineupPlayer } from "@/lib/lineup";
+import { saveLineup } from "@/app/uppstallning/actions";
+
+// the lineup is for the team's one sport; per-team sports come with multiple teams (#11)
+const SPORT = DEFAULT_SPORT;
+const { length: L, width: W, start: { us: US_START } } = SPORT;
+const MIDY = W / 2;
+
+const newId = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
+const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
+const R = 3.2;              // player circle radius on this page (bigger than in plays)
+const BENCH_Y = W + 7;      // first bench row, under the rink
+const BENCH_ROW = 10;       // metres between bench rows
+const BENCH_GAP = 9;        // metres between substitutes
+const PER_ROW = 9;
+const round = (v: number) => Math.round(v * 10) / 10;
+
+/** Where substitute i sits: rows centred on the middle line. */
+function benchSpot(i: number, n: number): [number, number] {
+  const row = Math.floor(i / PER_ROW), inRow = Math.min(PER_ROW, n - row * PER_ROW);
+  return [L / 2 + (i % PER_ROW - (inRow - 1) / 2) * BENCH_GAP, BENCH_Y + row * BENCH_ROW];
+}
+
+export default function LineupEditor({ initial, canEdit }: { initial: Lineup; canEdit: boolean }) {
+  const t = useT();
+  const [players, setPlayers] = useState<LineupPlayer[]>(initial.players);
+  const [saved, setSaved] = useState(JSON.stringify(initial.players));
+  const [status, setStatus] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
+  const [sel, setSel] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
+  const busy = useRef(false);
+
+  const ice = players.filter(onIce);
+  const bench = players.filter(p => !onIce(p));
+  const json = JSON.stringify(players);
+  const dirty = json !== saved;
+  const bad = players.some(p => !POS_RE.test(p.pos));
+  const rows = Math.max(1, Math.ceil(bench.length / PER_ROW));
+  const viewH = W + 3 + 4 + rows * BENCH_ROW;
+
+  // the newest edit, for a save started from a timer or from a link
+  const latest = useRef({ json, saved, bad });
+  useEffect(() => { latest.current = { json, saved, bad }; });
+
+  /** Save what is shown now (after a save already on its way); true when it is all saved. */
+  const flush = async (): Promise<boolean> => {
+    while (busy.current) await new Promise(r => setTimeout(r, 50));
+    const { json: now, saved: done, bad: invalid } = latest.current;
+    if (now === done) return true;
+    if (invalid) return false;
+    busy.current = true;
+    setStatus({ busy: true, error: null });
+    const r = await saveLineup({ players: JSON.parse(now) }).catch(() => ({ ok: false, msg: t.lineup.saveFailed }));
+    busy.current = false;
+    if (r.ok) { setSaved(now); latest.current = { ...latest.current, saved: now }; }
+    setStatus({ busy: false, error: r.ok ? null : r.msg ?? t.lineup.saveFailed });
+    return r.ok && latest.current.json === now;
+  };
+
+  // save by itself a moment after the last change (one request at a time; a change made
+  // while one is out is saved when it returns)
+  useEffect(() => {
+    if (!canEdit || !dirty || bad || drag) return;
+    const timer = setTimeout(() => { if (!busy.current) void flush(); }, 700);
+    return () => clearTimeout(timer);
+  }, [canEdit, dirty, bad, drag, json, status.busy]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // leaving through an app link saves first (beforeunload doesn't run for those), and stays
+  // here if the save fails
+  const router = useRouter();
+  const leave = (e: React.MouseEvent<HTMLAnchorElement>) => {
+    if (!canEdit || (!dirty && !status.busy)) return;
+    e.preventDefault();
+    const href = e.currentTarget.getAttribute("href")!;
+    void flush().then(ok => { if (ok) router.push(href); });
+  };
+
+  // warn before leaving with changes not yet saved
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => e.preventDefault();
+    addEventListener("beforeunload", warn);
+    return () => removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
+  const update = (id: string, patch: Partial<LineupPlayer>) => setPlayers(ps => ps.map(p => (p.id === id ? { ...p, ...patch } : p)));
+
+  const toWorld = (e: React.PointerEvent): [number, number] => {
+    const svg = svgRef.current!;
+    const pt = svg.createSVGPoint();
+    pt.x = e.clientX; pt.y = e.clientY;
+    const w = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+    return [clamp(w.x, 0, L), clamp(w.y, 0, viewH - 3)];
+  };
+
+  /** A substitute goes on at his position's usual spot if it is free, else in front of our goal. */
+  const spotFor = (pos: string): [number, number] => {
+    const std = US_START.find(([lbl]) => lbl === pos);
+    const taken = (x: number, y: number) => ice.some(p => Math.hypot(p.x! - x, p.y! - y) < 4);
+    if (std && !taken(std[1], std[2])) return [std[1], std[2]];
+    for (let i = 0; i < 20; i++) { const x = 20 + (i % 5) * 6, y = MIDY + (Math.floor(i / 5) - 1.5) * 8; if (!taken(x, y)) return [x, y]; }
+    return [30, MIDY];
+  };
+
+  const toBench = (id: string) => setPlayers(ps => ps.map(p => (p.id === id ? { id: p.id, name: p.name, pos: p.pos } : p)));
+  const toIce = (id: string, at?: [number, number]) => {
+    if (ice.length >= ON_ICE) return;
+    const p = players.find(x => x.id === id)!;
+    const [x, y] = at ?? spotFor(p.pos);
+    update(id, { x: round(x), y: round(y) });
+  };
+  const addSub = () => {
+    if (players.length >= MAX_PLAYERS) return;
+    const id = newId();
+    setPlayers(ps => [...ps, { id, name: "", pos: "A" }]);
+    setSel(id);
+  };
+  const remove = (id: string) => { setPlayers(ps => ps.filter(p => p.id !== id)); if (sel === id) setSel(null); };
+
+  const drop = () => {
+    if (!drag) return;
+    const p = players.find(x => x.id === drag.id);
+    setDrag(null);
+    if (!p) return;
+    const onRink = drag.y <= W;
+    if (onIce(p)) {
+      if (onRink) update(p.id, { x: round(drag.x), y: round(drag.y) });
+      else toBench(p.id); // dragged off the ice onto the bench
+    } else if (onRink) toIce(p.id, [drag.x, drag.y]); // in from the bench (not if 11 are on)
+  };
+
+  const piece = (p: LineupPlayer, x: number, y: number) => (
+    <g key={p.id} transform={`translate(${x} ${y})`} className={"lu-p" + (canEdit ? " drag" : "") + (drag?.id === p.id ? " dragging" : "")}
+      onPointerDown={e => {
+        setSel(p.id);
+        if (!canEdit) return;
+        const [wx, wy] = toWorld(e);
+        setDrag({ id: p.id, x: wx, y: wy });
+        try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* stale pointer */ }
+      }}>
+      <circle className={"p-us" + (sel === p.id ? " selected" : "")} r={R} />
+      <text className="lu-pos-t" y={0.1} style={p.pos.length > 1 ? { fontSize: "2.3px" } : undefined}>{p.pos}</text>
+      {p.name && <text className="lu-tag" y={R + 2.8}>{p.name}</text>}
+    </g>
+  );
+
+  const row = (p: LineupPlayer, isIce: boolean) => (
+    <li key={p.id} className={"lu-row" + (sel === p.id ? " sel" : "")} onClick={() => setSel(p.id)}>
+      <input className={"lu-pos" + (POS_RE.test(p.pos) ? "" : " bad")} value={p.pos} maxLength={2} disabled={!canEdit}
+        onChange={e => update(p.id, { pos: e.target.value.toUpperCase().replace(/[^A-ZÅÄÖ]/g, "") })}
+        aria-label={t.lineup.posAria(p.name)} />
+      <input className="lu-name" value={p.name} maxLength={30} placeholder={t.lineup.name} disabled={!canEdit}
+        onChange={e => update(p.id, { name: e.target.value })} aria-label={`Namn, ${p.pos}`} />
+      {canEdit && (isIce
+        ? <button type="button" className="tg" onClick={e => { e.stopPropagation(); toBench(p.id); }}>{t.lineup.toBench}</button>
+        : <>
+          <button type="button" className="tg" onClick={e => { e.stopPropagation(); toIce(p.id); }} disabled={ice.length >= ON_ICE} title={ice.length >= ON_ICE ? t.lineup.iceFull(ON_ICE) : undefined}>{t.lineup.toIce}</button>
+          <button type="button" className="lu-x" aria-label={t.lineup.remove(p.name || p.pos)} onClick={e => { e.stopPropagation(); remove(p.id); }}>✕</button>
+        </>)}
+    </li>
+  );
+
+  const benchW = Math.min(PER_ROW, Math.max(1, bench.length)) * BENCH_GAP + 2;
+
+  return (
+    <>
+    <header className="top">
+      <div className="title">
+        <Link className="back" href="/" onClick={leave}>{t.lineup.back}</Link>
+        <h1>{t.lineup.title}</h1>
+      </div>
+    </header>
+    <div className="lineup">
+      <div className="lu-bar">
+        {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
+        {canEdit && (
+          <span className={"save " + (status.busy ? "saving" : status.error ? "error" : dirty ? "dirty" : "saved")} role="status">
+            {status.busy ? t.editor.saveState.saving : status.error ? status.error : bad ? t.lineup.badPos : dirty ? t.editor.saveState.dirty : t.editor.saveState.saved}
+          </span>
+        )}
+      </div>
+
+      <figure className="lu-rink">
+        <svg ref={svgRef} viewBox={`-4 -3 113 ${viewH}`} role="img" aria-label={t.lineup.rinkAria}
+          onPointerMove={e => { if (drag) { const [x, y] = toWorld(e); setDrag({ ...drag, x, y }); } }}
+          onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
+          <Rink portrait={false} sport={SPORT} zone={null} />
+          {/* the bench by the middle line */}
+          <text className="lu-bench-t" x={L / 2 - benchW / 2 - 1.2} y={W + 2 + BENCH_ROW / 2}>{t.lineup.bench}</text>
+          <g className="players">
+            {bench.map((p, i) => { const [x, y] = drag?.id === p.id ? [drag.x, drag.y] : benchSpot(i, bench.length); return piece(p, x, y); })}
+            {ice.map(p => (drag?.id === p.id ? piece(p, drag.x, drag.y) : piece(p, p.x!, p.y!)))}
+          </g>
+        </svg>
+      </figure>
+
+      <section className="lu-list lu-ice">
+        <h2 className="sec-h">{t.lineup.onIce(ice.length, ON_ICE)}</h2>
+        <ul>{ice.map(p => row(p, true))}</ul>
+      </section>
+      <section className="lu-list lu-bench">
+        <h2 className="sec-h">{t.lineup.subs(bench.length)}</h2>
+        {bench.length ? <ul>{bench.map(p => row(p, false))}</ul> : <p className="lu-note">{t.lineup.noSubs}</p>}
+        {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
+      </section>
+    </div>
+    </>
+  );
+}

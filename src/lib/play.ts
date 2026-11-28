@@ -7,10 +7,11 @@ import { along, clamp, curvePts, spline, dist, ease, heading, lerp, lerpAngle, m
 export const uid = () =>
   globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-export function newPlayData(sport: Sport = DEFAULT_SPORT): PlayData {
+/** A new play; `start` is our players' places (the team's lineup), else the sport's default shape. */
+export function newPlayData(sport: Sport = DEFAULT_SPORT, start: [string, number, number][] = sport.start.us): PlayData {
   const pieces: Piece[] = [];
   const pos: Record<string, Pos> = {};
-  for (const [label, x, y] of sport.start.us) {
+  for (const [label, x, y] of start) {
     const id = uid();
     pieces.push({ id, side: "us", label });
     pos[id] = { x, y, dir: 0 };
@@ -20,7 +21,8 @@ export function newPlayData(sport: Sport = DEFAULT_SPORT): PlayData {
     pieces.push({ id, side: "them", label: "" });
     pos[id] = { x, y, dir: 180 };
   });
-  const mv = pieces[0].id;
+  // the goalkeeper (the sport's first start position) starts with the ball
+  const mv = (pieces.find(p => p.label === sport.start.us[0]?.[0]) ?? pieces[0]).id;
   return { sport: sport.id, pieces, steps: [{ id: uid(), text: "", pos, ball: { holder: mv, x: pos[mv].x, y: pos[mv].y }, arrows: [] }] };
 }
 
@@ -279,6 +281,53 @@ export function endState(step: Step, pieces: Piece[]): { pos: Record<string, Pos
     ball = { holder: rec, x: e[0], y: e[1] };
   }
   return { pos, ball };
+}
+
+/** After an edit in step k: carry it through the later steps, so nobody teleports and the
+    ball stays with whoever had it. Only what was carried before the edit is carried now
+    (a player who stood still between two steps, a ball kept without a pass), matched by
+    step id, so deliberate changes in old plays are left alone, and so is whatever the edit
+    itself changed in a later step. Facing is never touched. */
+export function settleFrom(before: Step[], after: Step[], k: number): Step[] {
+  const was = new Map(before.map(s => [s.id, s]));
+  let out = after;
+  for (let j = Math.max(1, k + 1); j < out.length; j++) {
+    const prev = out[j - 1], cur = out[j];
+    const bPrev = was.get(prev.id), bCur = was.get(cur.id);
+    if (!bPrev || !bCur) continue; // a new step is made from the one before it
+    let pos = cur.pos;
+    for (const [id, q] of Object.entries(cur.pos)) {
+      const p = prev.pos[id], bp = bPrev.pos[id], bq = bCur.pos[id];
+      if (!p || !bp || !bq) continue;
+      if (prev.arrows.some(a => a.kind !== "pass" && a.piece === id)) continue; // his run takes him there
+      if (bPrev.arrows.some(a => a.kind !== "pass" && a.piece === id)) continue;
+      if (q.x !== bq.x || q.y !== bq.y) continue; // the edit placed him here itself (auto-place)
+      const stood = bq.x === bp.x && bq.y === bp.y;
+      if (stood && (q.x !== p.x || q.y !== p.y)) {
+        if (pos === cur.pos) pos = { ...cur.pos };
+        pos[id] = { ...q, x: p.x, y: p.y };
+      }
+    }
+    let ball = cur.ball;
+    const kept = !bPrev.arrows.some(a => a.kind === "pass") && bCur.ball.holder === bPrev.ball.holder
+      && cur.ball.holder === bCur.ball.holder; // a holder the edit set itself stays
+    if (kept && !prev.arrows.some(a => a.kind === "pass") && cur.ball.holder !== prev.ball.holder) ball = { ...cur.ball, holder: prev.ball.holder, ...(prev.ball.holder ? {} : { x: prev.ball.x, y: prev.ball.y }) };
+    if (pos !== cur.pos || ball !== cur.ball) {
+      if (out === after) out = after.slice();
+      out[j] = { ...cur, pos, ball };
+    }
+  }
+  return out;
+}
+
+/** Steps whose pass now goes to the player who passes it (after an earlier step changed who has the ball). */
+export function selfPasses(steps: Step[]): number[] {
+  const bad: number[] = [];
+  steps.forEach((s, i) => {
+    const nx = steps[i + 1];
+    if (nx && s.ball.holder && s.arrows.some(a => a.kind === "pass") && nx.ball.holder === s.ball.holder) bad.push(i);
+  });
+  return bad;
 }
 
 /** The way a piece faces at the end of its run from step k-1, or null if it didn't skate. */

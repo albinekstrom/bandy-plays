@@ -6,7 +6,6 @@ import { store } from "@/lib/store";
 import { logout } from "./login/actions";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
-import LangSwitch from "@/components/LangSwitch";
 import Rich from "@/components/Rich";
 import NewPlayButton from "@/components/NewPlayButton";
 import PlayList from "@/components/PlayList";
@@ -28,7 +27,7 @@ export default async function Home() {
         </div>
         <div className="bar">
           {admin && <NewPlayButton />}
-          <LangSwitch />
+          <Link className="btn ghost" href="/uppstallning">{t.home.lineup}</Link>
           <Link className="btn ghost" href="/konton">{t.home.accounts}</Link>
           <form action={logout}><button className="btn ghost" type="submit">{t.home.logout}</button></form>
         </div>

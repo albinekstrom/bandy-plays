@@ -30,7 +30,6 @@ export default async function Accounts() {
           <Link className="back" href="/">{t.accounts.back}</Link>
           <h1>{t.accounts.title}</h1>
         </div>
-        <div className="bar"><LangSwitch /></div>
       </header>
       <p className="acc-note"><Rich text={t.accounts.signedInAs(me.name.toUpperCase(), ROLE_NAMES[me.role])} /></p>
       {admin && <>
@@ -63,6 +62,11 @@ export default async function Accounts() {
           <TeamCodeForm suggestion={randomTeamCode()} />
         </section>
       </>}
+      <section className="acc">
+        <h2>{t.lang.label}</h2>
+        <p className="acc-note">{t.accounts.languageNote}</p>
+        <LangSwitch />
+      </section>
       <section className="acc">
         <h2>{t.accounts.changeTitle}</h2>
         <ChangePasswordForm />

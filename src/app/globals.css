@@ -508,9 +508,102 @@ select.field{appearance:auto}
 .steps-bar .dots button.done{background:rgba(255,255,255,.14);border-color:rgba(255,255,255,.5);color:#fff}
 .steps-bar .dots button.cur{background:var(--rosa);border-color:var(--rosa);color:#fff}
 .steps-bar .dots button:focus-visible{outline:2px solid #fff;outline-offset:2px}
-/* a pass between two steps: a smaller pink ball (a lob gets a white ring) */
-.steps-bar .dots .pass-dot{flex:none;width:16px;height:16px;align-self:center;border-radius:50%;background:var(--rosa);margin:0 -2px}
-.steps-bar .dots .pass-dot.lob{box-shadow:0 0 0 2px var(--natt),0 0 0 3px #fff}
+/* a step that ends in a pass is a ball: same colours as the squares, just round */
+.steps-bar .dots button.pass{border-radius:50%}
+/* three columns: controls left, the step numbers centred, + − or settings right */
+.steps-bar{position:relative;display:grid;grid-template-columns:minmax(0, 1fr) minmax(0, auto) minmax(0, 1fr);gap:24px}
+.steps-bar > :first-child{justify-self:start}
+.steps-bar .dots{justify-self:center;max-width:100%}
+.steps-bar > :nth-child(3){justify-self:end}
+
+/* edit mode: + and − for steps at the end of the bar */
+.step-edit{display:flex;gap:6px;flex:none}
+.step-edit button{width:36px;height:36px;border:2px solid rgba(255,255,255,.5);border-radius:0;background:transparent;color:#fff;
+  font:800 24px/1 var(--head);cursor:pointer;display:grid;place-items:center}
+.step-edit button:hover:not(:disabled){background:var(--rosa);border-color:var(--rosa)}
+.step-edit button:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.step-edit button:disabled{opacity:.3;cursor:default}
+
+/* play mode: playback on the left of the bar, analysis on the right */
+.steps-bar .play-bar{flex:none}
+.steps-bar .play-bar #playstep{min-width:130px}
+.steps-bar .play-bar .btn.ghost{background:transparent;color:#fff;border-color:rgba(255,255,255,.5)}
+.steps-bar .play-bar .btn.ghost:hover:not(:disabled){border-color:#fff}
+.steps-bar .play-bar .btn:disabled{opacity:.35}
+.steps-bar .play-bar .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.analysis-wrap{position:relative;flex:none}
+.analysis-btn{min-height:40px;padding:0 14px;border:2px solid rgba(255,255,255,.5);border-radius:0;background:transparent;color:#fff;
+  font:800 15px var(--head);letter-spacing:.1em;text-transform:uppercase;cursor:pointer}
+.analysis-btn:hover:not(:disabled),.analysis-btn[aria-expanded="true"]{border-color:#fff}
+.analysis-btn.on{border-color:var(--rosa);box-shadow:inset 0 -4px 0 var(--rosa)}
+.analysis-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.analysis-btn:disabled{opacity:.35;cursor:default}
+.analysis-pop{position:absolute;right:0;bottom:calc(100% + 14px);z-index:20;width:min(360px, calc(100vw - 32px));
+  max-height:calc(100dvh - 120px);overflow-y:auto;
+  background:var(--is);border-top:4px solid var(--rod);padding:14px;display:flex;flex-direction:column;gap:8px;
+  box-shadow:0 16px 48px rgba(15,27,42,.35);animation:popin .2s ease-out}
+.an-opt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;border:2px solid var(--natt);border-radius:0;
+  background:#fff;color:var(--natt);text-align:left;cursor:pointer}
+.an-opt b{font:800 19px/1.1 var(--head);letter-spacing:.04em;text-transform:uppercase}
+.an-opt span{font-size:13px;line-height:1.35;color:var(--skiffer)}
+.an-opt[aria-pressed="true"]{background:var(--natt);color:#fff;box-shadow:inset 6px 0 0 var(--rosa)}
+.an-opt[aria-pressed="true"] span{color:rgba(255,255,255,.75)}
+.an-opt:hover:not(:disabled){border-color:var(--rosa)}
+.an-opt.go:hover:not(:disabled){background:var(--rosa);color:#fff}
+.an-opt.go:hover:not(:disabled) span{color:#fff}
+.an-opt:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
+.an-opt:disabled{opacity:.4;cursor:default}
+.pop-sub{margin:6px 0 0;font:800 13px var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--skiffer)}
+.analysis-pop .more-row .more-lbl{min-width:100px}
+.analysis-pop .btn{min-height:36px;padding:0 14px;font-size:15px}
+@media (prefers-reduced-motion:reduce){.analysis-pop{animation:none}}
+
+/* play mode without the side panel: the rink takes the width, a caption line above the step bar */
+.play-caption{grid-area:caption;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;min-height:28px;padding:0 2px}
+.cap-k{font:800 14px var(--head);letter-spacing:.12em;text-transform:uppercase;color:var(--skiffer)}
+.cap-text{font:700 20px/1.2 var(--head);letter-spacing:.02em;color:var(--natt)}
+.play-caption .task{margin:0}
+.present .cap-text{font-size:clamp(26px, 3.4vw, 46px)}
+.play-caption .quiz{flex:1 1 100%}
+.editor.bare{grid-template-areas:"top" "rink" "caption" "steps";grid-template-rows:auto auto auto auto}
+.editor.bare.editing{grid-template-areas:"top" "tools" "rink" "caption" "steps";grid-template-rows:auto auto auto auto auto}
+@media (min-width:820px) and (orientation:landscape){
+  .editor.bare{grid-template-columns:minmax(0, 1fr);grid-template-rows:auto minmax(0, 1fr) auto auto;grid-template-areas:"top" "rink" "caption" "steps"}
+  .editor.bare.editing{grid-template-rows:auto auto minmax(0, 1fr) auto auto;grid-template-areas:"top" "tools" "rink" "caption" "steps"}
+}
+
+/* edit mode: the tools in one row above the rink */
+.tools-bar{grid-area:tools;display:flex;gap:4px;min-width:0;overflow-x:auto}
+.tools-bar .tool{flex:1 1 0;min-width:96px;max-width:180px}
+.cap-input{flex:1 1 260px;font:700 20px/1.2 var(--head);letter-spacing:.02em}
+.play-caption .task-edit{display:flex;align-items:center;gap:8px;flex:1 1 320px;margin:0}
+.play-caption .task-edit input{flex:1;min-width:0}
+.play-caption .notice{flex:1 1 100%}
+
+/* bar: the right-hand group (+ − and settings) */
+.bar-right{display:flex;align-items:center;gap:12px}
+
+/* confirm popup (remove the last step) */
+.pop-yn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
+.pop-yn .btn{min-height:52px}
+
+@media (max-width:700px){
+  .steps-bar{grid-template-columns:minmax(0, 1fr) auto;grid-template-areas:"pb pb" "dots set";row-gap:8px;gap:8px 12px}
+  .steps-bar .play-bar{grid-area:pb;justify-self:stretch}
+  .steps-bar .dots{grid-area:dots;justify-self:start}
+  .steps-bar .bar-right{grid-area:set}
+  .steps-bar .play-bar #playstep{flex:1;min-width:0}
+}
+
+/* edit mode is clearly marked: pink frame and a striped band with a tag over the rink, pink edge on the step bar */
+.editor .rink{position:relative}
+.editor.editing .rink{box-shadow:inset 0 0 0 3px var(--rosa)}
+.editor.editing .rink::before{content:"";position:absolute;inset:0 0 auto 0;height:6px;pointer-events:none;
+  background:repeating-linear-gradient(-45deg, var(--rosa) 0 8px, #fff 8px 16px)}
+.edit-flag{position:absolute;top:0;left:0;z-index:5;display:flex;align-items:center;gap:8px;padding:6px 14px 6px 12px;pointer-events:none;
+  background:var(--rosa);color:#fff;font:800 15px/1 var(--head);letter-spacing:.14em;text-transform:uppercase}
+.edit-flag::before{content:"";width:10px;height:10px;background:#fff;transform:rotate(45deg)}
+.editor.editing .steps-bar{box-shadow:inset 0 4px 0 var(--rosa)}
 
 /* wide landscape screens: rink as large as possible, controls in a column on the right, steps along the bottom */
 @media (min-width:820px) and (orientation:landscape){
@@ -544,3 +637,41 @@ select.field{appearance:auto}
 .legal-draft{padding:8px 12px;border:2px solid var(--gul);background:#FFF8E1;font-size:14px}
 .lang{flex:none}
 .gate .lang{align-self:center;margin-top:4px}
+/* ---------- lineup (uppställning): rink with the players on the ice, lists beside it ---------- */
+.lineup-page{max-width:1600px}
+/* rink, then "På isen", then the substitutes to the right of it */
+.lineup{display:grid;grid-template-columns:minmax(0, 1fr) minmax(260px, 320px) minmax(240px, 300px);grid-template-areas:"bar bar bar" "rink ice bench";gap:16px 24px;align-items:start}
+.lu-bar{grid-area:bar;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px}
+.lu-bar .lu-note{flex:1 1 300px}
+.lu-note{margin:0;font-size:14px;color:var(--skiffer)}
+.lu-rink{grid-area:rink;margin:0}
+.lu-rink svg{display:block;width:100%;height:auto;touch-action:none;user-select:none}
+.lu-p.drag{cursor:grab}
+.lu-p.drag:active{cursor:grabbing}
+.lu-tag{font:700 2.8px var(--body);fill:var(--natt);text-anchor:middle;dominant-baseline:central;paint-order:stroke;stroke:#fff;stroke-width:.7px;pointer-events:none}
+.lu-pos-t{font:800 2.9px var(--head);fill:#fff;text-anchor:middle;dominant-baseline:central;letter-spacing:.02em;pointer-events:none}
+.lu-p.dragging{opacity:.85}
+.lu-bench-t{font:800 1.8px var(--head);letter-spacing:.14em;fill:var(--skiffer);text-anchor:end;dominant-baseline:central}
+.lu-list{display:flex;flex-direction:column;gap:8px;border-top:4px solid var(--rod);padding-top:10px}
+.lu-ice{grid-area:ice}
+.lu-bench{grid-area:bench}
+.lu-list ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
+.lu-row{display:flex;align-items:center;gap:6px;padding:4px;border:2px solid transparent}
+.lu-row.sel{border-color:var(--rosa)}
+.lu-row .tg{flex:none;min-height:34px;padding:0 10px;font-size:13px}
+.lu-pos{flex:0 0 44px;width:44px;height:36px;text-align:center;border:0;border-radius:50%;background:var(--bla);color:#fff;
+  box-shadow:inset 0 0 0 3px var(--gul);font:800 15px var(--head);letter-spacing:.04em;text-transform:uppercase}
+.lu-pos.bad{box-shadow:inset 0 0 0 3px var(--rod)}
+.lu-pos:focus{outline:2px solid var(--rosa);outline-offset:2px}
+.lu-name{flex:1;min-width:0;min-height:36px;padding:0 8px;border:2px solid var(--isgra);border-radius:0;background:#fff;font:400 15px var(--body);color:var(--natt)}
+.lu-name:focus{outline:none;border-color:var(--rosa)}
+.lu-name:disabled{background:transparent;border-color:transparent;color:var(--natt)}
+.lu-pos:disabled{opacity:1;color:#fff}
+.lu-x{flex:none;width:34px;height:34px;border:0;background:transparent;color:var(--natt);font-size:16px;cursor:pointer}
+.lu-x:hover{color:var(--rod)}
+@media (min-width:901px) and (max-width:1200px){
+  .lineup{grid-template-columns:minmax(0, 1fr) minmax(0, 1fr);grid-template-areas:"bar bar" "rink rink" "ice bench"}
+}
+@media (max-width:900px){
+  .lineup{grid-template-columns:minmax(0, 1fr);grid-template-areas:"bar" "rink" "ice" "bench"}
+}
