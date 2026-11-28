@@ -8,7 +8,7 @@
    - migrations are pure and additive: add fields or fill defaults, never delete data;
    - data stored in the database is only rewritten when someone saves the play. */
 import type { PlayData } from "./types";
-import { bandy } from "./sports/bandy";
+import { SPORTS } from "./sports";
 
 export const SCHEMA_VERSION = 3;
 
@@ -86,10 +86,16 @@ export function parsePlayData(v: unknown): (PlayData & O) | null {
   const variantOk = (x: unknown) => isObj(x) && isId(x.id) && isStr(x.name, 100) &&
     Number.isInteger(x.from) && (x.from as number) >= 0 && (x.from as number) < n && list(x.steps, 200, isStep, 1);
   if (!opt(v.variants, x => list(x, 20, variantOk))) return null;
-  // the substitution zone is bandy's (the only sport with one so far)
-  const zone = bandy.zone!;
-  if (!opt(v.zone, z => isNum(z) && (z as number) >= zone.min && (z as number) <= zone.max)) return null;
-  // any id is accepted, so a play a newer version made for a sport this one doesn't know still saves
+  // Any sport id is accepted, so a play a newer version made for a sport this one doesn't
+  // know still saves. Sport-specific limits apply only to sports this version knows (no id
+  // = bandy); for an unknown sport only the generic structure is checked and its values
+  // are kept as they are.
   if (!opt(v.sport, isId)) return null;
+  const sportId = v.sport === undefined ? "bandy" : (v.sport as string);
+  const sport = Object.hasOwn(SPORTS, sportId) ? SPORTS[sportId] : null;
+  if (sport) {
+    const zone = sport.zone;
+    if (!opt(v.zone, z => isNum(z) && (!zone || ((z as number) >= zone.min && (z as number) <= zone.max)))) return null;
+  }
   return withDefaults(v) as PlayData & O;
 }
