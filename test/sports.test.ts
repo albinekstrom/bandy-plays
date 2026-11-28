@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { SCHEMA_VERSION, upgrade, parsePlayData } from "../src/lib/schema";
 import { newPlayData } from "../src/lib/play";
-import { bandy, sportOf, zoneOf } from "../src/lib/sports";
+import { bandy, knownSport, sportOf, zoneOf } from "../src/lib/sports";
 import type { PlayData } from "../src/lib/types";
 
 const base = () => {
@@ -40,4 +40,12 @@ test("old plays upgrade without a sport and read as bandy", () => {
   assert.equal("sport" in up, false);
   assert.equal(sportOf(up), bandy);
   assert.equal(newPlayData().sport, "bandy");
+});
+
+test("knownSport: no sport or a registered one is known; anything else opens read-only", () => {
+  assert.ok(knownSport({}));
+  assert.ok(knownSport({ sport: "bandy" }));
+  assert.ok(!knownSport({ sport: "future" }));
+  assert.ok(!knownSport({ sport: "toString" }));
+  assert.ok(!knownSport({ sport: 3 as never }));
 });
