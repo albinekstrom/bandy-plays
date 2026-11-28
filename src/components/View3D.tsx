@@ -8,7 +8,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import * as THREE from "three";
 import type { Piece, Pos, Pt, Step } from "@/lib/types";
-import { positionName, type Sport } from "@/lib/sports";
+import { positionCode, positionName, type Sport } from "@/lib/sports";
+import { useT } from "@/lib/i18n/client";
 import { clamp, lerp } from "@/lib/geom";
 import { ballPoint, frameAt, plan as planMove, type Plan } from "@/lib/play";
 import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments";
@@ -26,12 +27,7 @@ interface Pose { pos: Record<string, Pos>; ball: Pt; holder: string | null; lift
 interface Playback { idx: number; t: number; plan: Plan; all: boolean; hold: number; running: boolean }
 
 export type CamMode = "eyes" | "stand" | "goal" | "top";
-const CAMS: { id: CamMode; label: string; hint: string }[] = [
-  { id: "eyes", label: "Ögon", hint: "Dra för att vrida huvudet." },
-  { id: "stand", label: "Läktare", hint: "Dra för att svänga kameran." },
-  { id: "goal", label: "Bakom mål", hint: "Dra för att svänga kameran." },
-  { id: "top", label: "Ovanifrån", hint: "Dra för att vrida planen." },
-];
+const CAMS: CamMode[] = ["eyes", "stand", "goal", "top"];
 
 /* Where the broadcast cameras stand in each environment, and the box they must stay
    in when you swing them (the hall has walls 13–14 m outside the lines and a low roof). */
@@ -182,6 +178,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
   onViewer?: (id: string) => void;
   onClose: () => void;
 }) {
+  const t = useT();
   const hostRef = useRef<HTMLDivElement>(null);
   const [envId, setEnvId] = useState<EnvId>(loadEnv);
   const pickEnv = (id: EnvId) => { setEnvId(id); saveEnv(id); };
@@ -194,7 +191,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
   const onIce = pieces.filter(p => step.pos[p.id]);
   const ours = onIce.filter(p => p.side === "us");
   const theirs = onIce.filter(p => p.side === "them");
-  const nameOf = (p: Piece, i: number) => (p.label ? positionName(sport, p.label) : `Motståndare ${i + 1}`);
+  const nameOf = (p: Piece, i: number) => (p.label ? positionName(t, sport, p.label) : t.editor.opponentNumbered(i + 1));
   const myName = me ? nameOf(me, Math.max(0, theirs.indexOf(me))) : "";
 
   // shared with the render loop, which outlives renders
@@ -225,7 +222,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     const players: Player[] = pieces.map((pc, i) => {
       const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false });
       scene.add(sk.root);
-      return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label || "M", label: null, rings: null, chest: new THREE.Vector3() };
+      return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });
     let mates: Player[] = [];
     const drop = (s: THREE.Sprite | null) => { if (s) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); } };
@@ -540,7 +537,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       renderer.dispose();
       el.remove();
     };
-  }, [pieces, envId, sport]); // not viewer: switching perspective updates the scene in place (below)
+  }, [pieces, envId, sport, t]); // not viewer: switching perspective updates the scene in place (below)
 
   useEffect(() => {
     if (viewerRef.current !== viewer) sceneRef.current?.setViewer(viewer);
@@ -600,7 +597,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
   const canStep = k < line.length - 1;
 
   return (
-    <div className="v3d" role="dialog" aria-modal="true" aria-label={`3D-vy från ${myName}`}>
+    <div className="v3d" role="dialog" aria-modal="true" aria-label={t.view3d.dialog(myName)}>
       <div className="v3d-canvas" ref={hostRef} />
       {eyes && hud.edges.map(e => (
         <div key={e.id} className="v3d-edge" style={{ left: e.x, top: e.y }}>
@@ -610,17 +607,17 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       ))}
       <header className="v3d-top">
         <div className="title">
-          <span className="kicker">Steg {k + 1}/{count}{step.text ? " · " + step.text : ""}</span>
-          <h1>{eyes ? "Ser som" : "Följer"} {myName}</h1>
+          <span className="kicker">{t.view3d.kicker(k + 1, count, step.text)}</span>
+          <h1>{eyes ? t.view3d.sees : t.view3d.follows} {myName}</h1>
           {onViewer && (
             <label className="v3d-who">
-              <span>Byt perspektiv</span>
+              <span>{t.view3d.switchView}</span>
               <select value={viewer} onChange={e => onViewer(e.target.value)}>
-                <optgroup label="Vårt lag">
-                  {ours.map((p, i) => <option key={p.id} value={p.id}>{p.label ? `${p.label} · ${nameOf(p, i)}` : nameOf(p, i)}</option>)}
+                <optgroup label={t.view3d.ourTeam}>
+                  {ours.map((p, i) => <option key={p.id} value={p.id}>{p.label ? `${positionCode(t, sport, p.label)} · ${nameOf(p, i)}` : nameOf(p, i)}</option>)}
                 </optgroup>
                 {theirs.length > 0 && (
-                  <optgroup label="Motståndare">
+                  <optgroup label={t.view3d.opponents}>
                     {theirs.map((p, i) => <option key={p.id} value={p.id}>{nameOf(p, i)}</option>)}
                   </optgroup>
                 )}
@@ -629,32 +626,32 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
           )}
         </div>
         <div className="v3d-side">
-          <button className="btn" type="button" onClick={onClose}>Stäng</button>
-          <div className="v3d-env" role="group" aria-label="Miljö">
+          <button className="btn" type="button" onClick={onClose}>{t.common.close}</button>
+          <div className="v3d-env" role="group" aria-label={t.view3d.environment}>
             {ENVIRONMENTS.map(e => (
-              <button key={e.id} type="button" aria-pressed={envId === e.id} title={e.name} onClick={() => pickEnv(e.id)}>{e.label}</button>
+              <button key={e.id} type="button" aria-pressed={envId === e.id} title={t.view3d.envs[e.id].name} onClick={() => pickEnv(e.id)}>{t.view3d.envs[e.id].label}</button>
             ))}
           </div>
         </div>
       </header>
       <footer className="v3d-foot">
-        <div className="v3d-env v3d-cam" role="group" aria-label="Kamera">
+        <div className="v3d-env v3d-cam" role="group" aria-label={t.view3d.camera}>
           {CAMS.map(c => (
-            <button key={c.id} type="button" aria-pressed={cam === c.id} onClick={() => pickCam(c.id)}>{c.label}</button>
+            <button key={c} type="button" aria-pressed={cam === c} onClick={() => pickCam(c)}>{t.view3d.cams[c].label}</button>
           ))}
         </div>
         <div className="v3d-play">
-          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k - 1)} disabled={k === 0} aria-label="Föregående steg">←</button>
+          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k - 1)} disabled={k === 0} aria-label={t.common.prevStep}>←</button>
           <button className="btn" type="button" onClick={() => (playing ? pause() : begin(false))} disabled={!playing && !canStep}>
-            {playing ? "Paus" : "Spela steg"}
+            {playing ? t.common.pause : t.common.playStep}
           </button>
-          <button className="btn ghost" type="button" onClick={() => begin(true)} disabled={playing || line.length < 2}>Spela allt</button>
-          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k + 1)} disabled={k >= count - 1} aria-label="Nästa steg">→</button>
+          <button className="btn ghost" type="button" onClick={() => begin(true)} disabled={playing || line.length < 2}>{t.common.playAll}</button>
+          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k + 1)} disabled={k >= count - 1} aria-label={t.common.nextStep}>→</button>
         </div>
         <p className="v3d-info">
-          {CAMS.find(c => c.id === cam)!.hint}
-          {eyes && hud.hidden > 0 && <> <i className="dot hidden" /> {hud.hidden} skymd{hud.hidden > 1 ? "a" : ""}</>}
-          {eyes && hud.partial > 0 && <> <i className="dot partial" /> {hud.partial} delvis skymd{hud.partial > 1 ? "a" : ""}</>}
+          {t.view3d.cams[cam].hint}
+          {eyes && hud.hidden > 0 && <> <i className="dot hidden" /> {t.view3d.hidden(hud.hidden)}</>}
+          {eyes && hud.partial > 0 && <> <i className="dot partial" /> {t.view3d.partial(hud.partial)}</>}
         </p>
       </footer>
     </div>

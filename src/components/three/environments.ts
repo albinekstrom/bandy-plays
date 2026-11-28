@@ -7,10 +7,10 @@ import { buildArena } from "./arena";
 
 export type EnvId = "hall" | "outdoor" | "arena";
 
-export const ENVIRONMENTS: { id: EnvId; label: string; name: string; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface) => Env }[] = [
-  { id: "hall", label: "Hall", name: "Inomhushall", build: buildHall },
-  { id: "outdoor", label: "Utomhus", name: "Utomhusplan", build: buildOutdoor },
-  { id: "arena", label: "Arena", name: "Arena", build: buildArena },
+export const ENVIRONMENTS: { id: EnvId; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface) => Env }[] = [
+  { id: "hall", build: buildHall },
+  { id: "outdoor", build: buildOutdoor },
+  { id: "arena", build: buildArena },
 ];
 
 const KEY = "bandy-plays:3d-env";

@@ -1,9 +1,11 @@
 import { memo } from "react";
-import { arcPath, isCircle, type Sport } from "@/lib/sports";
+import { arcPath, isCircle, sportText, type Sport } from "@/lib/sports";
+import { useT } from "@/lib/i18n/client";
 
 /* The sport's markings, in metres. Same drawing as the Uppspel page. `zone` is the
    substitution zone's half width, for sports that have one. */
 export default memo(function Rink({ portrait, sport, zone }: { portrait: boolean; sport: Sport; zone: number | null }) {
+  const t = useT();
   const L = sport.length, W = sport.width, MIDY = W / 2, g = sport.goal;
   const zx = 1.5, zy = zone === null ? 0 : MIDY - zone - 0.6;
   return (
@@ -15,7 +17,7 @@ export default memo(function Rink({ portrait, sport, zone }: { portrait: boolean
         <rect className="zone" x={0} y={MIDY - zone} width={L} height={zone * 2} />
         <line className="lane-mid" x1={0} y1={MIDY} x2={L} y2={MIDY} />
         {[MIDY - zone, MIDY + zone].map(y => <line key={y} className="lane" x1={0} y1={y} x2={L} y2={y} />)}
-        <text className="zone-t" x={zx} y={zy} transform={portrait ? `rotate(90 ${zx} ${zy})` : undefined}>{sport.zone.label(zone)}</text>
+        <text className="zone-t" x={zx} y={zy} transform={portrait ? `rotate(90 ${zx} ${zy})` : undefined}>{sportText(t, sport).zoneLabel(zone)}</text>
       </>}
       {sport.markings.map((m, i) =>
         m.kind === "line" ? <line key={i} className="mk" x1={m.from[0]} y1={m.from[1]} x2={m.to[0]} y2={m.to[1]} />
