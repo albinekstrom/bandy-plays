@@ -44,5 +44,8 @@ next-env.d.ts
 # local play storage
 .data/
 
+# play exports (scripts/export-plays.ts): club data, never commit
+plays-export-*.json
+
 # agent worktrees
 .claude/worktrees/
