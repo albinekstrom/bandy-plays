@@ -2,15 +2,16 @@ import type { Metadata, Viewport } from "next";
 import { Barlow_Condensed, Inter } from "next/font/google";
 import "./globals.css";
 import UpdateNotice from "@/components/UpdateNotice";
+import { I18nProvider } from "@/lib/i18n/client";
+import { getT, locale } from "@/lib/i18n/server";
 
 const head = Barlow_Condensed({ variable: "--font-head", weight: ["700", "800"], subsets: ["latin"] });
 const body = Inter({ variable: "--font-body", weight: ["400", "600"], subsets: ["latin"] });
 
-export const metadata: Metadata = {
-  title: "Bandyspel",
-  description: "Rita och spela upp bandyspel",
-  robots: { index: false, follow: false },
-};
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  return { title: t.app.name, description: t.app.description, robots: { index: false, follow: false } };
+}
 
 export const viewport: Viewport = {
   themeColor: "#F5F8FA",
@@ -19,12 +20,15 @@ export const viewport: Viewport = {
   viewportFit: "cover",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children }: LayoutProps<"/">) {
+  const lang = await locale();
   return (
-    <html lang="sv" className={`${head.variable} ${body.variable}`}>
+    <html lang={lang} className={`${head.variable} ${body.variable}`}>
       <body>
-        {children}
-        <UpdateNotice />
+        <I18nProvider locale={lang}>
+          {children}
+          <UpdateNotice />
+        </I18nProvider>
       </body>
     </html>
   );

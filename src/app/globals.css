@@ -541,3 +541,5 @@ select.field{appearance:auto}
 .legal ul{padding-left:20px;display:flex;flex-direction:column;gap:6px}
 .legal a{color:var(--morkrosa);font-weight:600}
 .legal-draft{padding:8px 12px;border:2px solid var(--gul);background:#FFF8E1;font-size:14px}
+.lang{flex:none}
+.gate .lang{align-self:center;margin-top:4px}

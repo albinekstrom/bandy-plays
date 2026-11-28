@@ -10,7 +10,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 # bandy-plays
 
-A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **All UI text is Swedish**; code and comments are English.
+A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
 
 The app uses the Next.js 16 App Router with `proxy.ts` and async `params`.
 
