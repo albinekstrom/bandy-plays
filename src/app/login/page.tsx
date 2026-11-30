@@ -18,7 +18,6 @@ export default async function LoginPage() {
     <main className="gate">
       <div className="title"><h1>{t.app.name}</h1></div>
       <LoginForm />
-      <p className="gate-alt">{t.auth.newHere} <Link href="/registrera">{t.auth.createAccount}</Link></p>
       <p className="gate-alt"><Link href="/integritet">{t.auth.privacy}</Link> · <Link href="/villkor">{t.auth.terms}</Link></p>
       <LangSwitch />
     </main>

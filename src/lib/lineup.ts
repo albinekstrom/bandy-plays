@@ -14,6 +14,8 @@ export interface LineupPlayer {
   /** On the ice: where he stands (metres). Missing = substitute. */
   x?: number;
   y?: number;
+  /** A substitute only: the id of the player on the ice he replaces (a line on the rink). */
+  replaces?: string;
 }
 export interface Lineup { players: LineupPlayer[] }
 
@@ -46,10 +48,23 @@ export function parseLineup(v: unknown): Lineup | null {
       p.x = Math.round(Math.min(L, Math.max(0, r.x)) * 10) / 10;
       p.y = Math.round(Math.min(W, Math.max(0, r.y)) * 10) / 10;
     }
+    if (typeof r.replaces === "string") p.replaces = r.replaces.slice(0, 40);
     players.push(p);
   }
   if (players.filter(onIce).length > ON_ICE) return null;
-  return { players };
+  return { players: tidySubs(players) };
+}
+
+/** A substitution only stands between a substitute and someone on the ice: any other is dropped
+    (he went on himself, or the one he replaced left the ice or was removed). */
+export function tidySubs(players: LineupPlayer[]): LineupPlayer[] {
+  const ice = new Set(players.filter(onIce).map(p => p.id));
+  return players.map(p => {
+    if (p.replaces === undefined || (!onIce(p) && ice.has(p.replaces))) return p;
+    const { replaces: _r, ...rest } = p;
+    void _r;
+    return rest;
+  });
 }
 
 /** Where a new play starts: the players on the ice, or the default shape without a lineup. */

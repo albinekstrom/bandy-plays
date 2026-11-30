@@ -9,8 +9,7 @@ import { getT } from "@/lib/i18n/server";
 import LangSwitch from "@/components/LangSwitch";
 import Rich from "@/components/Rich";
 import { setUserRole, logoutEverywhere } from "./actions";
-import { randomTeamCode } from "@/lib/teamcode";
-import { AddUserForm, ChangePasswordForm, TeamCodeForm, PlayerTools, RemoveMyAccountForm, TeamLoginForm } from "./forms";
+import { ChangePasswordForm, PlayerTools, TeamLoginForm, TeamNameForm } from "./forms";
 
 /** The team link for this site, when the team login is open. */
 async function teamUrl(): Promise<string | null> {
@@ -38,6 +37,7 @@ export default async function Accounts() {
   const all = admin ? await (await usersReady()).list() : [];
   const admins = all.filter(u => u.role === "admin").length;
   const team = me.role === "team";
+  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
   const url = admin ? await teamUrl() : null;
   const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
   return (
@@ -48,7 +48,7 @@ export default async function Accounts() {
           <h1>{t.accounts.title}</h1>
         </div>
       </header>
-      <p className="acc-note"><Rich text={t.accounts.signedInAs(me.name.toUpperCase(), ROLE_NAMES[me.role])} /></p>
+      <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), ROLE_NAMES[me.role])} /></p>
       {admin && <>
         <section className="acc">
           <h2>{t.accounts.all}</h2>
@@ -56,7 +56,7 @@ export default async function Accounts() {
           <ul className="acc-rows">
             {all.map(u => (
               <li key={u.name}>
-                <span className="acc-name">{u.name.toUpperCase()}{u.name === me.name ? ` ${t.accounts.you}` : ""}</span>
+                <span className="acc-name">{u.role === "team" ? teamName : u.name.toUpperCase()}{u.name === me.name ? ` ${t.accounts.you}` : ""}</span>
                 {u.role === "team" ? <span className="acc-note">{t.accounts.teamAccount}</span> :
                 <form action={setUserRole} className="seg-mini" aria-label={t.accounts.levelFor(u.name)}>
                   <input type="hidden" name="name" value={u.name} />
@@ -71,18 +71,14 @@ export default async function Accounts() {
           </ul>
         </section>
         <section className="acc">
-          <h2>{t.accounts.addTitle}</h2>
-          <AddUserForm />
+          <h2>{t.accounts.teamNameTitle}</h2>
+          <p className="acc-note">{t.accounts.teamNameNote}</p>
+          <TeamNameForm name={teamName} />
         </section>
         <section className="acc">
           <h2>{t.accounts.teamTitle}</h2>
-          <p className="acc-note">{t.accounts.teamNote(TEAM_NAME.toUpperCase())}</p>
+          <p className="acc-note">{t.accounts.teamNote(teamName)}</p>
           <TeamLoginForm url={url} qr={qr} />
-        </section>
-        <section className="acc">
-          <h2>{t.accounts.teamCodeTitle}</h2>
-          <p className="acc-note">{t.accounts.teamCodeNote}</p>
-          <TeamCodeForm suggestion={randomTeamCode()} />
         </section>
       </>}
       <section className="acc">
@@ -100,11 +96,6 @@ export default async function Accounts() {
         <h2>{t.accounts.logoutAllTitle}</h2>
         <p className="acc-note">{t.accounts.logoutAllNote}</p>
         <form action={logoutEverywhere}><button className="btn ghost" type="submit">{t.accounts.logoutAllTitle}</button></form>
-      </section>
-      <section className="acc">
-        <h2>{t.accounts.removeMineTitle}</h2>
-        <p className="acc-note">{t.accounts.removeMineNote}</p>
-        <RemoveMyAccountForm lastAdmin={admin && admins <= 1} />
       </section>
       </>}
     </main>

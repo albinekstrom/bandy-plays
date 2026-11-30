@@ -26,6 +26,8 @@ export async function checkPassword(pw: string, stored: string) {
 export const SEED_NAME = "daniel";
 /** The team's shared account: logged in through the team link, never with a password. */
 export const TEAM_NAME = "laget";
+/** Longest team name (e.g. "Surte BK Vildkatterna"). */
+export const MAX_TEAM_NAME = 60;
 /** admin: edits plays and accounts. player: watches, quizzes, changes his own password.
     team: the shared account (TEAM_NAME); watches and comments like a player, but has no
     password of its own and can't change or remove itself. */
@@ -65,9 +67,9 @@ interface UserStore {
   /** Deletes the account (name, password hash, role: all we store about a person).
       Refused atomically if it is the last admin, or ("changed") if `expect` no longer fits. */
   remove(name: string, expect?: Expect): Promise<Guarded>;
-  /** The team code people need to create their own account (hashed). */
-  teamCode(): Promise<string | null>;
-  setTeamCode(hash: string): Promise<void>;
+  /** The team's name (e.g. the club and team), or null before the admin has set one. */
+  teamName(): Promise<string | null>;
+  setTeamName(name: string): Promise<void>;
   /** The team's lineup as JSON (see lineup.ts), or null before anyone has saved one. */
   lineup(): Promise<string | null>;
   setLineup(json: string): Promise<void>;
@@ -142,11 +144,11 @@ const fileStore: UserStore = {
       return { ok: true, version: u.ver ?? 0 };
     });
   },
-  async teamCode() { return (await readSettings()).teamCode ?? null; },
-  async setTeamCode(hash) {
+  async teamName() { return (await readSettings()).teamName ?? null; },
+  async setTeamName(name) {
     return locked(SETTINGS, async () => {
       const s = await readSettings();
-      s.teamCode = hash;
+      s.teamName = name;
       await writeJson(SETTINGS, s);
     });
   },
@@ -244,10 +246,10 @@ function neonStore(url: string): UserStore {
       if (!a) return { ok: false, why: "missing" };
       return expect && (a.version !== expect.version || (expect.role && a.role !== expect.role)) ? { ok: false, why: "changed" } : { ok: false, why: "last-admin" };
     },
-    async teamCode() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_code'`) as { value: string }[])[0]?.value ?? null; },
-    async setTeamCode(hash) {
+    async teamName() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_name'`) as { value: string }[])[0]?.value ?? null; },
+    async setTeamName(name) {
       await init();
-      await sql`INSERT INTO settings (key, value) VALUES ('team_code', ${hash}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      await sql`INSERT INTO settings (key, value) VALUES ('team_name', ${name}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     },
     async lineup() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'lineup'`) as { value: string }[])[0]?.value ?? null; },
     async setLineup(json) {
@@ -266,8 +268,8 @@ function neonStore(url: string): UserStore {
 let chosen: UserStore | null = null;
 let seeded: Promise<void> | null = null;
 
-/* The first time, the old shared password becomes daniel's password and the
-   team code, so nobody has to type a password anywhere new. */
+/* The first time, the old shared password becomes daniel's password, so nobody has
+   to type a password anywhere new. (The old team code row in settings is left alone.) */
 async function seed(s: UserStore) {
   const pw = process.env.APP_PASSWORD;
   if (!pw) {
@@ -279,7 +281,6 @@ async function seed(s: UserStore) {
   // there is always an admin: daniel, if nobody else is
   const all = await s.list();
   if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");
-  if (!(await s.teamCode())) await s.setTeamCode(await hashPassword(pw));
 }
 
 export async function usersReady(): Promise<UserStore> {

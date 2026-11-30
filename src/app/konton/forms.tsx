@@ -1,29 +1,10 @@
 "use client";
 import { useActionState, useState } from "react";
-import { randomTeamCode, MIN_TEAM_CODE } from "@/lib/teamcode";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { addUser, changePassword, changeTeamCode, resetPassword, removeUser, removeMyAccount, teamLogin } from "./actions";
+import { changePassword, resetPassword, removeUser, setTeamName, teamLogin } from "./actions";
 
-export function AddUserForm() {
-  const t = useT();
-  const [res, action, pending] = useActionState(addUser, null);
-  return (
-    <form action={action} className="acc-form" key={res?.ok ? res.msg : "add"}>
-      <label>{t.accounts.name}<input name="name" className="field field-name" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" pattern="[A-Za-zÅÄÖåäö]{2,20}" required /></label>
-      <label>{t.accounts.passwordMin(MIN_PASSWORD)}<input name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
-      <label>{t.accounts.passwordAgain}<input name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
-      <label>{t.accounts.level}
-        <select name="role" className="field" defaultValue="player">
-          <option value="player">{t.accounts.levelPlayer}</option>
-          <option value="admin">{t.accounts.levelAdmin}</option>
-        </select>
-      </label>
-      <button className="btn" type="submit" disabled={pending}>{t.accounts.create}</button>
-      {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
-    </form>
-  );
-}
+const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
 export function ChangePasswordForm() {
   const t = useT();
@@ -35,35 +16,6 @@ export function ChangePasswordForm() {
       <label>{t.accounts.newPasswordAgain}<input name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
       <button className="btn" type="submit" disabled={pending}>{t.accounts.change}</button>
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
-    </form>
-  );
-}
-
-export function TeamCodeForm({ suggestion }: { suggestion: string }) {
-  const t = useT();
-  const [res, action, pending] = useActionState(changeTeamCode, null);
-  const [code, setCode] = useState(suggestion);
-  const [copied, setCopied] = useState(false);
-  const saved = res?.ok ? res.code : undefined;
-  return (
-    <form action={action} className="acc-form" onSubmit={() => setCopied(false)}>
-      <label>{t.accounts.newTeamCode(MIN_TEAM_CODE)}
-        <span className="code-row">
-          <input name="code" className="field code-field" value={code} onChange={e => setCode(e.target.value.toUpperCase())}
-            autoComplete="off" autoCapitalize="characters" autoCorrect="off" spellCheck={false} minLength={MIN_TEAM_CODE} maxLength={40} required />
-          <button className="btn ghost" type="button" onClick={() => setCode(randomTeamCode())}>{t.accounts.randomize}</button>
-        </span>
-      </label>
-      <button className="btn" type="submit" disabled={pending || code.trim().length < MIN_TEAM_CODE}>{t.accounts.saveTeamCode}</button>
-      {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
-      {saved && (
-        <p className="code-saved">
-          <b>{saved}</b>
-          <button className="btn ghost sm" type="button" onClick={async () => {
-            try { await navigator.clipboard.writeText(saved); setCopied(true); } catch { /* select it by hand */ }
-          }}>{copied ? t.common.copied : t.common.copy}</button>
-        </p>
-      )}
     </form>
   );
 }
@@ -99,14 +51,18 @@ export function PlayerTools({ name }: { name: string }) {
   );
 }
 
-export function RemoveMyAccountForm({ lastAdmin }: { lastAdmin: boolean }) {
+/* Admin: the team's name. */
+export function TeamNameForm({ name }: { name: string }) {
   const t = useT();
-  const [res, action, pending] = useActionState(removeMyAccount, null);
-  if (lastAdmin) return <p className="acc-note">{t.accounts.lastAdminNote}</p>;
+  const [res, action, pending] = useActionState(setTeamName, null);
   return (
     <form action={action} className="acc-form">
-      <label>{t.accounts.yourPassword}<input name="old" type="password" className="field" autoComplete="current-password" required /></label>
-      <button className="btn danger" type="submit" disabled={pending}>{t.accounts.removeMine}</button>
+      <label>{t.accounts.teamNameLabel}
+        <span className="code-row">
+          <input name="name" className="field" defaultValue={name} maxLength={MAX_TEAM_NAME} required autoComplete="off" />
+          <button className="btn" type="submit" disabled={pending}>{t.accounts.teamNameSave}</button>
+        </span>
+      </label>
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
     </form>
   );

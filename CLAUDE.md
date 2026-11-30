@@ -23,17 +23,18 @@ Read `AGENTS.md` first: this is Next.js 16 (App Router, `proxy.ts` instead of mi
 - Units are metres: x 0–105 along the rink (we attack towards +x), y 0–65 across; directions in degrees, 0 = +x.
 
 ## Auth
-- Accounts: name (stored lowercase, shown in capitals) + scrypt password. Session cookie `<name>.<exp>.<version>.<hmac>` signed with `AUTH_SECRET` (`src/lib/session.ts`); `currentUser()` refuses it when `users.session_version` has moved on (password change, role change, "Logga ut överallt"); old 3-part cookies count as version 0. Failed logins, team codes and password checks are rate-limited in `src/lib/ratelimit.ts`; new passwords go through `passwordProblem` (`src/lib/password.ts`).
-- Roles: **admin** (edit plays, accounts, team code), **player** (watch, quiz, 3D, comment) and **team** (the shared account `laget`: like a player, but reached only through the team link, no password of its own, can't change or remove itself, signs comments with a typed name). Enforce in the API/server actions with `isAdmin()` / `currentUser()` from `src/lib/auth.ts`, not only in the UI.
+- Accounts: name (stored lowercase, shown in capitals) + scrypt password. Session cookie `<name>.<exp>.<version>.<hmac>` signed with `AUTH_SECRET` (`src/lib/session.ts`); `currentUser()` refuses it when `users.session_version` has moved on (password change, role change, "Logga ut överallt"); old 3-part cookies count as version 0. Failed logins, team links and password checks are rate-limited in `src/lib/ratelimit.ts`; new passwords go through `passwordProblem` (`src/lib/password.ts`).
+- Accounts are made only by seeding (no sign-up, no "add account"): the admin(s) plus the team login. Roles: **admin** (edit plays, accounts, team name, team login), **player** (watch, quiz, 3D, comment) and **team** (the shared account `laget`: like a player, but reached only through the team link, no password of its own, can't change or remove itself, signs comments with a typed name). Enforce in the API/server actions with `isAdmin()` / `currentUser()` from `src/lib/auth.ts`, not only in the UI.
 - Team login: the admin opens it on /konton (account `laget` + secret in `settings.team_link`); `/lag/<token>` logs in with a button (POST). "Ny länk" replaces the secret and bumps the account's session version; closing removes the account.
 - Comments: table `comments` (`src/lib/comments.ts`, API `/api/plays/[id]/comments`), per play, optionally tied to a step + line. Admins remove any, personal accounts their own, the team account none.
-- First start: `APP_PASSWORD` seeds the account `daniel` (admin) and the team code for sign-up.
-- Public without login: `/login`, `/registrera`, `/dela/<token>` (read-only shared play), `/lag/<token>` (team link). See the matcher in `src/proxy.ts`.
+- First start: `APP_PASSWORD` seeds the account `daniel` (admin). The team's name is `settings.team_name` (set on /konton; falls back to `app.club`). The old `team_code` row is no longer read.
+- Public without login: `/login`, `/dela/<token>` (read-only shared play), `/lag/<token>` (team link). See the matcher in `src/proxy.ts`.
 
 ## Map
 - `src/components/Editor.tsx` — the board: play/edit modes, branches, quiz, passing lanes, space map, tasks, share, presentation + phone remote. Big file; the pure logic lives in `src/lib/`.
 - `src/lib/play.ts` (motion: `plan`/`frameAt`), `geom.ts`, `lines.ts` (variants), `lanes.ts`, `space.ts`, `auto.ts`, `tasks.ts`, `video.ts` (canvas + MediaRecorder export).
 - `src/lib/sports/` — sport as configuration (`Sport`: size, players, positions, start shapes, markings, 3D surface, optional features like bandy's växlingszon). A play's optional `sport` id picks one (`sportOf`); missing = bandy. Read sizes and names from the play's sport, never hard-code 105 × 65.
+- `src/components/LineupEditor.tsx` — the team lineup (/uppstallning, settings `lineup`): full-screen rink, "Start 11"/"Avbytare" side panel, a substitute's optional `replaces` (id of the player on the ice) drawn as a line.
 - `src/components/View3D.tsx` + `three/` — first-person 3D, environments (hall/outdoor/arena), skaters.
 
 ## Rules

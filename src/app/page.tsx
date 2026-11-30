@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { currentUser } from "@/lib/auth";
 import { store } from "@/lib/store";
+import { usersReady } from "@/lib/users";
 import { logout } from "./login/actions";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -18,11 +19,14 @@ export default async function Home() {
   if (!me) redirect("/login"); // e.g. a session ended on another device
   const plays = await store().list();
   const admin = me?.role === "admin";
+  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
+  // the shared team account is the team: its name once is enough
+  const who = me.role === "team" ? "" : ` · ${me.name.toUpperCase()}${admin ? ` ${t.home.adminTag}` : ""}`;
   return (
     <main className="page">
       <header className="top">
         <div className="title">
-          <span className="kicker">{t.app.club}{me ? ` · ${me.name.toUpperCase()}${admin ? ` ${t.home.adminTag}` : ""}` : ""}</span>
+          <span className="kicker">{teamName}{who}</span>
           <h1>{t.home.title}</h1>
         </div>
         <div className="bar">

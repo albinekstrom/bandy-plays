@@ -3,9 +3,8 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
-import { usersReady, hashPassword, checkPassword, NAME_RE, TEAM_NAME, type Role } from "@/lib/users";
+import { usersReady, hashPassword, checkPassword, TEAM_NAME, MAX_TEAM_NAME, type Role } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
-import { MIN_TEAM_CODE } from "@/lib/teamcode";
 import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
 import type { Dict } from "@/lib/i18n/sv";
@@ -55,21 +54,6 @@ async function playerToManage(form: FormData, t: Dict): Promise<{ name: string; 
   return { name, version: a.version };
 }
 
-export async function addUser(_prev: Result, form: FormData): Promise<Result> {
-  const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdminAdd };
-  const role: Role = form.get("role") === "admin" ? "admin" : "player";
-  const u = await usersReady();
-  const name = String(form.get("name") ?? "").trim().toLowerCase();
-  if (!NAME_RE.test(name)) return { ok: false, msg: t.errors.nameRule };
-  if (name === TEAM_NAME) return { ok: false, msg: t.errors.nameTaken };
-  const pw = newPassword(form, name, t);
-  if ("msg" in pw) return { ok: false, msg: pw.msg };
-  if ((await u.add(name, await hashPassword(pw.pass), role)) == null) return { ok: false, msg: t.errors.nameTaken };
-  revalidatePath("/konton");
-  return { ok: true, msg: t.accounts.created(name.toUpperCase()) };
-}
-
 export async function changePassword(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const me = (await currentUser())?.name;
@@ -112,32 +96,15 @@ export async function removeUser(_prev: Result, form: FormData): Promise<Result>
   return { ok: true, msg: t.accounts.removed(who.name.toUpperCase()) };
 }
 
-/* Remove my own account (needs my password). The last admin can't. */
-export async function removeMyAccount(_prev: Result, form: FormData): Promise<Result> {
+/* Admin: the team's name, shown on the home page and the team link. */
+export async function setTeamName(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
-  const me = await currentUser();
-  if (!me) return notLoggedIn(t);
-  const u = await usersReady();
-  // a quick answer before asking for the password; the store enforces it atomically below
-  if (me.role === "admin" && (await u.list()).filter(x => x.role === "admin").length <= 1) return { ok: false, msg: t.errors.lastAdmin };
-  const cur = await currentPassword(me.name, String(form.get("old") ?? ""), t);
-  if ("msg" in cur) return { ok: false, msg: cur.msg };
-  const r = await u.remove(me.name, { version: cur.version });
-  if (!r.ok) return { ok: false, msg: r.why === "last-admin" ? t.errors.lastAdmin : r.why === "changed" ? t.errors.accountChanged : t.errors.noSuchAccount };
-  await forgetName(me.name);
-  await endSession();
-  redirect("/login");
-}
-
-export async function changeTeamCode(_prev: Result, form: FormData): Promise<{ ok: boolean; msg: string; code?: string } | null> {
-  const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdminCode };
-  // capitals only, so it can be read out and typed in any case
-  const code = String(form.get("code") ?? "").trim().toUpperCase();
-  if (code.length < MIN_TEAM_CODE) return { ok: false, msg: t.errors.teamCodeShort(MIN_TEAM_CODE) };
-  if (code.length > 40) return { ok: false, msg: t.errors.teamCodeLong };
-  await (await usersReady()).setTeamCode(await hashPassword(code));
-  return { ok: true, msg: t.accounts.teamCodeSaved, code };
+  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const name = String(form.get("name") ?? "").replace(/\s+/g, " ").trim();
+  if (!name || name.length > MAX_TEAM_NAME || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, msg: t.errors.teamNameRule(MAX_TEAM_NAME) };
+  await (await usersReady()).setTeamName(name);
+  revalidatePath("/", "layout");
+  return { ok: true, msg: t.accounts.teamNameSaved };
 }
 
 /* Admin: make someone admin or player. There is always at least one admin. */
