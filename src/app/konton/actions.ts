@@ -3,7 +3,11 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
-import { usersReady, hashPassword, checkPassword, TEAM_NAME, MAX_TEAM_NAME, type Role } from "@/lib/users";
+import QRCode from "qrcode";
+import { usersReady, hashPassword, checkPassword, TEAM_NAME, MAX_TEAM_NAME } from "@/lib/users";
+import { store } from "@/lib/store";
+import { invites } from "@/lib/invites";
+import { siteUrl } from "@/lib/siteUrl";
 import { passwordProblem } from "@/lib/password";
 import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
@@ -41,8 +45,8 @@ async function currentPassword(me: string, given: string, t: Dict): Promise<{ ve
   return { version: cred.version };
 }
 
-/** An admin may reset or remove a player who is not himself (admins are made players first).
-    The version and role seen here are checked again by the write itself. */
+/** An admin may remove an old player account. The version and role seen here are checked
+    again by the write itself. */
 async function playerToManage(form: FormData, t: Dict): Promise<{ name: string; version: number } | { msg: string }> {
   const me = await currentUser();
   if (me?.role !== "admin") return { msg: t.errors.onlyAdmin };
@@ -70,21 +74,7 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   return { ok: true, msg: t.accounts.changed };
 }
 
-/* Admin: a new password for a player who forgot his. His sessions end. */
-export async function resetPassword(_prev: Result, form: FormData): Promise<Result> {
-  const t = await getT();
-  const who = await playerToManage(form, t);
-  if ("msg" in who) return { ok: false, msg: who.msg };
-  const pw = newPassword(form, who.name, t);
-  if ("msg" in pw) return { ok: false, msg: pw.msg };
-  // only if he is still the same player (not promoted, not changed) when it is written
-  const r = await (await usersReady()).setHash(who.name, await hashPassword(pw.pass), { version: who.version, role: "player" });
-  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : t.errors.accountChanged };
-  await forgetName(who.name); // a locked-out player can log in with the new password at once
-  return { ok: true, msg: t.accounts.passwordReset(who.name.toUpperCase()) };
-}
-
-/* Admin: remove a player's account. */
+/* Admin: remove an old player account (from before everyone was a trainer). */
 export async function removeUser(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const who = await playerToManage(form, t);
@@ -105,18 +95,6 @@ export async function setTeamName(_prev: Result, form: FormData): Promise<Result
   await (await usersReady()).setTeamName(name);
   revalidatePath("/", "layout");
   return { ok: true, msg: t.accounts.teamNameSaved };
-}
-
-/* Admin: make someone admin or player. There is always at least one admin. */
-export async function setUserRole(form: FormData) {
-  const me = await currentUser();
-  if (me?.role !== "admin") return;
-  const name = String(form.get("name") ?? ""), role: Role = form.get("role") === "admin" ? "admin" : "player";
-  if ((await (await usersReady()).account(name))?.role === "team") return; // the team account stays what it is
-  // the store refuses (atomically) to demote the last admin; a new role also starts new sessions
-  const r = await (await usersReady()).setRole(name, role);
-  if (r.ok && name === me.name) await startSession(name, r.version);
-  revalidatePath("/konton");
 }
 
 /* End every session of mine, this one too. */
@@ -175,4 +153,44 @@ async function closeTeamLogin(): Promise<Result> {
 export async function teamLogin(_prev: Result, form: FormData): Promise<Result> {
   const what = form.get("do");
   return what === "renew" ? renewTeamLink() : what === "close" ? closeTeamLogin() : openTeamLogin();
+}
+
+/* Admin ("Dela"): the plays the team login sees, as ticked. Opens the team login if it is
+   closed; an open link stays the same. The plays are shared as they are, so a change to one
+   shows for the team at once. */
+export async function shareWithTeam(_prev: Result, form: FormData): Promise<Result> {
+  const t = await getT();
+  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const exists = new Set((await store().list()).map(p => p.id));
+  const ids = [...new Set(form.getAll("play").map(String))].filter(id => exists.has(id));
+  const u = await usersReady();
+  await u.setTeamPlays(ids);
+  const wasOpen = !!(await u.teamLink()) && (await u.account(TEAM_NAME))?.role === "team";
+  if (!wasOpen) {
+    const r = await openTeamLogin();
+    if (!r?.ok) return r;
+  }
+  revalidatePath("/");
+  return { ok: true, msg: t.share.saved(ids.length) };
+}
+
+/* ---------- invites: a one-time link for another trainer ---------- */
+
+export type InviteResult = { ok: boolean; msg: string; url?: string; qr?: string } | null;
+
+export async function createInvite(): Promise<InviteResult> {
+  const t = await getT();
+  const me = await currentUser();
+  if (me?.role !== "admin") return { ok: false, msg: t.errors.onlyAdmin };
+  const inv = await invites().create(me.name);
+  const url = await siteUrl(`/inbjudan/${inv.token}`);
+  const qr = await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  revalidatePath("/konton");
+  return { ok: true, msg: t.invite.created, url, qr };
+}
+
+export async function withdrawInvite(form: FormData) {
+  if (!(await isAdmin())) return;
+  await invites().withdraw(String(form.get("id") ?? ""));
+  revalidatePath("/konton");
 }

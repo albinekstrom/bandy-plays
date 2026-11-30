@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/origin";
-import { currentUser, isAdmin } from "@/lib/auth";
+import { currentUser, isAdmin, canSee } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { comments } from "@/lib/comments";
 import { dataOf, parsePlayData, upgrade } from "@/lib/schema";
@@ -10,8 +10,11 @@ const unauthorized = () => NextResponse.json({ error: "unauthorized" }, { status
 const forbidden = () => NextResponse.json({ error: "forbidden" }, { status: 403 });
 
 export async function GET(_req: Request, ctx: RouteContext<"/api/plays/[id]">) {
-  if (!(await currentUser())) return unauthorized();
-  const play = await store().get((await ctx.params).id);
+  const me = await currentUser();
+  if (!me) return unauthorized();
+  const { id } = await ctx.params;
+  // a play not shared with the team is, for the team login, a play that isn't there
+  const play = (await canSee(me, id)) ? await store().get(id) : null;
   return play ? NextResponse.json(play) : NextResponse.json({ error: "not found" }, { status: 404 });
 }
 

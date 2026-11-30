@@ -73,9 +73,20 @@ interface UserStore {
   /** The team's lineup as JSON (see lineup.ts), or null before anyone has saved one. */
   lineup(): Promise<string | null>;
   setLineup(json: string): Promise<void>;
+  /** The plays the team login may see (ids), as the admin ticked them under "Dela". */
+  teamPlays(): Promise<string[]>;
+  setTeamPlays(ids: string[]): Promise<void>;
   /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
   teamLink(): Promise<string | null>;
   setTeamLink(token: string | null): Promise<void>;
+}
+
+/** A stored list of play ids; anything else reads as none. */
+function idList(json: string | undefined): string[] {
+  try {
+    const v: unknown = JSON.parse(json ?? "[]");
+    return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
+  } catch { return []; }
 }
 
 const FILE = join(process.cwd(), ".data", "users.json");
@@ -157,6 +168,14 @@ const fileStore: UserStore = {
     return locked(SETTINGS, async () => {
       const s = await readSettings();
       s.lineup = json;
+      await writeJson(SETTINGS, s);
+    });
+  },
+  async teamPlays() { return idList((await readSettings()).teamPlays); },
+  async setTeamPlays(ids) {
+    return locked(SETTINGS, async () => {
+      const s = await readSettings();
+      s.teamPlays = JSON.stringify(ids);
       await writeJson(SETTINGS, s);
     });
   },
@@ -255,6 +274,11 @@ function neonStore(url: string): UserStore {
     async setLineup(json) {
       await init();
       await sql`INSERT INTO settings (key, value) VALUES ('lineup', ${json}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    },
+    async teamPlays() { await init(); return idList(((await sql`SELECT value FROM settings WHERE key = 'team_plays'`) as { value: string }[])[0]?.value); },
+    async setTeamPlays(ids) {
+      await init();
+      await sql`INSERT INTO settings (key, value) VALUES ('team_plays', ${JSON.stringify(ids)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
     },
     async teamLink() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_link'`) as { value: string }[])[0]?.value ?? null; },
     async setTeamLink(token) {

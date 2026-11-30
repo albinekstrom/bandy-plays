@@ -29,6 +29,23 @@ export async function devUser(): Promise<{ name: string; role: Role } | null> {
   return admin ? { name: admin.name, role: admin.role } : null;
 }
 
+type Me = { name: string; role: Role };
+
+/** May this user see the play? The team login sees only the plays shared with the team
+    ("Dela"); everyone else sees all. Checked wherever a play is read. */
+export async function canSee(me: Me | null, playId: string) {
+  if (!me) return false;
+  if (me.role !== "team") return true;
+  return (await (await usersReady()).teamPlays()).includes(playId);
+}
+
+/** The plays in `list` this user may see. */
+export async function visible<P extends { id: string }>(me: Me, list: P[]): Promise<P[]> {
+  if (me.role !== "team") return list;
+  const shared = new Set(await (await usersReady()).teamPlays());
+  return list.filter(p => shared.has(p.id));
+}
+
 export async function isAdmin() {
   return (await currentUser())?.role === "admin";
 }

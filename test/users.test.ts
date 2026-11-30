@@ -71,3 +71,19 @@ test("the team account keeps its role", async () => {
   // removing it as the team account works (no admin rules apply)
   assert.equal((await u.remove("laget", { version: v, role: "team" })).ok, true);
 });
+
+test("the plays shared with the team are stored as a list of ids", async () => {
+  const u = await usersReady();
+  assert.deepEqual(await u.teamPlays(), []);
+  await u.setTeamPlays(["a", "b"]);
+  assert.deepEqual(await u.teamPlays(), ["a", "b"]);
+  await u.setTeamPlays([]);
+  assert.deepEqual(await u.teamPlays(), []);
+});
+
+test("the team name is stored", async () => {
+  const u = await usersReady();
+  assert.equal(await u.teamName(), null);
+  await u.setTeamName("Surte BK Vildkatterna");
+  assert.equal(await u.teamName(), "Surte BK Vildkatterna");
+});

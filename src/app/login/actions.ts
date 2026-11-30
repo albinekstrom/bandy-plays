@@ -1,7 +1,9 @@
 "use server";
 import { redirect } from "next/navigation";
 import { startSession, endSession } from "@/lib/auth";
-import { usersReady, checkPassword, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { usersReady, checkPassword, hashPassword, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { passwordProblem } from "@/lib/password";
+import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same } from "@/lib/session";
 import { gate, clientKey, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
@@ -41,6 +43,30 @@ export async function joinTeam(_prev: string | null, form: FormData): Promise<st
   if (!want || !same(given, want) || a?.role !== "team") { await slow(); return t.errors.teamLinkInvalid; } // gate() already counted it
   await g.passed([]);
   await startSession(TEAM_NAME, a.version);
+  redirect("/");
+}
+
+/* An invite (/inbjudan/<token>): a trainer makes his own account, an admin in the team.
+   The invite is taken atomically before the account is made, and given back if the name
+   is taken, so one link makes one account. Rate-limited per IP, the token is a secret. */
+export async function acceptInvite(_prev: string | null, form: FormData): Promise<string | null> {
+  const t = await getT();
+  const name = String(form.get("name") ?? "").trim().toLowerCase();
+  const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
+  if (!NAME_RE.test(name)) return t.errors.nameRule;
+  if (name === TEAM_NAME) return t.errors.nameTaken;
+  const bad = passwordProblem(pass, name, t);
+  if (bad) return bad;
+  if (pass !== pass2) return t.errors.passwordsDiffer;
+  const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
+  if (g.wait) { await slow(); return t.errors.tooMany; }
+  const token = String(form.get("token") ?? "");
+  const taken = INVITE_TOKEN_RE.test(token) ? await invites().use(token, name) : null;
+  if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
+  await g.passed([]);
+  const version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
+  if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
+  await startSession(name, version);
   redirect("/");
 }
 

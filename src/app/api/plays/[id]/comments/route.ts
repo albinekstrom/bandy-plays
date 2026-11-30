@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/origin";
-import { currentUser } from "@/lib/auth";
+import { currentUser, canSee } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { comments, view, MAX_AUTHOR, MAX_COMMENT } from "@/lib/comments";
 import { gate, clientKey } from "@/lib/ratelimit";
@@ -15,7 +15,9 @@ const COMMENT_LIMIT = 40;
 export async function GET(_req: Request, ctx: RouteContext<"/api/plays/[id]/comments">) {
   const me = await currentUser();
   if (!me) return unauthorized();
-  const list = await comments().list((await ctx.params).id);
+  const { id } = await ctx.params;
+  if (!(await canSee(me, id))) return NextResponse.json({ error: "not found" }, { status: 404 });
+  const list = await comments().list(id);
   return NextResponse.json(list.map(c => view(c, me)));
 }
 
@@ -36,7 +38,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/comm
   const author = me.role === "team" ? typed : me.name.toUpperCase();
   const step = Number.isInteger(b?.step) && (b!.step as number) >= 0 && (b!.step as number) < 1000 ? b!.step as number : null;
   const line = step !== null && typeof b?.line === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.line) ? b.line : null;
-  if (!(await store().get(id))) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (!(await canSee(me, id)) || !(await store().get(id))) return NextResponse.json({ error: "not found" }, { status: 404 });
   const g = await gate([{ key: "comment:ip:" + await clientKey(), limit: COMMENT_LIMIT }]);
   if (g.wait) return NextResponse.json({ error: "too many", wait: g.wait }, { status: 429 });
   const made = await comments().add({ playId: id, step, line, author, account: me.name, body });

@@ -1,10 +1,12 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { connection } from "next/server";
-import { currentUser } from "@/lib/auth";
+import { currentUser, visible } from "@/lib/auth";
+import QRCode from "qrcode";
+import { teamUrl } from "@/lib/siteUrl";
+import ShareTeam from "@/components/ShareTeam";
 import { store } from "@/lib/store";
 import { usersReady } from "@/lib/users";
-import { logout } from "./login/actions";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import Rich from "@/components/Rich";
@@ -17,9 +19,13 @@ export default async function Home() {
   const fmt = new Intl.DateTimeFormat(intlTag(await locale()), { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Stockholm" });
   const me = await currentUser();
   if (!me) redirect("/login"); // e.g. a session ended on another device
-  const plays = await store().list();
+  const plays = await visible(me, await store().list()); // the team login: only what is shared
   const admin = me?.role === "admin";
-  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
+  const u = await usersReady();
+  const teamName = (await u.teamName()) ?? t.app.club;
+  const url = admin ? await teamUrl() : null;
+  const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
+  const shared = admin ? await u.teamPlays() : [];
   // the shared team account is the team: its name once is enough
   const who = me.role === "team" ? "" : ` · ${me.name.toUpperCase()}${admin ? ` ${t.home.adminTag}` : ""}`;
   return (
@@ -32,8 +38,8 @@ export default async function Home() {
         <div className="bar">
           {admin && <NewPlayButton />}
           <Link className="btn ghost" href="/uppstallning">{t.home.lineup}</Link>
+          {admin && <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />}
           <Link className="btn ghost" href="/konton">{t.home.accounts}</Link>
-          <form action={logout}><button className="btn ghost" type="submit">{t.home.logout}</button></form>
         </div>
       </header>
       {plays.length === 0 ? (

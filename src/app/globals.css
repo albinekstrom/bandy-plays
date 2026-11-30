@@ -716,3 +716,18 @@ select.field{appearance:auto}
 /* ---------- team login ---------- */
 .team-qr{width:200px;max-width:100%;background:#fff;padding:8px;border:2px solid var(--natt)}
 .team-qr svg{display:block;width:100%;height:auto}
+
+/* ---------- Dela: share plays with the team (dialog) ---------- */
+.share-card{max-width:560px;max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain}
+.share-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.share-form{display:flex;flex-direction:column;gap:10px}
+.share-form > .btn{align-self:flex-start}
+.share-all{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:2px solid var(--natt);font:700 16px var(--head);letter-spacing:.04em;text-transform:uppercase;cursor:pointer}
+.share-count{margin-left:auto;font:600 13px var(--body);text-transform:none;letter-spacing:0;color:var(--skiffer)}
+.share-list{list-style:none;margin:0;padding:0;max-height:min(40dvh, 360px);overflow-y:auto;overscroll-behavior:contain}
+.share-list label{display:flex;align-items:center;gap:10px;min-height:44px;padding:0 2px;border-bottom:1px solid var(--isgra);cursor:pointer}
+.share-all input,.share-list input{width:20px;height:20px;accent-color:var(--rosa);flex:none}
+.share-link{display:flex;flex-direction:column;gap:10px;padding-top:12px;border-top:2px solid var(--natt)}
+.share-link h3,.acc-h3{margin:0;font:800 18px var(--head);text-transform:uppercase;letter-spacing:.03em}
+.acc > .lang{align-self:flex-start}
+.acc-rm{display:flex;flex-direction:column;gap:6px;align-items:flex-end}

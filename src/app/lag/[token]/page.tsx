@@ -11,7 +11,7 @@ import JoinTeamForm from "./JoinTeamForm";
    button (a POST), so a link preview in a chat app never logs anyone in or out. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
-  return { title: `${t.team.title} · ${t.app.name}`, robots: { index: false, follow: false }, referrer: "no-referrer" };
+  return { title: `${t.team.title} · ${t.app.name}`, robots: { index: false, follow: false }, referrer: "same-origin" };
 }
 
 export default async function JoinTeam({ params }: PageProps<"/lag/[token]">) {

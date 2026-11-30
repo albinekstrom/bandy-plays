@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/origin";
-import { currentUser, isAdmin } from "@/lib/auth";
+import { currentUser, isAdmin, visible } from "@/lib/auth";
 import { store } from "@/lib/store";
 import { newPlayData } from "@/lib/play";
 import { DEFAULT_SPORT } from "@/lib/sports";
@@ -10,8 +10,9 @@ import { dataOf } from "@/lib/schema";
 import { getT } from "@/lib/i18n/server";
 
 export async function GET() {
-  if (!(await currentUser())) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
-  return NextResponse.json(await store().list());
+  const me = await currentUser();
+  if (!me) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
+  return NextResponse.json(await visible(me, await store().list()));
 }
 
 /* A new empty play, or with { copyOf: id } a copy of an existing one

@@ -2,44 +2,36 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
-import { headers } from "next/headers";
-import QRCode from "qrcode";
 import { usersReady, TEAM_NAME } from "@/lib/users";
-import { getT } from "@/lib/i18n/server";
+import { invites } from "@/lib/invites";
+import { getT, locale } from "@/lib/i18n/server";
+import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
 import Rich from "@/components/Rich";
-import { setUserRole, logoutEverywhere } from "./actions";
-import { ChangePasswordForm, PlayerTools, TeamLoginForm, TeamNameForm } from "./forms";
+import { logoutEverywhere, withdrawInvite } from "./actions";
+import { logout } from "../login/actions";
+import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm } from "./forms";
 
-/** The team link for this site, when the team login is open. */
-async function teamUrl(): Promise<string | null> {
-  const u = await usersReady();
-  const token = await u.teamLink();
-  if (!token || (await u.account(TEAM_NAME))?.role !== "team") return null;
-  const h = await headers();
-  const first = (v: string) => v.split(",")[0].trim();
-  const host = first(h.get("x-forwarded-host") ?? h.get("host") ?? "localhost:3000");
-  const proto = first(h.get("x-forwarded-proto") ?? (host.startsWith("localhost") ? "http" : "https"));
-  return `${proto}://${host}/lag/${token}`;
-}
-
+/* Inställningar: the team's trainers (all admins) and invites, the team's name, language,
+   password and logging out. Sharing plays with the team is under "Dela" on the home page. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.accounts.title} · ${t.app.name}` };
 }
 
-export default async function Accounts() {
+export default async function Settings() {
   const t = await getT();
-  const ROLE_NAMES = t.roles;
   const me = await currentUser();
   if (!me) redirect("/login");
   const admin = me.role === "admin";
-  const all = admin ? await (await usersReady()).list() : [];
-  const admins = all.filter(u => u.role === "admin").length;
   const team = me.role === "team";
-  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
-  const url = admin ? await teamUrl() : null;
-  const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
+  const u = await usersReady();
+  const all = admin ? (await u.list()).filter(x => x.name !== TEAM_NAME) : [];
+  const trainers = all.filter(x => x.role === "admin");
+  const players = all.filter(x => x.role === "player"); // from before everyone was a trainer
+  const pending = admin ? await invites().pending() : [];
+  const teamName = (await u.teamName()) ?? t.app.club;
+  const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
       <header className="top">
@@ -48,37 +40,51 @@ export default async function Accounts() {
           <h1>{t.accounts.title}</h1>
         </div>
       </header>
-      <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), ROLE_NAMES[me.role])} /></p>
+      <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), t.roles[me.role])} /></p>
       {admin && <>
         <section className="acc">
-          <h2>{t.accounts.all}</h2>
-          <p className="acc-note">{t.accounts.allNote}</p>
+          <h2>{t.accounts.trainers}</h2>
+          <p className="acc-note">{t.accounts.trainersNote(teamName)}</p>
           <ul className="acc-rows">
-            {all.map(u => (
-              <li key={u.name}>
-                <span className="acc-name">{u.role === "team" ? teamName : u.name.toUpperCase()}{u.name === me.name ? ` ${t.accounts.you}` : ""}</span>
-                {u.role === "team" ? <span className="acc-note">{t.accounts.teamAccount}</span> :
-                <form action={setUserRole} className="seg-mini" aria-label={t.accounts.levelFor(u.name)}>
-                  <input type="hidden" name="name" value={u.name} />
-                  {(["player", "admin"] as const).map(r => (
-                    <button key={r} type="submit" name="role" value={r} aria-pressed={u.role === r}
-                      disabled={u.role === r || (r === "player" && u.role === "admin" && admins <= 1)}>{ROLE_NAMES[r]}</button>
-                  ))}
-                </form>}
-                {u.role === "player" && u.name !== me.name && <PlayerTools name={u.name} />}
-              </li>
+            {trainers.map(x => (
+              <li key={x.name}><span className="acc-name">{x.name.toUpperCase()}{x.name === me.name ? ` ${t.accounts.you}` : ""}</span></li>
             ))}
           </ul>
+          <h3 className="acc-h3">{t.invite.heading}</h3>
+          <p className="acc-note">{t.invite.note}</p>
+          <InviteForm />
+          {pending.length > 0 && (
+            <ul className="acc-rows">
+              {pending.map(i => (
+                <li key={i.id}>
+                  <span className="acc-note">{t.invite.pending(i.createdBy.toUpperCase(), day.format(new Date(i.expiresAt)))}</span>
+                  <form action={withdrawInvite}>
+                    <input type="hidden" name="id" value={i.id} />
+                    <button className="btn ghost sm" type="submit">{t.invite.withdraw}</button>
+                  </form>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
+        {players.length > 0 && (
+          <section className="acc">
+            <h2>{t.accounts.oldPlayers}</h2>
+            <p className="acc-note">{t.accounts.oldPlayersNote}</p>
+            <ul className="acc-rows">
+              {players.map(x => (
+                <li key={x.name}>
+                  <span className="acc-name">{x.name.toUpperCase()}</span>
+                  <RemovePlayer name={x.name} />
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
         <section className="acc">
           <h2>{t.accounts.teamNameTitle}</h2>
           <p className="acc-note">{t.accounts.teamNameNote}</p>
           <TeamNameForm name={teamName} />
-        </section>
-        <section className="acc">
-          <h2>{t.accounts.teamTitle}</h2>
-          <p className="acc-note">{t.accounts.teamNote(teamName)}</p>
-          <TeamLoginForm url={url} qr={qr} />
         </section>
       </>}
       <section className="acc">
@@ -87,17 +93,20 @@ export default async function Accounts() {
         <LangSwitch />
       </section>
       {team && <p className="acc-note">{t.accounts.teamUserNote}</p>}
-      {!team && <>
+      {!team && (
+        <section className="acc">
+          <h2>{t.accounts.changeTitle}</h2>
+          <ChangePasswordForm />
+        </section>
+      )}
       <section className="acc">
-        <h2>{t.accounts.changeTitle}</h2>
-        <ChangePasswordForm />
+        <h2>{t.home.logout}</h2>
+        <div className="code-row">
+          <form action={logout}><button className="btn" type="submit">{t.home.logout}</button></form>
+          {!team && <form action={logoutEverywhere}><button className="btn ghost" type="submit">{t.accounts.logoutAllTitle}</button></form>}
+        </div>
+        {!team && <p className="acc-note">{t.accounts.logoutAllNote}</p>}
       </section>
-      <section className="acc">
-        <h2>{t.accounts.logoutAllTitle}</h2>
-        <p className="acc-note">{t.accounts.logoutAllNote}</p>
-        <form action={logoutEverywhere}><button className="btn ghost" type="submit">{t.accounts.logoutAllTitle}</button></form>
-      </section>
-      </>}
     </main>
   );
 }

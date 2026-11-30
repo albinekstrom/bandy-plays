@@ -2,7 +2,7 @@
 import { useActionState, useState } from "react";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { changePassword, resetPassword, removeUser, setTeamName, teamLogin } from "./actions";
+import { changePassword, removeUser, setTeamName, teamLogin, createInvite } from "./actions";
 
 const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
@@ -20,34 +20,51 @@ export function ChangePasswordForm() {
   );
 }
 
-/* Admin, per player: a new password, or remove the account (second click confirms). */
-export function PlayerTools({ name }: { name: string }) {
+/* Admin: remove an old player account (second click confirms). */
+export function RemovePlayer({ name }: { name: string }) {
   const t = useT();
-  const [reset, resetAction, resetting] = useActionState(resetPassword, null);
   const [removed, removeAction, removing] = useActionState(removeUser, null);
   const [armed, setArmed] = useState(false);
   const shown = name.toUpperCase();
   return (
-    <details className="acc-more">
-      <summary>{t.accounts.manage(shown)}</summary>
-      <form action={resetAction} className="acc-form" key={reset?.ok ? reset.msg : "reset"}>
-        <input type="hidden" name="name" value={name} />
-        <label>{t.accounts.newPasswordFor(shown, MIN_PASSWORD)}<input name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
-        <label>{t.accounts.newPasswordAgain}<input name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
-        <button className="btn ghost" type="submit" disabled={resetting}>{t.accounts.setPassword}</button>
-        {reset && <p className={"msg" + (reset.ok ? " ok" : "")} role="status">{reset.msg}</p>}
-      </form>
-      <form action={removeAction} className="acc-form">
-        <input type="hidden" name="name" value={name} />
-        {armed
-          ? <span className="code-row">
-              <button className="btn danger" type="submit" disabled={removing}>{t.accounts.confirmRemove(shown)}</button>
-              <button className="btn ghost" type="button" onClick={() => setArmed(false)}>{t.common.cancel}</button>
-            </span>
-          : <button className="btn ghost" type="button" onClick={() => setArmed(true)}>{t.accounts.removeAccount}</button>}
-        {removed && <p className={"msg" + (removed.ok ? " ok" : "")} role="status">{removed.msg}</p>}
-      </form>
-    </details>
+    <form action={removeAction} className="acc-rm">
+      <input type="hidden" name="name" value={name} />
+      {armed
+        ? <span className="code-row">
+            <button className="btn danger sm" type="submit" disabled={removing}>{t.accounts.confirmRemove(shown)}</button>
+            <button className="btn ghost sm" type="button" onClick={() => setArmed(false)}>{t.common.cancel}</button>
+          </span>
+        : <button className="btn ghost sm" type="button" onClick={() => setArmed(true)}>{t.accounts.removeAccount}</button>}
+      {removed && <p className={"msg" + (removed.ok ? " ok" : "")} role="status">{removed.msg}</p>}
+    </form>
+  );
+}
+
+/* Admin: invite another trainer. The link is shown once, when it is made (only its hash is kept). */
+export function InviteForm() {
+  const t = useT();
+  const [res, action, pending] = useActionState(createInvite, null);
+  const [copied, setCopied] = useState(false);
+  const url = res?.url;
+  const copy = async () => { if (!url) return; try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* select it by hand */ } };
+  const share = async () => {
+    if (!url) return;
+    if (!navigator.share) return copy();
+    try { await navigator.share({ title: t.invite.title, url }); } catch { /* cancelled */ }
+  };
+  return (
+    <form action={action} className="acc-form" onSubmit={() => setCopied(false)}>
+      <button className={"btn" + (url ? " ghost" : "")} type="submit" disabled={pending}>{url ? t.invite.another : t.invite.make}</button>
+      {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+      {url && <>
+        <span className="share-row">
+          <input readOnly value={url} onFocus={e => e.currentTarget.select()} aria-label={t.invite.link} />
+          <button className="btn" type="button" onClick={copy}>{copied ? t.common.copied : t.common.copy}</button>
+        </span>
+        <button className="btn ghost" type="button" onClick={share}>{t.invite.share}</button>
+        {res?.qr && <div className="team-qr" role="img" aria-label={t.invite.qrAlt} dangerouslySetInnerHTML={{ __html: res.qr }} />}
+      </>}
+    </form>
   );
 }
 
@@ -68,20 +85,15 @@ export function TeamNameForm({ name }: { name: string }) {
   );
 }
 
-/* Admin: the team's shared login. Closed: one button opens it. Open: the link (copy, share,
-   QR code), a new link (logs the team out) and close (both confirm with a second click). */
+/* Admin (in "Dela"): the open team link (copy, share, QR code), a new link (logs the team
+   out) and turning it off (both confirm with a second click). It is opened by "Dela". */
 export function TeamLoginForm({ url, qr }: { url: string | null; qr: string | null }) {
   const t = useT();
   const [res, action, pending] = useActionState(teamLogin, null);
   const [armed, setArmed] = useState<"renew" | "close" | null>(null);
   const [copied, setCopied] = useState(false);
   const msg = res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>;
-  if (!url) return (
-    <form action={action} className="acc-form">
-      <button className="btn" type="submit" name="do" value="open" disabled={pending}>{t.accounts.teamOpen}</button>
-      {msg}
-    </form>
-  );
+  if (!url) return msg;
   const copy = async () => { try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* select it by hand */ } };
   // the phone's share sheet where there is one, else copy
   const share = async () => {
