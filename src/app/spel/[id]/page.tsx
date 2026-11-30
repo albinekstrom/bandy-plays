@@ -9,5 +9,5 @@ export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   const admin = me.role === "admin";
   const play = await store().get((await params).id);
   if (!play) notFound();
-  return <Editor initial={admin ? play : { ...play, shareToken: null }} readOnly={!admin} />;
+  return <Editor initial={admin ? play : { ...play, shareToken: null }} readOnly={!admin} me={me} />;
 }

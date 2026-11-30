@@ -24,6 +24,8 @@ import { autoPlace } from "@/lib/auto";
 import { spaceControl, CELL } from "@/lib/space";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
+import Comments from "./Comments";
+import type { Role } from "@/lib/users";
 import type { ScreenState } from "./RemoteControl";
 
 // three.js is only loaded when someone opens the 3D view
@@ -57,8 +59,9 @@ function rolePiece(pieces: Piece[], role: string | undefined) {
   return us.find(p => p.id === role) ?? us.find(p => p.label === role);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, me }: {
   initial: Play;
+  me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
   role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
@@ -861,6 +864,22 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     </div>
   );
 
+  /* ---------- comments (logged-in viewers; never on a shared link or on the big screen) ---------- */
+  const comments = me && !shared && !present && (
+    <Comments
+      playId={initial.id}
+      team={me.role === "team"}
+      at={{ step: kk, line, count: steps.length }}
+      lineLabel={id => data.variants?.find(v => v.id === id)?.name ?? null}
+      onJump={(s, ln) => {
+        stop(); setChoice(null);
+        const l = ln && data.variants?.some(v => v.id === ln) ? ln : null;
+        setLine(l);
+        setK(clamp(s, 0, lineSteps(data, l).length - 1));
+      }}
+    />
+  );
+
   return (
     <main className={"wrap editor" + (present ? " present" : "") + (mode === "edit" ? " editing" : "") + " bare"}>
       {save === "conflict" && (
@@ -892,8 +911,10 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             <Link className="btn" href={`/spel/${initial.id}`} onClick={e => { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); leave(e); }}>{t.editor.endPresentationShort}</Link>
           </div>
         )}
+        {comments && readOnly && <div className="bar">{comments}</div>}
         {!readOnly && (
           <div className="bar">
+            {comments}
             {!phone && (
               <div className="modes" role="group" aria-label={t.editor.mode}>
                 <button type="button" aria-pressed={mode === "play"} onClick={() => switchMode("play")}>{t.editor.modePlay}</button>

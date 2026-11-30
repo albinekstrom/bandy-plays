@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/origin";
 import { currentUser, isAdmin } from "@/lib/auth";
 import { store } from "@/lib/store";
+import { comments } from "@/lib/comments";
 import { dataOf, parsePlayData, upgrade } from "@/lib/schema";
 import { getT } from "@/lib/i18n/server";
 
@@ -52,6 +53,8 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/plays/[id]">)
   const foreign = foreignOrigin(req);
   if (foreign) return foreign;
   if (!(await isAdmin())) return forbidden();
-  await store().remove((await ctx.params).id);
+  const { id } = await ctx.params;
+  await store().remove(id);
+  await comments().removeForPlay(id);
   return new NextResponse(null, { status: 204 });
 }

@@ -1,7 +1,8 @@
 "use server";
 import { redirect } from "next/navigation";
 import { startSession, endSession } from "@/lib/auth";
-import { usersReady, hashPassword, checkPassword, NAME_RE } from "@/lib/users";
+import { usersReady, hashPassword, checkPassword, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { same } from "@/lib/session";
 import { passwordProblem } from "@/lib/password";
 import { gate, clientKey, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
@@ -43,12 +44,29 @@ export async function register(_prev: string | null, form: FormData): Promise<st
   const name = String(form.get("name") ?? "").trim().toLowerCase();
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
   if (!NAME_RE.test(name)) return t.errors.nameRule;
+  if (name === TEAM_NAME) return t.errors.nameTaken;
   const bad = passwordProblem(pass, name, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
   const version = await u.add(name, await hashPassword(pass), "player");
   if (version == null) return t.errors.nameTaken;
   await startSession(name, version);
+  redirect("/");
+}
+
+/* The team link (/lag/<token>): log in to the shared team account. Rate-limited per IP
+   like the team code, since the token is a secret too. */
+export async function joinTeam(_prev: string | null, form: FormData): Promise<string | null> {
+  const t = await getT();
+  const g = await gate([{ key: "team:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
+  if (g.wait) { await slow(); return t.errors.tooMany; }
+  const u = await usersReady();
+  const want = await u.teamLink();
+  const given = String(form.get("token") ?? "");
+  const a = await u.account(TEAM_NAME);
+  if (!want || !same(given, want) || a?.role !== "team") { await slow(); return t.errors.teamLinkInvalid; } // gate() already counted it
+  await g.passed([]);
+  await startSession(TEAM_NAME, a.version);
   redirect("/");
 }
 

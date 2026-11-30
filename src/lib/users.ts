@@ -24,8 +24,12 @@ export async function checkPassword(pw: string, stored: string) {
 }
 
 export const SEED_NAME = "daniel";
-/** admin: edits plays and accounts. player: watches, quizzes, changes his own password. */
-export type Role = "admin" | "player";
+/** The team's shared account: logged in through the team link, never with a password. */
+export const TEAM_NAME = "laget";
+/** admin: edits plays and accounts. player: watches, quizzes, changes his own password.
+    team: the shared account (TEAM_NAME); watches and comments like a player, but has no
+    password of its own and can't change or remove itself. */
+export type Role = "admin" | "player" | "team";
 /* A new account starts at a random session version, so a cookie from a removed
    account with the same name can never fit the new one. Existing accounts are 0,
    like cookies from before versions. */
@@ -67,6 +71,9 @@ interface UserStore {
   /** The team's lineup as JSON (see lineup.ts), or null before anyone has saved one. */
   lineup(): Promise<string | null>;
   setLineup(json: string): Promise<void>;
+  /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
+  teamLink(): Promise<string | null>;
+  setTeamLink(token: string | null): Promise<void>;
 }
 
 const FILE = join(process.cwd(), ".data", "users.json");
@@ -148,6 +155,14 @@ const fileStore: UserStore = {
     return locked(SETTINGS, async () => {
       const s = await readSettings();
       s.lineup = json;
+      await writeJson(SETTINGS, s);
+    });
+  },
+  async teamLink() { return (await readSettings()).teamLink ?? null; },
+  async setTeamLink(token) {
+    return locked(SETTINGS, async () => {
+      const s = await readSettings();
+      if (token) s.teamLink = token; else delete s.teamLink;
       await writeJson(SETTINGS, s);
     });
   },
@@ -238,6 +253,12 @@ function neonStore(url: string): UserStore {
     async setLineup(json) {
       await init();
       await sql`INSERT INTO settings (key, value) VALUES ('lineup', ${json}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+    },
+    async teamLink() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_link'`) as { value: string }[])[0]?.value ?? null; },
+    async setTeamLink(token) {
+      await init();
+      if (token) await sql`INSERT INTO settings (key, value) VALUES ('team_link', ${token}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      else await sql`DELETE FROM settings WHERE key = 'team_link'`;
     },
   };
 }

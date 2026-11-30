@@ -2,7 +2,8 @@
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
-import { usersReady, hashPassword, checkPassword, NAME_RE, type Role } from "@/lib/users";
+import { randomBytes } from "node:crypto";
+import { usersReady, hashPassword, checkPassword, NAME_RE, TEAM_NAME, type Role } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { MIN_TEAM_CODE } from "@/lib/teamcode";
 import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
@@ -61,6 +62,7 @@ export async function addUser(_prev: Result, form: FormData): Promise<Result> {
   const u = await usersReady();
   const name = String(form.get("name") ?? "").trim().toLowerCase();
   if (!NAME_RE.test(name)) return { ok: false, msg: t.errors.nameRule };
+  if (name === TEAM_NAME) return { ok: false, msg: t.errors.nameTaken };
   const pw = newPassword(form, name, t);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
   if ((await u.add(name, await hashPassword(pw.pass), role)) == null) return { ok: false, msg: t.errors.nameTaken };
@@ -143,6 +145,7 @@ export async function setUserRole(form: FormData) {
   const me = await currentUser();
   if (me?.role !== "admin") return;
   const name = String(form.get("name") ?? ""), role: Role = form.get("role") === "admin" ? "admin" : "player";
+  if ((await (await usersReady()).account(name))?.role === "team") return; // the team account stays what it is
   // the store refuses (atomically) to demote the last admin; a new role also starts new sessions
   const r = await (await usersReady()).setRole(name, role);
   if (r.ok && name === me.name) await startSession(name, r.version);
@@ -152,7 +155,57 @@ export async function setUserRole(form: FormData) {
 /* End every session of mine, this one too. */
 export async function logoutEverywhere() {
   const me = await currentUser();
-  if (me) await (await usersReady()).bump(me.name);
+  // on the shared team account this would log out the whole team: only this browser
+  if (me && me.role !== "team") await (await usersReady()).bump(me.name);
   await endSession();
   redirect("/login");
+}
+
+/* ---------- the team login: one shared, read-only account and a link that logs in to it ---------- */
+
+const newLink = () => randomBytes(18).toString("base64url");
+
+/* Admin: create the team account (if needed) and a link to it. */
+async function openTeamLogin(): Promise<Result> {
+  const t = await getT();
+  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const u = await usersReady();
+  const a = await u.account(TEAM_NAME);
+  if (a && a.role !== "team") return { ok: false, msg: t.errors.teamNameTaken(TEAM_NAME.toUpperCase()) };
+  // a password nobody knows: the account is only reached through the link
+  if (!a && (await u.add(TEAM_NAME, await hashPassword(newLink()), "team")) == null) return { ok: false, msg: t.errors.teamNameTaken(TEAM_NAME.toUpperCase()) };
+  if (!(await u.teamLink())) await u.setTeamLink(newLink());
+  revalidatePath("/konton");
+  return { ok: true, msg: t.accounts.teamOpened };
+}
+
+/* Admin: a new link. The old one stops working and everyone on the team account is logged out. */
+async function renewTeamLink(): Promise<Result> {
+  const t = await getT();
+  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const u = await usersReady();
+  if ((await u.account(TEAM_NAME))?.role !== "team") return { ok: false, msg: t.errors.noSuchAccount };
+  await u.setTeamLink(newLink());
+  await u.bump(TEAM_NAME);
+  revalidatePath("/konton");
+  return { ok: true, msg: t.accounts.teamRenewed };
+}
+
+/* Admin: close the team login. The link stops working, the account goes and with it every
+   session on it. Comments written on it stay. */
+async function closeTeamLogin(): Promise<Result> {
+  const t = await getT();
+  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const u = await usersReady();
+  await u.setTeamLink(null);
+  const a = await u.account(TEAM_NAME);
+  if (a?.role === "team") await u.remove(TEAM_NAME, { version: a.version, role: "team" });
+  revalidatePath("/konton");
+  return { ok: true, msg: t.accounts.teamClosed };
+}
+
+/* The team login form: open, renew or close (each checks admin itself). */
+export async function teamLogin(_prev: Result, form: FormData): Promise<Result> {
+  const what = form.get("do");
+  return what === "renew" ? renewTeamLink() : what === "close" ? closeTeamLogin() : openTeamLogin();
 }

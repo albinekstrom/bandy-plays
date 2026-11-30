@@ -53,3 +53,21 @@ test("new passwords are at most 32 characters", async () => {
   assert.equal(passwordProblem("k7m4qx9p".repeat(4), "erik", t), null);
   assert.equal(passwordProblem("k7m4qx9p".repeat(4) + "z", "erik", t), t.errors.passwordLong(32));
 });
+
+test("the team link is stored, replaced and closed", async () => {
+  const u = await usersReady();
+  assert.equal(await u.teamLink(), null);
+  await u.setTeamLink("a".repeat(24));
+  assert.equal(await u.teamLink(), "a".repeat(24));
+  await u.setTeamLink(null);
+  assert.equal(await u.teamLink(), null);
+});
+
+test("the team account keeps its role", async () => {
+  const u = await usersReady();
+  const v = await u.add("laget", "h", "team");
+  assert.ok(v != null);
+  assert.equal((await u.account("laget"))?.role, "team");
+  // removing it as the team account works (no admin rules apply)
+  assert.equal((await u.remove("laget", { version: v, role: "team" })).ok, true);
+});

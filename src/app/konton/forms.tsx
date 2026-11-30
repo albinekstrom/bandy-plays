@@ -3,7 +3,7 @@ import { useActionState, useState } from "react";
 import { randomTeamCode, MIN_TEAM_CODE } from "@/lib/teamcode";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { addUser, changePassword, changeTeamCode, resetPassword, removeUser, removeMyAccount } from "./actions";
+import { addUser, changePassword, changeTeamCode, resetPassword, removeUser, removeMyAccount, teamLogin } from "./actions";
 
 export function AddUserForm() {
   const t = useT();
@@ -108,6 +108,51 @@ export function RemoveMyAccountForm({ lastAdmin }: { lastAdmin: boolean }) {
       <label>{t.accounts.yourPassword}<input name="old" type="password" className="field" autoComplete="current-password" required /></label>
       <button className="btn danger" type="submit" disabled={pending}>{t.accounts.removeMine}</button>
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+    </form>
+  );
+}
+
+/* Admin: the team's shared login. Closed: one button opens it. Open: the link (copy, share,
+   QR code), a new link (logs the team out) and close (both confirm with a second click). */
+export function TeamLoginForm({ url, qr }: { url: string | null; qr: string | null }) {
+  const t = useT();
+  const [res, action, pending] = useActionState(teamLogin, null);
+  const [armed, setArmed] = useState<"renew" | "close" | null>(null);
+  const [copied, setCopied] = useState(false);
+  const msg = res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>;
+  if (!url) return (
+    <form action={action} className="acc-form">
+      <button className="btn" type="submit" name="do" value="open" disabled={pending}>{t.accounts.teamOpen}</button>
+      {msg}
+    </form>
+  );
+  const copy = async () => { try { await navigator.clipboard.writeText(url); setCopied(true); } catch { /* select it by hand */ } };
+  // the phone's share sheet where there is one, else copy
+  const share = async () => {
+    if (!navigator.share) return copy();
+    try { await navigator.share({ title: t.app.name, url }); } catch { /* cancelled */ }
+  };
+  const confirm = (what: "renew" | "close", ask: string, sure: string) => armed === what
+    ? <span className="code-row">
+        <button className="btn danger" type="submit" name="do" value={what} disabled={pending}>{sure}</button>
+        <button className="btn ghost" type="button" onClick={() => setArmed(null)}>{t.common.cancel}</button>
+      </span>
+    : <button className="btn ghost" type="button" onClick={() => setArmed(what)}>{ask}</button>;
+  return (
+    <form action={action} className="acc-form" onSubmit={() => { setArmed(null); setCopied(false); }}>
+      <label>{t.accounts.teamLink}
+        <span className="share-row">
+          <input readOnly value={url} onFocus={e => e.currentTarget.select()} />
+          <button className="btn" type="button" onClick={copy}>{copied ? t.common.copied : t.common.copy}</button>
+        </span>
+      </label>
+      <button className="btn ghost" type="button" onClick={share}>{t.accounts.teamShare}</button>
+      {/* our own SVG, drawn on the server from the link */}
+      {qr && <div className="team-qr" role="img" aria-label={t.accounts.teamQrAlt} dangerouslySetInnerHTML={{ __html: qr }} />}
+      <p className="acc-note">{t.accounts.teamRenewNote}</p>
+      {confirm("renew", t.accounts.teamRenew, t.accounts.teamRenewConfirm)}
+      {confirm("close", t.accounts.teamClose, t.accounts.teamCloseConfirm)}
+      {msg}
     </form>
   );
 }
