@@ -5,7 +5,7 @@ const num = (v: number | string) => String(v);
 
 export const en: Dict = {
   app: {
-    name: "Lövspel",
+    name: "Lovtac",
     description: "Draw and play back bandy plays",
     club: "My team",
   },
@@ -52,7 +52,7 @@ export const en: Dict = {
     inviteInvalid: "This invite is no longer valid. Ask for a new one.",
   },
   home: {
-    title: "Lövspel",
+    title: "Lovtac",
     adminTag: "(admin)",
     accounts: "Settings",
     lineup: "Lineup",
@@ -239,7 +239,7 @@ export const en: Dict = {
     privacy: {
       title: "Privacy policy",
       sections: [
-        { h: "Who is responsible for the data", p: ["Lövspel is operated by [company name]. For data about players and other members of a team, the **club** is the data controller and [company name] is the club's **data processor**. A data processing agreement between the club and [company name] must be in place. Contact: [contact address]."] },
+        { h: "Who is responsible for the data", p: ["Lovtac is operated by [company name]. For data about players and other members of a team, the **club** is the data controller and [company name] is the club's **data processor**. A data processing agreement between the club and [company name] must be in place. Contact: [contact address]."] },
         {
           h: "What we store",
           list: [
@@ -274,7 +274,7 @@ export const en: Dict = {
     terms: {
       title: "Terms of use",
       sections: [
-        { h: "The service", p: ["Lövspel is a tactics board where a coach draws plays step by step, plays them back and shows them in 3D. The service is provided by [company name]. Contact: [contact address]."] },
+        { h: "The service", p: ["Lovtac is a tactics board where a coach draws plays step by step, plays them back and shows them in 3D. The service is provided by [company name]. Contact: [contact address]."] },
         {
           h: "Accounts",
           list: [
@@ -467,9 +467,9 @@ export const en: Dict = {
     stepText: "Step text",
     opponents: "Opponents",
     failed: "The video could not be created.",
-    fileFallback: "lovspel",
+    fileFallback: "lovtac",
     drawn: {
-      app: "Lövspel",
+      app: "Lovtac",
       unnamed: "Untitled play",
       stepLabel: (k: number, n: number) => `Step ${k}/${n}`,
       titleLine: (n: number, portrait: boolean) => `${n} step${n === 1 ? "" : "s"} · we attack ${portrait ? "upwards" : "to the right"}`,

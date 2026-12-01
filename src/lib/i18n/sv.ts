@@ -7,7 +7,7 @@ const num = (v: number | string) => String(v).replace(".", ",");
 
 export const sv = {
   app: {
-    name: "Lövspel",
+    name: "Lovtac",
     description: "Rita och spela upp bandyspel",
     club: "Mitt lag",
   },
@@ -54,7 +54,7 @@ export const sv = {
     inviteInvalid: "Inbjudan gäller inte längre. Be om en ny.",
   },
   home: {
-    title: "Lövspel",
+    title: "Lovtac",
     adminTag: "(admin)",
     accounts: "Inställningar",
     lineup: "Uppställning",
@@ -241,7 +241,7 @@ export const sv = {
     privacy: {
       title: "Integritetspolicy",
       sections: [
-        { h: "Vem ansvarar för uppgifterna", p: ["Lövspel drivs av [företagsnamn]. För uppgifter om spelare och andra medlemmar i ett lag är **klubben** personuppgiftsansvarig och [företagsnamn] är klubbens **personuppgiftsbiträde**. Ett personuppgiftsbiträdesavtal mellan klubben och [företagsnamn] ska finnas. Kontakt: [kontaktadress]."] },
+        { h: "Vem ansvarar för uppgifterna", p: ["Lovtac drivs av [företagsnamn]. För uppgifter om spelare och andra medlemmar i ett lag är **klubben** personuppgiftsansvarig och [företagsnamn] är klubbens **personuppgiftsbiträde**. Ett personuppgiftsbiträdesavtal mellan klubben och [företagsnamn] ska finnas. Kontakt: [kontaktadress]."] },
         {
           h: "Vad vi sparar",
           list: [
@@ -276,7 +276,7 @@ export const sv = {
     terms: {
       title: "Användarvillkor",
       sections: [
-        { h: "Tjänsten", p: ["Lövspel är en taktiktavla där en tränare ritar spel steg för steg, spelar upp dem och visar dem i 3D. Tjänsten tillhandahålls av [företagsnamn]. Kontakt: [kontaktadress]."] },
+        { h: "Tjänsten", p: ["Lovtac är en taktiktavla där en tränare ritar spel steg för steg, spelar upp dem och visar dem i 3D. Tjänsten tillhandahålls av [företagsnamn]. Kontakt: [kontaktadress]."] },
         {
           h: "Konton",
           list: [
@@ -471,10 +471,10 @@ export const sv = {
     stepText: "Stegtext",
     opponents: "Motståndare",
     failed: "Det gick inte att skapa videon.",
-    fileFallback: "lovspel",
+    fileFallback: "lovtac",
     // drawn into the video itself
     drawn: {
-      app: "Lövspel",
+      app: "Lovtac",
       unnamed: "Namnlöst spel",
       stepLabel: (k: number, n: number) => `Steg ${k}/${n}`,
       titleLine: (n: number, portrait: boolean) => `${n} steg · vi anfaller ${portrait ? "uppåt" : "åt höger"}`,
