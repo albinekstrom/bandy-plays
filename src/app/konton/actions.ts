@@ -70,7 +70,7 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   // in between wins. Ends every other session; this browser gets the version written here.
   const r = await (await usersReady()).setHash(me, await hashPassword(pw.pass), { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
-  await startSession(me, r.version);
+  await startSession(me, r.version, { secondFactor: "keep" });
   return { ok: true, msg: t.accounts.changed };
 }
 

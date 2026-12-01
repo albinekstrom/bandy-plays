@@ -52,6 +52,8 @@ export const sv = {
     nameRule: "Namnet ska vara 2–20 bokstäver (A–Ö), inga mellanslag eller siffror",
     nameTaken: "Namnet är upptaget",
     inviteInvalid: "Inbjudan gäller inte längre. Be om en ny.",
+    wrongCode: "Fel kod",
+    codeExpired: "Inloggningen gick ut. Logga in igen.",
   },
   home: {
     title: "Lovtac",
@@ -122,6 +124,11 @@ export const sv = {
     loginAria: "Logga in",
     privacy: "Integritetspolicy",
     terms: "Användarvillkor",
+    codeTitle: "Tvåstegsverifiering",
+    codeIntro: "Skriv den sexsiffriga koden från din autentiseringsapp.",
+    code: "Kod",
+    codeAria: "Verifiera",
+    backToLogin: "Tillbaka till inloggningen",
   },
   accounts: {
     title: "Inställningar",

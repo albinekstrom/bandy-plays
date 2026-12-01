@@ -2,6 +2,7 @@ import "server-only";
 import { cookies } from "next/headers";
 import { COOKIE, COOKIE_OPTIONS, DEV_NO_LOGIN, checkToken, makeToken } from "./session";
 import { usersReady, SEED_NAME, type Role } from "./users";
+import { PENDING_COOKIE, VERIFIED_COOKIE, flagOk, superAdminConfig, verifiedFlag } from "./twofactor";
 
 /** The logged-in user and his role, from the database on every call, so a changed
     role counts at once and a session ended elsewhere (password change, "Logga ut
@@ -51,11 +52,24 @@ export async function isAdmin() {
 }
 
 /** Set the session cookie for `name` at `version`, which must come from the same read or
-    write that checked or changed his password (server actions only). */
-export async function startSession(name: string, version: number) {
-  (await cookies()).set(COOKIE, await makeToken(name, version), COOKIE_OPTIONS);
+    write that checked or changed his password (server actions only).
+    secondFactor "verified": the super-admin just gave a correct TOTP code. "keep": a new
+    session for the same logged-in account (password change) keeps a verified flag it had.
+    Otherwise any verified flag is dropped. */
+export async function startSession(name: string, version: number, opts: { secondFactor?: "verified" | "keep" } = {}) {
+  const jar = await cookies();
+  const old = jar.get(COOKIE)?.value;
+  const token = await makeToken(name, version);
+  jar.set(COOKIE, token, COOKIE_OPTIONS);
+  const key = superAdminConfig()?.key;
+  const verified = !!key && (opts.secondFactor === "verified" ||
+    (opts.secondFactor === "keep" && (await checkToken(old))?.name === name && flagOk(old, jar.get(VERIFIED_COOKIE)?.value, key)));
+  if (verified) jar.set(VERIFIED_COOKIE, verifiedFlag(token, key), COOKIE_OPTIONS);
+  else if (jar.has(VERIFIED_COOKIE)) jar.delete(VERIFIED_COOKIE);
 }
 
 export async function endSession() {
-  (await cookies()).delete(COOKIE);
+  const jar = await cookies();
+  jar.delete(COOKIE);
+  for (const c of [VERIFIED_COOKIE, PENDING_COOKIE]) if (jar.has(c)) jar.delete(c);
 }

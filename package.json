@@ -8,7 +8,8 @@
     "start": "next start",
     "lint": "eslint",
     "check": "tsc --noEmit && eslint",
-    "test": "node --conditions react-server --import tsx --test \"test/**/*.test.ts\""
+    "test": "node --conditions react-server --import tsx --test \"test/**/*.test.ts\"",
+    "totp:new": "tsx scripts/totp-new.ts"
   },
   "dependencies": {
     "@neondatabase/serverless": "^1.2.1",

@@ -79,6 +79,11 @@ interface UserStore {
   /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
   teamLink(): Promise<string | null>;
   setTeamLink(token: string | null): Promise<void>;
+  /** The last TOTP time step accepted for `name` (super-admin code step), or null. */
+  totpStep(name: string): Promise<number | null>;
+  /** Record `step` as used, atomically and only if it is later than the stored one:
+      false means the code (or an older one) was already used. */
+  takeTotpStep(name: string, step: number): Promise<boolean>;
 }
 
 /** A stored list of play ids; anything else reads as none. */
@@ -187,6 +192,16 @@ const fileStore: UserStore = {
       await writeJson(SETTINGS, s);
     });
   },
+  async totpStep(name) { const v = (await readSettings())["totpStep:" + name]; return v ? Number(v) : null; },
+  async takeTotpStep(name, step) {
+    return locked(SETTINGS, async () => {
+      const s = await readSettings(), k = "totpStep:" + name;
+      if (s[k] && Number(s[k]) >= step) return false;
+      s[k] = String(step);
+      await writeJson(SETTINGS, s);
+      return true;
+    });
+  },
 };
 
 function neonStore(url: string): UserStore {
@@ -285,6 +300,20 @@ function neonStore(url: string): UserStore {
       await init();
       if (token) await sql`INSERT INTO settings (key, value) VALUES ('team_link', ${token}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
       else await sql`DELETE FROM settings WHERE key = 'team_link'`;
+    },
+    async totpStep(name) {
+      await init();
+      const v = ((await sql`SELECT value FROM settings WHERE key = ${"totp_step:" + name}`) as { value: string }[])[0]?.value;
+      return v ? Number(v) : null;
+    },
+    async takeTotpStep(name, step) {
+      await init();
+      // one statement: two requests with the same code can't both get a row back
+      const rows = await sql`INSERT INTO settings (key, value) VALUES (${"totp_step:" + name}, ${String(step)})
+        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value
+        WHERE settings.value::bigint < EXCLUDED.value::bigint
+        RETURNING key`;
+      return rows.length > 0;
     },
   };
 }

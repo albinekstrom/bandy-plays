@@ -50,6 +50,8 @@ export const en: Dict = {
     nameRule: "The name must be 2–20 letters (A–Ö), no spaces or digits",
     nameTaken: "That name is taken",
     inviteInvalid: "This invite is no longer valid. Ask for a new one.",
+    wrongCode: "Wrong code",
+    codeExpired: "The sign-in expired. Sign in again.",
   },
   home: {
     title: "Lovtac",
@@ -120,6 +122,11 @@ export const en: Dict = {
     loginAria: "Sign in",
     privacy: "Privacy policy",
     terms: "Terms of use",
+    codeTitle: "Two-step verification",
+    codeIntro: "Enter the six-digit code from your authenticator app.",
+    code: "Code",
+    codeAria: "Verify",
+    backToLogin: "Back to sign in",
   },
   accounts: {
     title: "Settings",
