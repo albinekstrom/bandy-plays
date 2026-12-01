@@ -5,6 +5,9 @@ import { COOKIE, tokenOk } from "@/lib/session";
    session is still valid (version, account exists) is checked by currentUser() in every
    page, route handler and server action that touches data. */
 export async function proxy(req: NextRequest) {
+  // the open demo and everything under it (its sign-up form included) needs no login
+  const path = req.nextUrl.pathname;
+  if (path === "/demo" || path.startsWith("/demo/")) return NextResponse.next();
   if (await tokenOk(req.cookies.get(COOKIE)?.value)) return NextResponse.next();
   if (req.nextUrl.pathname.startsWith("/api/")) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   return NextResponse.redirect(new URL("/login", req.url));

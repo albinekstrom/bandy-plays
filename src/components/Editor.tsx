@@ -2,7 +2,8 @@
 /* The play editor: draw on the rink step by step, then play it back.
    Play mode also has branch choices, a quiz, passing lanes and the 3D view;
    readOnly (a shared link, a player, or a play for a sport this version doesn't know)
-   is play mode only, without saving. */
+   is play mode only, without saving. demo (the open /demo) saves through its callback into
+   the visitor's browser instead of the API, and shows trial-only features locked. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { pollWhileVisible } from "@/lib/poll";
@@ -25,6 +26,7 @@ import { spaceControl, CELL } from "@/lib/space";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
+import { DemoBanner, Locked } from "./Demo";
 import type { Role } from "@/lib/users";
 import type { ScreenState } from "./RemoteControl";
 
@@ -59,8 +61,9 @@ function rolePiece(pieces: Piece[], role: string | undefined) {
   return us.find(p => p.id === role) ?? us.find(p => p.label === role);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, me }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, me, demo }: {
   initial: Play;
+  demo?: { save: (play: { name: string } & PlayData) => void }; // the open demo: saves stay in this browser, no API calls
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -185,6 +188,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const acked = useRef<string | null>(null); // set to the play as loaded: what the server has, so opening never writes
   const revRef = useRef(initial.revision ?? 0);
   const inFlight = useRef<Promise<void> | null>(null);
+  const demoRef = useRef(demo);
+  useLayoutEffect(() => { demoRef.current = demo; });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conflict = useRef(false);
   const failed = useRef(false);
@@ -201,6 +206,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       let overwrite = force;
       while (shown.current !== acked.current && (!conflict.current || overwrite)) {
         const sent = shown.current;
+        // the demo keeps its plays in this browser: no request, nothing to conflict with
+        if (demoRef.current) { demoRef.current.save(JSON.parse(sent)); acked.current = sent; continue; }
         setSave("saving");
         try {
           const res = await fetch(`/api/plays/${initial.id}`, {
@@ -471,7 +478,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       if (quiz) { if (id && quizAsking) answer(id); return; }
       // tap: show his field of view; tap again quickly: stand in his skates (3D)
       const now = e.timeStamp;
-      if (id && lastTap.current?.id === id && now - lastTap.current.at < 400) {
+      if (id && !demo && lastTap.current?.id === id && now - lastTap.current.at < 400) {
         lastTap.current = null;
         open3d();
         return;
@@ -881,7 +888,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   );
 
   return (
-    <main className={"wrap editor" + (present ? " present" : "") + (mode === "edit" ? " editing" : "") + " bare"}>
+    <main className={"wrap editor" + (present ? " present" : "") + (mode === "edit" ? " editing" : "") + (demo ? " demo" : "") + " bare"}>
+      {demo && <DemoBanner />}
       {save === "conflict" && (
         <div className="update conflict" role="alert">
           <span>{t.editor.conflict}</span>
@@ -899,7 +907,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         <div className="title">
           {present ? <Link className="back" href={`/spel/${initial.id}`} onClick={leave}>{t.editor.endPresentation}</Link>
             : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(rolePiece(data.pieces, role)!.label)) : t.editor.shared}</span>
-            : <Link className="back" href="/" onClick={leave}>{t.editor.myPlays}</Link>}
+            : <Link className="back" href={demo ? "/demo" : "/"} onClick={leave}>{t.editor.myPlays}</Link>}
           <input className="name" value={name} onChange={e => setName(e.target.value)} aria-label={t.editor.playNameAria} maxLength={80} readOnly={readOnly || mode === "play"} />
         </div>
         {present && (
@@ -921,7 +929,10 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 <button type="button" aria-pressed={mode === "edit"} onClick={() => switchMode("edit")}>{t.editor.modeEdit}</button>
               </div>
             )}
-            <button className="btn ghost" type="button" onClick={openShare} disabled={share.busy} aria-expanded={share.open}>{t.editor.share}</button>
+            {demo ? <>
+              <Locked label={t.comments.title} onClick={leave} />
+              <Locked label={t.editor.share} onClick={leave} />
+            </> : <button className="btn ghost" type="button" onClick={openShare} disabled={share.busy} aria-expanded={share.open}>{t.editor.share}</button>}
             {mode === "edit" && <>
               <span className={"save " + save} role="status">{saveText}</span>
               <button className="btn ghost" type="button" onClick={undo} disabled={!past.length || playing}>{t.editor.undo}</button>
@@ -1146,7 +1157,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                   <button type="button" className="an-opt go" onClick={() => { setAnalysis(false); startQuiz(); }} disabled={data.steps.length < 2}>
                     <b>{t.editor.quiz}</b><span>{t.editor.quizNote}</span>
                   </button>
-                  {viewer && pieceById[viewer] && (
+                  {demo ? <Locked kind="opt" label={t.editor.see3d} onClick={leave} /> : viewer && pieceById[viewer] && (
                     <button type="button" className="an-opt go" onClick={() => { setAnalysis(false); open3d(); }}>
                       <b>{t.editor.see3d}</b><span>{t.editor.see3dNote(labelOf(viewer))}</span>
                     </button>
@@ -1194,7 +1205,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                   </div>
                   <p className="more-note">{t.editor.autoNote}</p>
                 </>}
-                {mode === "play" && !present && <>
+                {mode === "play" && !present && demo && <>
+                  <p className="pop-sub">{t.editor.share}</p>
+                  <Locked kind="opt" label={t.editor.exportVideo} onClick={leave} />
+                  <Locked kind="opt" label={t.editor.present} onClick={leave} />
+                </>}
+                {mode === "play" && !present && !demo && <>
                   <p className="pop-sub">{t.editor.share}</p>
                   <div className="more-row">
                     <button className="btn" type="button" onClick={() => { stop(); setVideo(true); setAnalysis(false); }}>{t.editor.exportVideo}</button>

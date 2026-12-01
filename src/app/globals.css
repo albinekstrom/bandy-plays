@@ -731,3 +731,42 @@ select.field{appearance:auto}
 .share-link h3,.acc-h3{margin:0;font:800 18px var(--head);text-transform:uppercase;letter-spacing:.03em}
 .acc > .lang{align-self:flex-start}
 .acc-rm{display:flex;flex-direction:column;gap:6px;align-items:flex-end}
+
+/* trial request (/demo/skaffa) and super-admin (/admin) */
+.lead-form{width:min(420px, calc(100vw - 32px))}
+.lead-form textarea.field{padding:8px 12px;font:inherit;font-size:16px;resize:vertical}
+.lead-form .field[aria-invalid="true"]{border-color:var(--rod)}
+.lead-hp{position:absolute;left:-10000px;width:1px;height:1px;overflow:hidden}
+.lead-intro{max-width:420px}
+.lead-thanks{max-width:420px;font-size:18px;font-weight:600}
+.admin{max-width:800px;margin:0 auto;padding:16px;display:flex;flex-direction:column;gap:16px}
+.lead-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:12px}
+.lead{border:2px solid var(--natt);background:#fff;padding:12px;display:flex;flex-direction:column;gap:6px;overflow-wrap:anywhere}
+.lead.handled{opacity:.6}
+.lead-head{display:flex;flex-wrap:wrap;gap:4px}
+.lead-date{margin-left:auto;font-size:14px;color:var(--skiffer)}
+.lead-msg{margin:0;white-space:pre-wrap}
+
+/* ---------- the open demo (/demo): banner, locked trial features ---------- */
+.demo-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:6px 6px 6px 12px;background:var(--natt);color:#fff;font-size:14px;line-height:1.35}
+.demo-badge{font:800 13px var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--gul)}
+.demo-text{flex:1 1 220px;min-width:0}
+.demo-banner .btn.demo-cta{flex:none;min-height:36px;padding:0 14px;font-size:15px}
+@media (max-width:700px){
+  .demo-banner{padding:6px 8px;font-size:13px}
+  .demo-banner .btn.demo-cta{flex:1 1 100%}
+}
+.editor > .demo-banner{grid-area:banner}
+.editor.bare.demo{grid-template-areas:"banner" "top" "rink" "caption" "steps";grid-template-rows:repeat(5, auto)}
+.editor.bare.demo.editing{grid-template-areas:"banner" "top" "tools" "rink" "caption" "steps";grid-template-rows:repeat(6, auto)}
+@media (min-width:820px) and (orientation:landscape){
+  .editor.bare.demo{grid-template-rows:auto auto minmax(0, 1fr) auto auto}
+  .editor.bare.demo.editing{grid-template-rows:auto auto auto minmax(0, 1fr) auto auto}
+}
+.lock{flex:none;vertical-align:-1px}
+.btn.locked{gap:6px;color:var(--skiffer);border-color:var(--isgra);border-style:dashed}
+.btn.locked:hover{background:var(--frost);color:var(--natt)}
+.an-opt.locked{text-decoration:none;border-style:dashed;border-color:var(--isgra);background:var(--is)}
+.an-opt.locked b{display:flex;align-items:center;gap:6px;color:var(--skiffer)}
+.an-opt.locked span{color:var(--morkrosa);font-weight:600}
+.an-opt.locked:hover{border-color:var(--rosa)}
