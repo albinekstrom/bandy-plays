@@ -7,9 +7,9 @@ const num = (v: number | string) => String(v).replace(".", ",");
 
 export const sv = {
   app: {
-    name: "Bandyspel",
+    name: "Lövspel",
     description: "Rita och spela upp bandyspel",
-    club: "Surte BK Vildkatterna",
+    club: "Mitt lag",
   },
   lang: { label: "Språk" },
   common: {
@@ -54,7 +54,7 @@ export const sv = {
     inviteInvalid: "Inbjudan gäller inte längre. Be om en ny.",
   },
   home: {
-    title: "Bandyspel",
+    title: "Lövspel",
     adminTag: "(admin)",
     accounts: "Inställningar",
     lineup: "Uppställning",
@@ -241,7 +241,7 @@ export const sv = {
     privacy: {
       title: "Integritetspolicy",
       sections: [
-        { h: "Vem ansvarar för uppgifterna", p: ["Bandyspel drivs av [företagsnamn]. För uppgifter om spelare och andra medlemmar i ett lag är **klubben** personuppgiftsansvarig och [företagsnamn] är klubbens **personuppgiftsbiträde**. Ett personuppgiftsbiträdesavtal mellan klubben och [företagsnamn] ska finnas. Kontakt: [kontaktadress]."] },
+        { h: "Vem ansvarar för uppgifterna", p: ["Lövspel drivs av [företagsnamn]. För uppgifter om spelare och andra medlemmar i ett lag är **klubben** personuppgiftsansvarig och [företagsnamn] är klubbens **personuppgiftsbiträde**. Ett personuppgiftsbiträdesavtal mellan klubben och [företagsnamn] ska finnas. Kontakt: [kontaktadress]."] },
         {
           h: "Vad vi sparar",
           list: [
@@ -276,7 +276,7 @@ export const sv = {
     terms: {
       title: "Användarvillkor",
       sections: [
-        { h: "Tjänsten", p: ["Bandyspel är en taktiktavla där en tränare ritar spel steg för steg, spelar upp dem och visar dem i 3D. Tjänsten tillhandahålls av [företagsnamn]. Kontakt: [kontaktadress]."] },
+        { h: "Tjänsten", p: ["Lövspel är en taktiktavla där en tränare ritar spel steg för steg, spelar upp dem och visar dem i 3D. Tjänsten tillhandahålls av [företagsnamn]. Kontakt: [kontaktadress]."] },
         {
           h: "Konton",
           list: [
@@ -471,10 +471,10 @@ export const sv = {
     stepText: "Stegtext",
     opponents: "Motståndare",
     failed: "Det gick inte att skapa videon.",
-    fileFallback: "bandyspel",
+    fileFallback: "lovspel",
     // drawn into the video itself
     drawn: {
-      app: "Bandyspel",
+      app: "Lövspel",
       unnamed: "Namnlöst spel",
       stepLabel: (k: number, n: number) => `Steg ${k}/${n}`,
       titleLine: (n: number, portrait: boolean) => `${n} steg · vi anfaller ${portrait ? "uppåt" : "åt höger"}`,
