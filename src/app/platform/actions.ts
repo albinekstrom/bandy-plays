@@ -5,11 +5,11 @@ import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { leads } from "@/lib/leads";
-import { usersReady, NAME_RE } from "@/lib/users";
+import { usersReady } from "@/lib/users";
 import { clientKey } from "@/lib/ratelimit";
-import { platformLog } from "@/lib/platformlog";
+import { logSafely } from "@/lib/platformlog";
 import {
-  PLATFORM_COOKIE, PLATFORM_COOKIE_OPTIONS, PLATFORM_PATH, currentOperator, makePlatformToken, operatorConfig, signIn,
+  PLATFORM_COOKIE, PLATFORM_COOKIE_OPTIONS, PLATFORM_PATH, currentOperator, makePlatformToken, operatorConfig, signIn, signInLogEntry,
 } from "@/lib/platform";
 import { getT } from "@/lib/i18n/server";
 
@@ -21,14 +21,16 @@ export async function platformSignIn(_prev: string | null, form: FormData): Prom
   const started = Date.now();
   const t = await getT();
   const ip = await clientKey();
-  const name = String(form.get("name") ?? "").trim().toLowerCase();
+  const name = String(form.get("name") ?? "");
+  const cfg = operatorConfig();
   const r = await signIn(
     { name, pass: String(form.get("pass") ?? ""), code: String(form.get("code") ?? ""), ip },
-    await usersReady(), operatorConfig(),
+    await usersReady(), cfg,
   );
-  await platformLog().add({ event: "sign-in", name: NAME_RE.test(name) ? name : null, ipHash: ip, detail: r.ok ? { ok: true } : { ok: false, reason: r.why } });
+  // signed in first, logged after: a failing log write must not cost him the sign-in (or the used code)
+  if (r.ok) (await cookies()).set(PLATFORM_COOKIE, makePlatformToken(r.name, r.version), PLATFORM_COOKIE_OPTIONS);
+  await logSafely(signInLogEntry(r, name, ip, cfg)); // nothing for a refused (rate-limited) attempt
   if (!r.ok) { await until(started + FAIL_MS); return t.platform.failed; } // one message for every reason
-  (await cookies()).set(PLATFORM_COOKIE, makePlatformToken(r.name, r.version), PLATFORM_COOKIE_OPTIONS);
   redirect(PLATFORM_PATH);
 }
 
@@ -37,7 +39,7 @@ export async function platformSignOut() {
   const op = await currentOperator();
   if (op) {
     await (await usersReady()).bump(op.name);
-    await platformLog().add({ event: "sign-out", name: op.name, ipHash: await clientKey() });
+    await logSafely({ event: "sign-out", name: op.name, ipHash: await clientKey() });
   }
   (await cookies()).delete({ name: PLATFORM_COOKIE, path: PLATFORM_PATH });
   redirect(PLATFORM_PATH);
@@ -49,6 +51,6 @@ export async function markHandled(form: FormData) {
   const id = String(form.get("id") ?? "");
   if (!id || id.length > 64) return;
   await leads().markHandled(id);
-  await platformLog().add({ event: "lead-handled", name: op.name, ipHash: await clientKey(), detail: { id } });
+  await logSafely({ event: "lead-handled", name: op.name, ipHash: await clientKey(), detail: { id } });
   revalidatePath(PLATFORM_PATH);
 }

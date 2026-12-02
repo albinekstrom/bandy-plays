@@ -5,7 +5,9 @@
    DATABASE_URL is set in this shell's environment, else the local file store (.data/).
    Refuses if the name exists. Then set SUPER_ADMIN=<name> and SUPER_ADMIN_TOTP (npm run
    totp:new -- <name>) where the app runs. Runs under --conditions react-server (package.json),
-   since the store is server-only. */
+   since the store is server-only.
+   Against production only after the version with /platform is deployed: older versions
+   don't know the role "operator" (they would treat the account as an ordinary one). */
 import { usersReady, hashPassword, NAME_RE, TEAM_NAME, SEED_NAME, OPERATOR } from "../src/lib/users";
 import { passwordProblem } from "../src/lib/password";
 import { dictOf } from "../src/lib/i18n";
@@ -47,7 +49,7 @@ function askHidden(prompt: string): Promise<string> {
 
 async function main() {
   const name = process.argv[2]?.trim().toLowerCase();
-  if (!name || process.argv.length > 3) fail("usage: npm run operator:new -- <name>");
+  if (!name || process.argv.length > 3) fail("usage: npm run operator:new -- <name>\n(against production only after the version with /platform is deployed: older versions don't know the role)");
   if (!NAME_RE.test(name)) fail("the name must be 2-20 small letters (a-z, å, ä, ö)");
   if (name === TEAM_NAME || name === SEED_NAME) fail(`"${name}" is reserved for the team`);
   console.log(`Store: ${process.env.DATABASE_URL ? "Postgres (DATABASE_URL)" : "local files (.data/)"}`);

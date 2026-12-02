@@ -66,13 +66,19 @@ export function backupHash(name: string, code: string, authSecret?: string) {
   return createHmac("sha256", derive("backup-code:" + SEAL, authSecret)).update(`${name}:${c}`).digest("hex");
 }
 
-/** Check a code for `name`: a 6-digit TOTP code from his own secret or one of his backup
-    codes. Each step and each backup code works once. false: wrong, used, or nothing to check. */
-export async function checkSecondFactor(u: UserStore, name: string, given: string, ms = Date.now()): Promise<boolean> {
+/** Check a code for `name`: a 6-digit TOTP code (from `envKey`, the SUPER_ADMIN_TOTP secret of
+    a coaches' account SUPER_ADMIN names (platform.ts coachEnvKey), then his own secret) or one
+    of his backup codes. Each step and each backup code works once. false: wrong, used, or
+    nothing to check. Switching his own two-factor off passes no envKey: only his own code. */
+export async function checkSecondFactor(u: UserStore, name: string, given: string, ms = Date.now(), envKey: Buffer | null = null): Promise<boolean> {
   const code = given.replace(/\s/g, "");
   const own = await u.twoFactor(name);
   const on = own?.on ? own : null;
   if (/^\d{6}$/.test(code)) {
+    if (envKey) {
+      const step = verifyTotp(envKey, code, ms, (await u.totpStep(name)) ?? -1);
+      if (step != null && (await u.takeTotpStep(name, step))) return true;
+    }
     const key = on ? openSecret(on.secret, name) : null;
     if (!key) return false;
     const step = verifyTotp(key, code, ms, on?.step ?? -1);

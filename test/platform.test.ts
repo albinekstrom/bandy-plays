@@ -157,7 +157,10 @@ test("sign-in: every failure gives the same answer; only the log gets the reason
   assert.ok((await pf.signIn({ name: "olof", pass: PASS, code, ip: ip() }, u, CFG, at)).ok);
 });
 
-test("sign-in is rate-limited per name and IP, before the password is checked", async () => {
+test("sign-in is rate-limited per IP and per name from that IP, before the password is checked", async () => {
+  // no per-name ceiling from anywhere: failures from other IPs can't lock the operator out
+  assert.deepEqual(pf.platformGuards("olof", "ip-x").guards.map(g => g.key), ["platform:ip:ip-x", "platform:pair:olof:ip-x"]);
+  assert.deepEqual(pf.platformGuards("olof", "ip-x").forget, ["platform:pair:olof:ip-x"]);
   const u = await users.usersReady();
   const at = NOW + 100 * 30_000, from = ip();
   for (let i = 0; i < 5; i++) {
@@ -183,6 +186,57 @@ test("local dev without SUPER_ADMIN_TOTP: no code asked, the rest still checked"
   const dev = { name: "olof", key: null };
   assert.ok((await pf.signIn({ name: "olof", pass: PASS, code: "", ip: ip() }, u, dev, NOW)).ok);
   assert.deepEqual(await pf.signIn({ name: "olof", pass: "fel", code: "", ip: ip() }, u, dev, NOW), { ok: false, why: "wrong-password" });
+  // the form asks for a code except in exactly this case (a broken production config still shows it)
+  assert.equal(pf.codeAsked(dev), false);
+  assert.equal(pf.codeAsked(CFG), true);
+  assert.equal(pf.codeAsked(null), true);
+});
+
+/* ---------- the audit log ---------- */
+
+test("the log: no row for a refused attempt, only the operator's name kept, a failing write is not fatal", async () => {
+  const { logSafely } = await import("../src/lib/platformlog");
+  const fail = { ok: false as const, why: "wrong-password" as const };
+  assert.equal(pf.signInLogEntry({ ok: false, why: "rate-limited" }, "olof", "h", CFG), null);
+  assert.deepEqual(pf.signInLogEntry(fail, " OLOF ", "h", CFG), { event: "sign-in", name: "olof", ipHash: "h", detail: { ok: false, reason: "wrong-password" } });
+  for (const typed of ["anna", "nisse", "x' OR 1=1 --", "", "hemligt-lösenord"]) {
+    assert.equal(pf.signInLogEntry(fail, typed, "h", CFG)?.name, "other", typed);
+  }
+  assert.equal(pf.signInLogEntry(fail, "olof", "h", null)?.name, "other"); // not configured: no name is the operator's
+  assert.deepEqual(pf.signInLogEntry({ ok: true, name: "olof", version: 1 }, "olof", "h", CFG)?.detail, { ok: true });
+  // a write that throws is reported, not thrown; null writes nothing
+  const written: unknown[] = [];
+  const broken = { add: async () => { throw new Error("db down"); }, recent: async () => [] };
+  const ok = { add: async (e: unknown) => { written.push(e); }, recent: async () => [] };
+  const err = console.error; console.error = () => {};
+  try { await logSafely({ event: "sign-in", name: "olof", ipHash: "h" }, broken); } finally { console.error = err; }
+  await logSafely(null, ok);
+  assert.deepEqual(written, []);
+});
+
+/* ---------- a coaches' account named in SUPER_ADMIN keeps the env code at /login ---------- */
+
+test("a trainer that SUPER_ADMIN names still needs the SUPER_ADMIN_TOTP code at /login", async () => {
+  const mfa = await import("../src/lib/mfa");
+  const u = await users.usersReady();
+  await u.add("boss", OP_PASS_HASH, "admin");
+  const cfg = { name: "boss", key: KEY };
+  assert.ok(await auth.coachLogin(u, "boss", PASS)); // he is a coach: /login takes his password ...
+  assert.equal(pf.coachNeedsCode("boss", false, cfg), true); // ... and then asks for the code
+  assert.equal(pf.coachNeedsCode("anna", false, cfg), false);
+  assert.equal(pf.coachNeedsCode("anna", true, cfg), true); // his own two-factor, as before
+  assert.equal(pf.coachNeedsCode("boss", false, { name: "boss", key: null }), false); // local dev without a secret
+  assert.equal(pf.coachNeedsCode("boss", false, null), false);
+  // the code step: the env code works once; without the env key (no own two-factor) nothing does
+  const envKey = pf.coachEnvKey("boss", cfg);
+  assert.deepEqual(envKey, KEY);
+  const s = stepAt(NOW) + 200;
+  const at = s * 30_000;
+  assert.equal(await mfa.checkSecondFactor(u, "boss", hotp(KEY, s), at, null), false);
+  assert.equal(await mfa.checkSecondFactor(u, "boss", hotp(KEY, s), at, envKey), true);
+  assert.equal(await mfa.checkSecondFactor(u, "boss", hotp(KEY, s), at, envKey), false); // replay
+  assert.equal(await mfa.checkSecondFactor(u, "boss", "000000", at, envKey), false);
+  assert.ok((await u.remove("boss")).ok); // anna is the only admin again for the tests below
 });
 
 /* ---------- the coaches' app refuses the operator ---------- */

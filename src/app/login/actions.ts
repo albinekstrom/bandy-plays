@@ -8,7 +8,7 @@ import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
 import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending } from "@/lib/twofactor";
 import { checkSecondFactor } from "@/lib/mfa";
-import { reservedName } from "@/lib/platform";
+import { reservedName, coachEnvKey, coachNeedsCode } from "@/lib/platform";
 import { gate, clientKey, accountGuards, ownerGuards, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
 
@@ -29,8 +29,8 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   await g.passed(forget); // the IP and the per-name ceiling keep their failures: one good login must not reset a guessing run
   // a hash at another scrypt cost than today's: the same password at today's cost, nobody logged out
   if (needsRehash(cred.hash)) await u.rehash(name, cred.hash, await hashPassword(pass)).catch(() => {});
-  // his own two-factor: a code first (/login/kod); no session until then
-  if (cred.twoFactor) {
+  // his own two-factor, or the SUPER_ADMIN_TOTP code if SUPER_ADMIN names him: a code first (/login/kod); no session until then
+  if (coachNeedsCode(name, cred.twoFactor)) {
     (await cookies()).set(PENDING_COOKIE, makePending(name, cred.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
     redirect("/login/kod");
   }
@@ -47,7 +47,8 @@ export async function verifyCode(_prev: string | null, form: FormData): Promise<
   const p = checkPending(jar.get(PENDING_COOKIE)?.value);
   const u = await usersReady();
   const a = p ? await u.account(p.name) : null;
-  const due = !!p && !!a && a.role !== "team" && a.role !== OPERATOR && !!(await u.twoFactor(p.name))?.on;
+  const envKey = p ? coachEnvKey(p.name) : null; // SUPER_ADMIN names this coaches' account: the env code counts
+  const due = !!p && !!a && a.role !== "team" && a.role !== OPERATOR && (!!envKey || !!(await u.twoFactor(p.name))?.on);
   // expired, forged, no code due any more, or his password (or two-factor) changed since
   if (!p || !a || !due || a.version !== p.version) {
     if (jar.has(PENDING_COOKIE)) jar.delete(PENDING_COOKIE);
@@ -57,7 +58,7 @@ export async function verifyCode(_prev: string | null, form: FormData): Promise<
   const { guards, forget } = ownerGuards("totp", p.name, await clientKey());
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
-  const ok = await checkSecondFactor(u, p.name, String(form.get("code") ?? ""));
+  const ok = await checkSecondFactor(u, p.name, String(form.get("code") ?? ""), Date.now(), envKey);
   if (!ok) { await slow(); return t.errors.wrongCode; } // gate() already counted it
   await g.passed(forget);
   jar.delete(PENDING_COOKIE);

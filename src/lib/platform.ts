@@ -13,13 +13,16 @@
      other way round. Bumping the operator's session_version (sign-out does) ends it.
    - Sign-in (signIn): name + password + code, every time; every failure looks the same to
      the caller (the reason goes to the audit log only), the scrypt check runs for any name,
-     rate-limited per name and per IP, each TOTP step works once. */
+     rate-limited per IP and per name from that IP, each TOTP step works once.
+   - A coaches' account that SUPER_ADMIN still names keeps the old env-code step at /login
+     (coachEnvKey). */
 import "server-only";
 import { createHmac, hkdfSync, timingSafeEqual } from "node:crypto";
 import { cookies } from "next/headers";
 import { totpKey, verifyTotp } from "./totp";
 import { usersReady, verifyLogin, NAME_RE, OPERATOR, type UserStore } from "./users";
-import { accountGuards, gate } from "./ratelimit";
+import { gate, LIMITS, STRICT, type Guard } from "./ratelimit";
+import type { LogInput } from "./platformlog";
 
 export const PLATFORM_PATH = "/platform";
 export const PLATFORM_COOKIE = "lovtac_platform"; // no __Host- prefix: that needs Path=/
@@ -50,6 +53,35 @@ export function operatorConfig(env: Record<string, string | undefined> = process
 export function reservedName(name: string, env: Record<string, string | undefined> = process.env) {
   const n = env.SUPER_ADMIN?.trim().toLowerCase();
   return !!n && n === name;
+}
+
+/** A coaches' account that SUPER_ADMIN names (from before /platform, when the super-admin was
+    a trainer) keeps needing the SUPER_ADMIN_TOTP code at /login (the /login/kod step): the
+    key to check, or null when no such code is due. The operator never gets here (auth.ts). */
+export function coachEnvKey(name: string, cfg: OperatorConfig = operatorConfig()): Buffer | null {
+  return cfg?.key && cfg.name === name ? cfg.key : null;
+}
+
+/** Does this coaches' password login need the /login/kod step? His own two-factor, or the
+    SUPER_ADMIN_TOTP code when SUPER_ADMIN names him (coachEnvKey). */
+export const coachNeedsCode = (name: string, twoFactor: boolean, cfg: OperatorConfig = operatorConfig()) =>
+  twoFactor || !!coachEnvKey(name, cfg);
+
+/** Does the sign-in form ask for a code? Always, except local dev without SUPER_ADMIN_TOTP
+    (a misconfigured production still shows the field: nothing tells a visitor). */
+export function codeAsked(cfg: OperatorConfig = operatorConfig()) {
+  return !(cfg && cfg.key === null);
+}
+
+/** The rate limits of the platform sign-in: per IP, and per name from that IP. No per-name
+    ceiling from anywhere, so failures from other IPs can't lock the operator out; password
+    plus TOTP make guessing spread over many IPs hopeless anyway. */
+export function platformGuards(name: string, ip: string): { guards: Guard[]; forget: string[] } {
+  const pair = `platform:pair:${name}:${ip}`;
+  return {
+    guards: [{ key: `platform:ip:${ip}`, limit: LIMITS.ip }, { key: pair, limit: LIMITS.name, ...STRICT }],
+    forget: [pair],
+  };
 }
 
 /* ---------- the cookie ---------- */
@@ -109,8 +141,8 @@ export async function signIn(
 ): Promise<SignInResult> {
   const name = input.name.trim().toLowerCase();
   const valid = NAME_RE.test(name);
-  // per IP, per name+IP and per name (any name, so the answer never tells which exist); counted before checking
-  const { guards, forget } = accountGuards("platform", valid ? name : "?", input.ip);
+  // per IP and per name+IP (any name, so the answer never tells which exist); counted before checking
+  const { guards, forget } = platformGuards(valid ? name : "?", input.ip);
   const g = await gate(guards);
   if (g.wait) return { ok: false, why: "rate-limited" };
   const cred = valid ? await u.credentials(name) : null;
@@ -130,4 +162,16 @@ export async function signIn(
   if (why || !cred) return { ok: false, why: why ?? "unknown-name" }; // gate() already counted it
   await g.passed(forget);
   return { ok: true, name, version: cred.version };
+}
+
+/** The audit log entry for a sign-in attempt, or null for one the rate limiter refused (not
+    logged: a flood must not fill the log). The typed name is kept only when it is the
+    operator's (SUPER_ADMIN); anything else is "other", never the raw input. */
+export function signInLogEntry(r: SignInResult, typed: string, ipHash: string, cfg: OperatorConfig): LogInput | null {
+  if (!r.ok && r.why === "rate-limited") return null;
+  const name = typed.trim().toLowerCase();
+  return {
+    event: "sign-in", name: cfg && name === cfg.name ? name : "other", ipHash,
+    detail: r.ok ? { ok: true } : { ok: false, reason: r.why },
+  };
 }

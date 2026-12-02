@@ -1,6 +1,6 @@
 import type { Metadata } from "next";
 import { leads } from "@/lib/leads";
-import { currentOperator } from "@/lib/platform";
+import { codeAsked, currentOperator } from "@/lib/platform";
 import { platformLog } from "@/lib/platformlog";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -23,7 +23,7 @@ export default async function Platform() {
     return (
       <Gate brand={t.app.name} foot={false}>
         <div className="gate-head"><h1>{t.platform.title}</h1></div>
-        <SignInForm />
+        <SignInForm codeAsked={codeAsked()} />
       </Gate>
     );
   }
@@ -32,7 +32,7 @@ export default async function Platform() {
   const when = new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Stockholm" });
   const day = new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeZone: "Europe/Stockholm" });
   const detail = (d: Record<string, unknown> | null) =>
-    !d ? "" : d.ok === true ? t.platform.ok : d.ok === false ? t.platform.fail(String(d.reason ?? "")) : typeof d.id === "string" ? d.id : "";
+    !d ? "" : d.ok === true ? t.platform.ok : d.ok === false ? t.platform.fail(t.platform.reasons[String(d.reason)] ?? String(d.reason ?? "")) : typeof d.id === "string" ? d.id : "";
   return (
     <main className="admin">
       <div className="platform-top">
@@ -67,7 +67,7 @@ export default async function Platform() {
                 <tr key={e.id} className={e.detail?.ok === false ? "bad" : undefined}>
                   <td><time dateTime={e.at}>{when.format(new Date(e.at))}</time></td>
                   <td>{t.platform.events[e.event] ?? e.event}</td>
-                  <td>{e.name?.toUpperCase() ?? "–"}</td>
+                  <td>{e.name === "other" ? t.platform.otherName : e.name?.toUpperCase() ?? "–"}</td>
                   <td>{detail(e.detail)}</td>
                   <td className="plog-ip">{e.ipHash?.slice(0, 8) ?? "–"}</td>
                 </tr>

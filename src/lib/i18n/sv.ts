@@ -407,6 +407,13 @@ export const sv = {
     events: { "sign-in": "Inloggning", "sign-out": "Utloggning", "lead-handled": "Förfrågan hanterad" } as Record<string, string>,
     ok: "lyckades",
     fail: (reason: string) => `misslyckades (${reason})`,
+    /** Why a sign-in failed, by the log's reason code (an unlisted code is shown as it is). */
+    reasons: {
+      "rate-limited": "för många försök", "not-configured": "inte konfigurerad", "not-operator-name": "fel namn",
+      "unknown-name": "okänt konto", "not-operator-role": "inte operatör", "wrong-password": "fel lösenord",
+      "wrong-code": "fel kod", "reused-code": "koden redan använd",
+    } as Record<string, string>,
+    otherName: "annat namn",
   },
   sports: {
     bandy: {

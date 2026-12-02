@@ -1,4 +1,7 @@
-/* The /platform audit log: every sign-in attempt (ok or not, and why), sign-out and action.
+/* The /platform audit log: every sign-in attempt that was checked (ok or not, and why), sign-out
+   and action. Attempts the rate limiter refused write nothing, so a flood can't grow the
+   table or push real events out of the page's last 50 (platform.ts signInLogEntry). A typed
+   name is kept only when it is the operator's; anything else is "other".
    Append-only: nothing here updates or deletes. IPs only as the rate limiter's keyed hash
    (ratelimit.ts ipHash), never the address.
    Neon when DATABASE_URL is set (table platform_log), otherwise .data/platform_log.json (dev only). */
@@ -11,7 +14,7 @@ export type LogEvent = "sign-in" | "sign-out" | "lead-handled";
 export type LogInput = { event: LogEvent; name: string | null; ipHash: string | null; detail?: Record<string, unknown> | null };
 export type LogEntry = { id: string; at: string; event: string; name: string | null; ipHash: string | null; detail: Record<string, unknown> | null };
 
-interface PlatformLog {
+export interface PlatformLog {
   add(e: LogInput): Promise<void>;
   /** The newest `n`, newest first. */
   recent(n: number): Promise<LogEntry[]>;
@@ -62,3 +65,11 @@ function neonStore(url: string): PlatformLog {
 
 let chosen: PlatformLog | null = null;
 export const platformLog = () => (chosen ??= process.env.DATABASE_URL ? neonStore(process.env.DATABASE_URL) : fileStore);
+
+/** Write an entry (null: nothing to write); a failing write is reported, never thrown, so
+    what it records (a sign-in, an action) has happened and stands. `log` is for tests. */
+export async function logSafely(e: LogInput | null, log: PlatformLog = platformLog()) {
+  if (!e) return;
+  try { await log.add(e); }
+  catch (err) { console.error("platform_log: could not write", e.event, err); }
+}

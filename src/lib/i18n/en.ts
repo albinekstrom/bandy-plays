@@ -405,6 +405,12 @@ export const en: Dict = {
     events: { "sign-in": "Sign-in", "sign-out": "Sign-out", "lead-handled": "Request handled" } as Record<string, string>,
     ok: "succeeded",
     fail: (reason: string) => `failed (${reason})`,
+    reasons: {
+      "rate-limited": "too many attempts", "not-configured": "not configured", "not-operator-name": "wrong name",
+      "unknown-name": "unknown account", "not-operator-role": "not an operator", "wrong-password": "wrong password",
+      "wrong-code": "wrong code", "reused-code": "code already used",
+    } as Record<string, string>,
+    otherName: "other name",
   },
   sports: {
     bandy: {
