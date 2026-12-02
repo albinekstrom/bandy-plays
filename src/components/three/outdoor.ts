@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import {
   addCornerFlags, addIce, addSarg, addSky, addSnowGround, addTrees, at, Beams, canvasTex, forestBand, merge, paint, rng, type Surface,
-  sunDir, v3, type Env,
+  sunDir, v3, type Env, clubWord, fitText,
 } from "./common";
 
 const ICE = 7; // natural ice reaches this far past the lines before the snow banks
@@ -115,7 +115,7 @@ export function cottageGeo() {
   return merge(parts);
 }
 
-export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface): Env {
+export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const sun = sunDir(62, 15);
   const disposeSky = addSky(scene, sun, surf);
@@ -190,7 +190,7 @@ export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
       g.fillStyle = "#14181c"; g.fillRect(0, 0, 512, 200);
       g.fillStyle = "#f4f1ea"; g.font = "bold 40px 'Barlow Condensed', 'Arial Narrow', sans-serif";
       g.textAlign = "center"; g.textBaseline = "middle";
-      g.fillText("HEMMA", 110, 42); g.fillText("BORTA", 402, 42);
+      fitText(g, clubWord(club) ?? "HEMMA", 110, 42, 40, 190); g.font = "bold 40px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("BORTA", 402, 42);
       g.fillStyle = "#FFC20E"; g.font = "bold 96px 'Courier New', monospace";
       g.fillText("2", 110, 128); g.fillText("1", 402, 128);
       g.fillStyle = "#ff5a3c"; g.font = "bold 54px 'Courier New', monospace"; g.fillText("34:12", 256, 120);

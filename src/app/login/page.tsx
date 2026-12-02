@@ -1,10 +1,11 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import LoginForm from "./LoginForm";
 import { devUser } from "@/lib/auth";
 import { getT } from "@/lib/i18n/server";
-import LangSwitch from "@/components/LangSwitch";
-import LegalFooter from "@/components/LegalFooter";
+import Gate from "@/components/Gate";
+import Icon from "@/components/Icon";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
@@ -15,11 +16,13 @@ export default async function LoginPage() {
   if (await devUser()) redirect("/"); // local dev without login (never in a build), if there is an account to be
   const t = await getT();
   return (
-    <main className="gate">
-      <div className="title"><h1>{t.app.name}</h1></div>
+    <Gate brand={t.app.name}>
+      <div className="gate-head">
+        <h1>{t.auth.loginTitle}</h1>
+        <p className="gate-lead">{t.app.tagline}</p>
+      </div>
       <LoginForm />
-      <LangSwitch />
-      <LegalFooter />
-    </main>
+      <p className="gate-new"><span>{t.auth.newHere}</span><Link className="gate-go" href="/demo">{t.auth.tryDemo}<Icon name="right" size={18} /></Link></p>
+    </Gate>
   );
 }

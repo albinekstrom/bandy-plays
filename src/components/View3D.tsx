@@ -10,6 +10,7 @@ import * as THREE from "three";
 import type { Piece, Pos, Pt, Step } from "@/lib/types";
 import { positionCode, positionName, type Sport } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
+import { useClub } from "@/lib/club";
 import { clamp, lerp } from "@/lib/geom";
 import { ballPoint, frameAt, plan as planMove, type Plan } from "@/lib/play";
 import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments";
@@ -180,6 +181,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
   onClose: () => void;
 }) {
   const t = useT();
+  const club = useClub(); // the team's name on the boards (null: neutral words)
   const hostRef = useRef<HTMLDivElement>(null);
   const [envId, setEnvId] = useState<EnvId>(loadEnv);
   const pickEnv = (id: EnvId) => { setEnvId(id); saveEnv(id); };
@@ -214,7 +216,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const L = sport.length, W = sport.width, MIDY = W / 2;
-    const env = (ENVIRONMENTS.find(e => e.id === envId) ?? ENVIRONMENTS[0]).build(scene, renderer, sport);
+    const env = (ENVIRONMENTS.find(e => e.id === envId) ?? ENVIRONMENTS[0]).build(scene, renderer, sport, club);
     const { mirror } = env;
     const SPOTS = spots(L, W), spot = SPOTS[envId] ?? SPOTS.hall;
     buildRink(scene, sport);
@@ -538,7 +540,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       renderer.dispose();
       el.remove();
     };
-  }, [pieces, envId, sport, t]); // not viewer: switching perspective updates the scene in place (below)
+  }, [pieces, envId, sport, t, club]); // not viewer: switching perspective updates the scene in place (below)
 
   useEffect(() => {
     if (viewerRef.current !== viewer) sceneRef.current?.setViewer(viewer);

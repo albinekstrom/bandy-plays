@@ -7,7 +7,8 @@ import { buildArena } from "./arena";
 
 export type EnvId = "hall" | "outdoor" | "arena";
 
-export const ENVIRONMENTS: { id: EnvId; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface) => Env }[] = [
+/** `club`: the team's name for the boards and scoreboard (null: neutral words). */
+export const ENVIRONMENTS: { id: EnvId; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface, club: string | null) => Env }[] = [
   { id: "hall", build: buildHall },
   { id: "outdoor", build: buildOutdoor },
   { id: "arena", build: buildArena },

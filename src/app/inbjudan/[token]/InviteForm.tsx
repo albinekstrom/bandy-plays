@@ -17,7 +17,7 @@ export default function InviteForm({ token }: { token: string }) {
       <input id="pass" name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
       <label htmlFor="pass2">{t.invite.passwordAgain}</label>
       <input id="pass2" name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
-      <button className="btn" type="submit" disabled={pending}>{t.invite.create}</button>
+      <button className="btn big" type="submit" disabled={pending}>{t.invite.create}</button>
       <p className="msg" role="status" aria-live="polite">{msg}</p>
     </form>
   );

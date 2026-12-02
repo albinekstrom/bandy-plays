@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import {
   addBoardRing, addCornerFlags, addIce, addSarg, addSky, addSnowGround, addTrees, at, Beams, canvasTex, forestBand, merge, paint, type Surface,
-  rng, sunDir, v3, type Env,
+  rng, sunDir, v3, type Env, clubWord, fitText,
 } from "./common";
 
 const B = 5;                       // boards this far outside the lines
@@ -16,10 +16,14 @@ const SX0 = 4, SX_END = 4;         // stands run along x from SX0 to SX_END befo
 const MAIN_ROWS = 16, OPEN_ROWS = 14;
 const ROOF_Y = 12.6;
 
-const ARENA_TEXTS: [string, string, string][] = [
-  ["SURTE BK", "#0057A8", "#FFC20E"], ["BANDY", "#ffffff", "#D32F2F"], ["HEJA SURTE", "#FFC20E", "#0F1B2A"],
-  ["SURTE BANDY", "#0F1B2A", "#FFC20E"], ["VINTERBANDY", "#ffffff", "#0057A8"], ["HEJA SURTE", "#0057A8", "#ffffff"],
-];
+/* the boards: the team's name where it is known, else neutral words */
+const arenaTexts = (club: string | null): [string, string, string][] => {
+  const c = clubWord(club);
+  return [
+    [c ?? "LOVTAC", "#0057A8", "#FFC20E"], ["BANDY", "#ffffff", "#D32F2F"], [c ? `HEJA ${c}` : "VINTERBANDY", "#FFC20E", "#0F1B2A"],
+    [c ? `${c} BANDY` : "LOVTAC BANDY", "#0F1B2A", "#FFC20E"], ["VINTERBANDY", "#ffffff", "#0057A8"], [c ? `HEJA ${c}` : "BANDY", "#0057A8", "#ffffff"],
+  ];
+};
 
 const SHIRTS = [0xffc20e, 0xffc20e, 0xffc20e, 0x0057a8, 0x0057a8, 0x0057a8, 0x1d2a3a, 0xf2f2f2, 0xd32f2f, 0x6b7785, 0x2a2a2a, 0x2f6b3f, 0x7fb2e5];
 const SKIN = [0xf1c7a5, 0xe8b894, 0xd9a07a, 0xb57a52, 0x8a5636];
@@ -51,7 +55,7 @@ function standGeo(L: number, rows: number, front: number, dir: 1 | -1, seat: num
   return { geo: merge(parts), back };
 }
 
-export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface): Env {
+export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2, SX1 = L - SX_END;
   const sun = sunDir(72, 19);
   const disposeSky = addSky(scene, sun, surf);
@@ -62,7 +66,7 @@ export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, su
   if (surf.surface.sarg) addSarg(scene, surf);
   if (surf.surface.cornerFlags) addCornerFlags(scene, surf);
   const frame = new THREE.MeshStandardMaterial({ color: 0xeef1f3, roughness: 0.5 });
-  addBoardRing(scene, -B, L + B, -B, W + B, { height: 0.9, texts: ARENA_TEXTS, frame, rail: false, panel: 5 });
+  addBoardRing(scene, -B, L + B, -B, W + B, { height: 0.9, texts: arenaTexts(club), frame, rail: false, panel: 5 });
 
   addSnowGround(scene, surf);
   const apron = new THREE.Mesh(new THREE.PlaneGeometry(L + 2 * B + 30, W + 2 * FRONT + 6), new THREE.MeshLambertMaterial({ color: 0x8f969c }));
@@ -88,7 +92,7 @@ export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, su
     const fasciaTex = canvasTex(512, 64, g => {
       g.fillStyle = "#0057A8"; g.fillRect(0, 0, 512, 64);
       g.fillStyle = "#FFC20E"; g.font = "bold 44px 'Barlow Condensed', 'Arial Narrow', sans-serif";
-      g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("SURTE BK · BANDY", 256, 35);
+      g.textAlign = "center"; g.textBaseline = "middle"; fitText(g, `${clubWord(club) ?? "LOVTAC"} · BANDY`, 256, 35, 44, 490);
     }, [6, 1]);
     const blue = new THREE.MeshLambertMaterial({ color: 0x0057a8 });
     const fascia = new THREE.Mesh(new THREE.BoxGeometry(len, 1.3, 0.3), [blue, blue, blue, blue, new THREE.MeshLambertMaterial({ map: fasciaTex }), blue]);
@@ -164,9 +168,9 @@ export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, su
       g.fillStyle = "#0b0f14"; g.fillRect(0, 0, 768, 288);
       g.fillStyle = "#0057A8"; g.fillRect(0, 0, 768, 56);
       g.fillStyle = "#FFC20E"; g.font = "bold 44px 'Barlow Condensed', 'Arial Narrow', sans-serif";
-      g.textAlign = "center"; g.textBaseline = "middle"; g.fillText("SURTE BK  ·  BANDY", 384, 30);
+      g.textAlign = "center"; g.textBaseline = "middle"; fitText(g, `${clubWord(club) ?? "LOVTAC"}  ·  BANDY`, 384, 30, 44, 740);
       g.fillStyle = "#f4f1ea"; g.font = "bold 48px 'Barlow Condensed', 'Arial Narrow', sans-serif";
-      g.fillText("SURTE", 150, 110); g.fillText("GÄSTERNA", 618, 110);
+      fitText(g, clubWord(club) ?? "HEMMA", 150, 110, 48, 280); g.font = "bold 48px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("BORTA", 618, 110);
       g.fillStyle = "#FFC20E"; g.font = "bold 120px 'Courier New', monospace";
       g.fillText("3", 150, 210); g.fillText("2", 618, 210);
       g.fillStyle = "#ff5a3c"; g.font = "bold 72px 'Courier New', monospace"; g.fillText("71:05", 384, 190);

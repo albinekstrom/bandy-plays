@@ -27,6 +27,7 @@ import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
 import { DemoBanner, Locked } from "./Demo";
+import { useClub } from "@/lib/club";
 import type { Role } from "@/lib/users";
 import type { ScreenState } from "./RemoteControl";
 
@@ -72,6 +73,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   remote?: boolean;  // presentation with the phone remote (trainers only; the API refuses others)
 }) {
   const t = useT();
+  const club = useClub(); // the team's name, on a shared link
   // a play from a newer version (unknown sport): watch only, never write to it
   const unknownSport = !knownSport(initial);
   const readOnly = readOnlyProp || unknownSport;
@@ -936,7 +938,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       <header className="top">
         <div className="title">
           {present ? <Link className="back" href={`/spel/${initial.id}`} onClick={leave}>{t.editor.endPresentation}</Link>
-            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(rolePiece(data.pieces, role)!.label)) : t.editor.shared}</span>
+            : shared ? <span className="kicker">{roleId ? t.editor.yourRole(posName(rolePiece(data.pieces, role)!.label)) : club ? t.editor.sharedBy(club) : t.editor.shared}</span>
             : <Link className="back" href={demo ? "/demo" : "/"} onClick={leave}>{demo ? t.editor.demoPlays : me?.role === "team" ? t.editor.teamPlays : t.editor.myPlays}</Link>}
           <input className="name" value={name} onChange={e => setName(e.target.value)} aria-label={t.editor.playNameAria} maxLength={80} readOnly={readOnly || mode === "play"} />
         </div>

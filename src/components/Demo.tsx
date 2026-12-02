@@ -6,13 +6,19 @@ import { useT } from "@/lib/i18n/client";
 
 export const GET_URL = "/demo/skaffa";
 
+/* Over a demo play: that it is a demo, and the three steps to try (play, edit, get it).
+   A phone has no edit mode, so its second step says where drawing works. */
 export function DemoBanner() {
   const t = useT();
   return (
-    <div className="demo-banner" role="note">
+    <div className="demo-banner" role="note" aria-label={t.demo.stripAria}>
       <span className="demo-badge">{t.demo.badge}</span>
-      <span className="demo-text">{t.demo.banner}</span>
-      <Link className="btn demo-cta" href={GET_URL}>{t.demo.cta}</Link>
+      <ol className="demo-steps">
+        <li><span className="tip-n" aria-hidden="true">1</span>{t.demo.strip1}</li>
+        <li><span className="tip-n" aria-hidden="true">2</span><span className="wide-only">{t.demo.strip2}</span><span className="phone-only">{t.demo.strip2Phone}</span></li>
+        <li><span className="tip-n" aria-hidden="true">3</span><Link className="btn demo-cta" href={GET_URL}>{t.demo.cta}</Link></li>
+      </ol>
+      <span className="sr-only">{t.demo.banner}</span>
     </div>
   );
 }

@@ -5,7 +5,8 @@ import { redirect } from "next/navigation";
 import CodeForm from "./CodeForm";
 import { PENDING_COOKIE, checkPending } from "@/lib/twofactor";
 import { getT } from "@/lib/i18n/server";
-import LangSwitch from "@/components/LangSwitch";
+import Gate from "@/components/Gate";
+import Icon from "@/components/Icon";
 
 /* The second step after the password: a TOTP code or a backup code. */
 export async function generateMetadata(): Promise<Metadata> {
@@ -17,12 +18,13 @@ export default async function CodePage() {
   if (!checkPending((await cookies()).get(PENDING_COOKIE)?.value)) redirect("/login");
   const t = await getT();
   return (
-    <main className="gate">
-      <div className="title"><span className="kicker">{t.app.name}</span><h1>{t.auth.codeTitle}</h1></div>
-      <p className="gate-alt">{t.auth.codeIntro}</p>
+    <Gate brand={t.app.name}>
+      <div className="gate-head">
+        <h1>{t.auth.codeTitle}</h1>
+        <p className="gate-lead">{t.auth.codeIntro}</p>
+      </div>
       <CodeForm />
-      <p className="gate-alt"><Link href="/login">{t.auth.backToLogin}</Link></p>
-      <LangSwitch />
-    </main>
+      <Link className="gate-go" href="/login"><Icon name="left" size={18} />{t.auth.backToLogin}</Link>
+    </Gate>
   );
 }
