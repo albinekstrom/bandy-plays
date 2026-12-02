@@ -8,7 +8,7 @@ const num = (v: number | string) => String(v).replace(".", ",");
 export const sv = {
   app: {
     name: "Lovtac",
-    description: "Rita och spela upp bandyspel",
+    description: "Taktiktavlan för bandytränare",
     club: "Mitt lag",
     tagline: "Taktiktavlan där spelarna ser spelet röra sig innan de står på isen.",
     madeIn: "Gjort i Lovtac",

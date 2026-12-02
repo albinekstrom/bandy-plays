@@ -1,6 +1,6 @@
-# bandy-plays
+# Lovtac
 
-A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
+A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://lovtac.se (repo albinekstrom/lovtac). **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
 
 Read `AGENTS.md` first: this is Next.js 16 (App Router, `proxy.ts` instead of middleware, async `params`). Docs ship in `node_modules/next/dist/docs/`.
 

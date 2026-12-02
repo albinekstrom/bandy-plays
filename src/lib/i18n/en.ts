@@ -6,7 +6,7 @@ const num = (v: number | string) => String(v);
 export const en: Dict = {
   app: {
     name: "Lovtac",
-    description: "Draw and play back bandy plays",
+    description: "The tactics board for bandy coaches",
     club: "My team",
     tagline: "The tactics board where players see the play move before they step on the ice.",
     madeIn: "Made with Lovtac",
