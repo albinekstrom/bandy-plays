@@ -7,7 +7,6 @@ import { invites } from "@/lib/invites";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
-import Rich from "@/components/Rich";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
 import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm, TwoFactorForm } from "./forms";
@@ -41,7 +40,8 @@ export default async function Settings() {
           <h1>{t.accounts.title}</h1>
         </div>
       </header>
-      <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), t.roles[me.role])} /></p>
+      {/* the team name is stored text: always plain, never through <Rich> */}
+      <p className="acc-note">{t.accounts.signedInAs} <b>{team ? teamName : me.name.toUpperCase()}</b> · {t.roles[me.role]}</p>
       {admin && <>
         <section className="acc">
           <h2>{t.accounts.trainers}</h2>

@@ -1,9 +1,11 @@
 /* Remote control for presentation mode: the screen shows a 4-digit code, the
    coach's phone sends commands to it. A tiny shared record per session:
    the phone bumps `seq` with a command, the screen posts back its `state`.
-   Neon when DATABASE_URL is set, otherwise memory (dev only). */
+   Neon when DATABASE_URL is set, otherwise memory (dev only).
+   Trainers only (mayUseRemote): the team login and old player accounts are refused. */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
+import { createHmac, timingSafeEqual } from "node:crypto";
 
 export interface Remote { code: string; playId: string; seq: number; cmd: string | null; state: unknown }
 
@@ -82,4 +84,36 @@ export function remotes(): RemoteStore {
   return (chosen ??= process.env.DATABASE_URL ? neonStore(process.env.DATABASE_URL) : memoryStore());
 }
 
+/** Only trainers (admins) open, read or drive a remote; the team login never does. */
+export const mayUseRemote = (me: { role: string } | null | undefined) => me?.role === "admin";
+
 export const CMDS = /^(next|prev|first|all|stop|pick:[A-Za-z0-9-]{1,64})$/;
+
+/* Who may use a code without being rate-limited: a signed cookie (PASS_COOKIE) lists the
+   codes this account opened (the screen) or found through a rate-limited lookup (the
+   phone), so polling costs no counting and a 4-digit code can't be guessed by polling
+   other codes. "<code>.<hmac>" entries, newest first, at most PASS_MAX. */
+export const PASS_COOKIE = "bp_remote";
+export const PASS_MAX = 4;
+export const PASS_OPTIONS = {
+  httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/api/fjarr", maxAge: TTL_MS / 1000,
+} as const;
+
+function passMac(name: string, code: string) {
+  const secret = process.env.AUTH_SECRET;
+  if (!secret || secret.length < 32) throw new Error("AUTH_SECRET must be set (32+ chars)");
+  return createHmac("sha256", secret).update(`remote-pass:${name}:${code}`).digest("hex");
+}
+
+/** Has this account already been let in to `code` (by the cookie's value)? */
+export function passHas(cookie: string | undefined, name: string, code: string) {
+  const want = Buffer.from(`${code}.${passMac(name, code)}`);
+  return (cookie ?? "").split(",").some(e => { const b = Buffer.from(e); return b.length === want.length && timingSafeEqual(b, want); });
+}
+
+/** The cookie's new value with `code` added (newest first, the oldest dropped). */
+export function passWith(cookie: string | undefined, name: string, code: string) {
+  const entry = `${code}.${passMac(name, code)}`;
+  const rest = (cookie ?? "").split(",").filter(e => /^\d{4}\.[0-9a-f]{64}$/.test(e) && e !== entry);
+  return [entry, ...rest].slice(0, PASS_MAX).join(",");
+}

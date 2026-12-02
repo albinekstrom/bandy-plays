@@ -32,6 +32,6 @@
     "typescript": "^5"
   },
   "engines": {
-    "node": ">=20.9"
+    "node": "24.x"
   }
 }

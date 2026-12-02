@@ -7,6 +7,7 @@ import { neon } from "@neondatabase/serverless";
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
+import { TEAM_NAME } from "./users";
 
 export const MAX_COMMENT = 1000;
 export const MAX_AUTHOR = 30;
@@ -124,8 +125,9 @@ export function comments(): CommentStore {
   return (chosen ??= process.env.DATABASE_URL ? neonStore(process.env.DATABASE_URL) : fileStore);
 }
 
-/** What the browser gets: no account names, but whether this viewer may remove it. */
-export type CommentView = Omit<Comment, "account" | "playId"> & { canRemove: boolean };
+/** What the browser gets: no account names, but whether this viewer may remove it and
+    whether the team login wrote it (`team`; its author is then marked, e.g. "Anna (laget)"). */
+export type CommentView = Omit<Comment, "account" | "playId"> & { canRemove: boolean; team: boolean };
 
 /** Admins remove any comment; a personal account its own. The shared team account removes
     none, since everyone on it is the same user. */
@@ -133,8 +135,11 @@ export function canRemove(c: Comment, me: { name: string; role: string }) {
   return me.role === "admin" || (me.role !== "team" && c.account === me.name);
 }
 
-export const view = (c: Comment, me: { name: string; role: string }): CommentView => {
+/** `teamAuthor` marks a name typed on the team login (t.comments.teamAuthor), so it can
+    never pass for a trainer's (whose name is his account's, in capitals). */
+export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string): CommentView => {
   const { account: _a, playId: _p, ...rest } = c;
   void _a; void _p;
-  return { ...rest, canRemove: canRemove(c, me) };
+  const team = c.account === TEAM_NAME;
+  return { ...rest, author: team ? teamAuthor(c.author) : c.author, team, canRemove: canRemove(c, me) };
 };

@@ -45,7 +45,7 @@ type Drag =
   | { kind: "bend"; arrow: string; piece: string; index: number; handles: Pt[] }
   | { kind: "stroke"; arrow: ArrowKind; piece: string | null; pts: Pt[]; lob?: boolean };
 
-type Save = "saved" | "saving" | "dirty" | "error" | "conflict";
+type Save = "saved" | "saving" | "dirty" | "error" | "tooBig" | "conflict";
 type PlayOpts = { line?: Line; skipAsk?: number; onDone?: () => void };
 interface Choice { k: number; sub: string; options: { line: Line; name: string; badge: string | null }[]; pick: (l: Line) => void }
 interface Quiz {
@@ -61,7 +61,7 @@ function rolePiece(pieces: Piece[], role: string | undefined) {
   return us.find(p => p.id === role) ?? us.find(p => p.label === role);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, me, demo }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo }: {
   initial: Play;
   demo?: { save: (play: { name: string } & PlayData) => void }; // the open demo: saves stay in this browser, no API calls
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
@@ -69,6 +69,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   shared?: boolean;  // opened from a share link (no login): no way back to the list
   role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
+  remote?: boolean;  // presentation with the phone remote (trainers only; the API refuses others)
 }) {
   const t = useT();
   // a play from a newer version (unknown sport): watch only, never write to it
@@ -192,9 +193,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   useLayoutEffect(() => { demoRef.current = demo; });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conflict = useRef(false);
-  const failed = useRef(false);
+  const failed = useRef<false | "error" | "tooBig">(false); // tooBig: the server refused the size (413)
   const unsaved = useCallback(() => acked.current !== null && (shown.current !== acked.current || inFlight.current !== null), []);
-  const status = useCallback((): Save => (conflict.current ? "conflict" : failed.current ? "error"
+  const status = useCallback((): Save => (conflict.current ? "conflict" : failed.current ? failed.current
     : inFlight.current ? "saving" : shown.current !== acked.current ? "dirty" : "saved"), []);
 
   /** Save until the server has what the editor shows; resolves when idle. force: overwrite after a conflict. */
@@ -215,11 +216,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             body: JSON.stringify({ ...JSON.parse(sent), rev: overwrite ? undefined : revRef.current }),
           });
           if (res.status === 409) { conflict.current = true; break; }
-          if (!res.ok) { failed.current = true; break; }
+          if (!res.ok) { failed.current = res.status === 413 ? "tooBig" : "error"; break; }
           revRef.current = ((await res.json()) as { revision: number }).revision;
           acked.current = sent;
-          conflict.current = failed.current = overwrite = false;
-        } catch { failed.current = true; break; }
+          conflict.current = overwrite = false;
+          failed.current = false;
+        } catch { failed.current = "error"; break; }
       }
       inFlight.current = null;
       setSave(status());
@@ -767,7 +769,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   }, [present]);
   // open a remote session, then poll it for commands from the phone
   useEffect(() => {
-    if (!present) return;
+    if (!present || !remote) return;
     const controller = new AbortController();
     let stopPoll: (() => void) | undefined;
     let seq = 0;
@@ -793,7 +795,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       }, 600);
     })().catch(() => {});
     return () => { controller.abort(); stopPoll?.(); };
-  }, [present, initial.id]);
+  }, [present, remote, initial.id]);
   // tell the phone what the screen shows
   useEffect(() => {
     if (!present || !remoteCode) return;
@@ -903,6 +905,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           <button type="button" className="update-go" onClick={() => { void saveNow(); }}>{t.common.retry}</button>
         </div>
       )}
+      {save === "tooBig" && <div className="update conflict" role="alert"><span>{t.editor.saveTooBig}</span></div>}
       <header className="top">
         <div className="title">
           {present ? <Link className="back" href={`/spel/${initial.id}`} onClick={leave}>{t.editor.endPresentation}</Link>
@@ -912,9 +915,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         </div>
         {present && (
           <div className="present-bar">
-            <span className="present-code">
+            {remote && <span className="present-code">
               {remoteCode ? <Rich text={t.editor.remoteOpen(typeof window !== "undefined" ? location.host : "", remoteCode)} /> : t.editor.remoteConnecting}
-            </span>
+            </span>}
             <button className="btn ghost" type="button" onClick={() => document.documentElement.requestFullscreen?.().catch(() => {})}>{t.editor.fullscreen}</button>
             <Link className="btn" href={`/spel/${initial.id}`} onClick={e => { if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {}); leave(e); }}>{t.editor.endPresentationShort}</Link>
           </div>

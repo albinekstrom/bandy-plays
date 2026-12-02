@@ -47,6 +47,12 @@ export async function visible<P extends { id: string }>(me: Me, list: P[]): Prom
   return list.filter(p => shared.has(p.id));
 }
 
+/** The play as this user may get it: the share link (a no-login link that outlives the
+    team's access) only for admins. Every place that sends a play to a browser uses this. */
+export function forViewer<P extends { shareToken?: string | null }>(play: P, me: { role: Role }): P {
+  return me.role === "admin" ? play : { ...play, shareToken: null };
+}
+
 export async function isAdmin() {
   return (await currentUser())?.role === "admin";
 }
