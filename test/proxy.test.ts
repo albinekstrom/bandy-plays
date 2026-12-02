@@ -54,3 +54,33 @@ test("the demo stays open; token pages, legal pages and /media skip the proxy", 
   // a folder named like an open one is not open
   assert.ok(matched("/mediax"));
 });
+
+const setCookie = (r: Response) => r.headers.get("set-cookie") ?? "";
+
+test("rolling sign-in: a session older than a day is re-issued for a year, same name and version", async () => {
+  const { MAX_AGE, checkToken } = await import("../src/lib/session");
+  const twoDaysAgo = Date.now() - 2 * 24 * 3600 * 1000;
+  const old = await makeToken("daniel", 3, twoDaysAgo);
+  for (const path of ["/", "/konton", "/api/plays"]) {
+    const r = await proxy(req(path, old));
+    const c = setCookie(r);
+    assert.match(c, new RegExp(`^${COOKIE}=`), path);
+    const fresh = decodeURIComponent(c.split(";")[0].slice(COOKIE.length + 1));
+    assert.deepEqual(await checkToken(fresh), { name: "daniel", version: 3 }, path);
+    const exp = Number(fresh.split(".")[1]);
+    assert.ok(Math.abs(exp - (Date.now() / 1000 + MAX_AGE)) < 60, path);
+    assert.match(c, /HttpOnly/i);
+  }
+});
+
+test("rolling sign-in: no new cookie for a fresh session, a bad one, a redirect or the super-admin", async () => {
+  assert.equal(setCookie(await proxy(req("/konton", await makeToken("daniel", 0)))), "");
+  assert.equal(setCookie(await proxy(req("/konton", "junk"))), "");
+  const old = await makeToken("daniel", 0, Date.now() - 2 * 24 * 3600 * 1000);
+  const withFlag = new NextRequest(new URL("/konton", "https://lovtac.se"), { headers: { cookie: `${COOKIE}=${old}; bp_2fa=x` } });
+  assert.equal(setCookie(await proxy(withFlag)), "");
+  // an expired cookie is not revived
+  const expired = await makeToken("daniel", 0, Date.now() - 400 * 24 * 3600 * 1000);
+  assert.equal(await outcome("/konton", expired), "login");
+  assert.equal(setCookie(await proxy(req("/konton", expired))), "");
+});

@@ -4,7 +4,11 @@
    Cookies from before versions are "<name>.<expiry>.<hmac>" and count as version 0.
    Web Crypto only, so it runs in the proxy and in route handlers alike. */
 export const COOKIE = "bp_session";
-export const MAX_AGE = 60 * 60 * 24 * 90; // 90 days: nobody should have to log in often
+/* A year, and rolling: the proxy re-issues the cookie (same name and version) at most once
+   a day, so anyone who opens Lovtac within a year of their last visit stays signed in on that
+   browser. Logout, a password change and "Logga ut överallt" still end it (version bump). */
+export const MAX_AGE = 60 * 60 * 24 * 365;
+export const RENEW_AFTER = 60 * 60 * 24; // re-issue when the cookie is older than a day
 
 /** How the session cookie is set: never readable from scripts, HTTPS only when deployed. */
 export const COOKIE_OPTIONS = {
@@ -33,8 +37,8 @@ export function same(a: string, b: string) {
   return d === 0;
 }
 
-export async function makeToken(name: string, version: number) {
-  const exp = String(Math.floor(Date.now() / 1000) + MAX_AGE);
+export async function makeToken(name: string, version: number, now = Date.now()) {
+  const exp = String(Math.floor(now / 1000) + MAX_AGE);
   const body = `${name}.${exp}.${version}`;
   return `${body}.${await hmac(body)}`;
 }
@@ -58,6 +62,16 @@ export async function checkToken(token: string | undefined): Promise<Session | n
   const [name, exp, ver = "0"] = parts; // no version: a cookie from before versions
   if (!name || !NAME_RE.test(name) || !/^\d+$/.test(exp) || !/^\d+$/.test(ver) || Number(exp) < Date.now() / 1000) return null;
   return same(sig, await hmac(parts.join("."))) ? { name, version: Number(ver) } : null;
+}
+
+/** A fresh cookie for a valid session made more than RENEW_AFTER ago, else null. Same name and
+    version, so a session that the database has ended stays ended (currentUser() checks it). */
+export async function renewedToken(token: string | undefined, now = Date.now()): Promise<string | null> {
+  const s = await checkToken(token);
+  if (!s) return null;
+  const exp = Number(token!.split(".")[1]);
+  if (exp - now / 1000 > MAX_AGE - RENEW_AFTER) return null;
+  return makeToken(s.name, s.version, now);
 }
 
 /** The proxy's check: someone is (probably) logged in. */
