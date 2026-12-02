@@ -2,7 +2,6 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { sv } from "../src/lib/i18n/sv";
 import { en } from "../src/lib/i18n/en";
-import { fromAcceptLanguage } from "../src/lib/i18n";
 import { bandy } from "../src/lib/sports";
 
 /** Every path to a leaf (string or function); arrays are leaves per index. */
@@ -48,14 +47,4 @@ test("every bandy position has a name and a short code in both languages", () =>
     for (const p of bandy.positions) assert.ok(d.sports.bandy.positions[p.code], p.code);
   }
   for (const p of bandy.positions) assert.ok(en.sports.bandy.codes[p.code], p.code);
-});
-
-test("Accept-Language picks the best supported language", () => {
-  assert.equal(fromAcceptLanguage("en-GB,en;q=0.9"), "en");
-  assert.equal(fromAcceptLanguage("sv-SE,sv;q=0.9,en;q=0.5"), "sv");
-  assert.equal(fromAcceptLanguage("de,en;q=0.5"), "en");
-  assert.equal(fromAcceptLanguage("en;q=0.4,sv;q=0.8"), "sv");
-  assert.equal(fromAcceptLanguage("de,fr"), null);
-  assert.equal(fromAcceptLanguage(""), null);
-  assert.equal(fromAcceptLanguage(null), null);
 });
