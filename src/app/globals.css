@@ -794,8 +794,6 @@ details.adv[open] summary{margin-bottom:6px}
 @media (min-width:820px) and (orientation:landscape){
   .editor.bare.editing{grid-template-columns:200px minmax(0, 1fr);grid-template-rows:auto minmax(0, 1fr) auto auto;
     grid-template-areas:"top top" "tools rink" "tools caption" "steps steps";column-gap:28px}
-  .editor.bare.demo.editing{grid-template-rows:auto auto minmax(0, 1fr) auto auto;
-    grid-template-areas:"banner banner" "top top" "tools rink" "tools caption" "steps steps"}
   .editor.editing .tools-bar{flex-direction:column;align-items:stretch;gap:10px;overflow:visible}
   .editor.editing .tools-h{display:block}
   .editor.editing .tools-list{flex:none;flex-direction:column;gap:0}
@@ -1056,7 +1054,9 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .editor.bare.demo.editing{grid-template-areas:"banner" "top" "tools" "rink" "caption" "steps";grid-template-rows:repeat(6, auto)}
 @media (min-width:820px) and (orientation:landscape){
   .editor.bare.demo{grid-template-rows:auto auto minmax(0, 1fr) auto auto}
-  .editor.bare.demo.editing{grid-template-rows:auto auto auto minmax(0, 1fr) auto auto}
+  /* the tool rail left of the rink, as in .editor.bare.editing, with the banner on top */
+  .editor.bare.demo.editing{grid-template-rows:auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas:"banner banner" "top top" "tools rink" "tools caption" "steps steps"}
 }
 .lock{flex:none;vertical-align:-1px}
 .btn.locked{gap:6px;color:var(--skiffer);border-color:var(--borta);border-style:dashed}
