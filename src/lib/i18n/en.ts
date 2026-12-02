@@ -614,8 +614,8 @@ export const en: Dict = {
     trialLink: "30 days free for your team",
     newTitle: "A playbook that is never wiped",
     newLead: "Tactics are usually taught at the whiteboard in the dressing room. The players see every arrow at once, and when the board is wiped the play is gone. In Lovtac the players move in the order it happens, and the play stays on their phones until the next practice.",
-    boardAria: "A chalk tactics board: every arrow of the whole play drawn at once.",
-    boardCaption: "**The board and the paper:** the whole play in one picture. Who goes first? The players have to remember.",
+    boardAria: "Three A3 sheets taped to the dressing-room wall, drawn in marker: a few players on each, the opponents as crosses and every arrow at once.",
+    boardCaption: "**The sheets on the wall:** the whole play on three sheets, every arrow at once. Who goes first? The players have to remember.",
     stepsCaption: "**Lovtac:** one step at a time. The players see the order, not just the arrows, and can replay it as often as they like.",
     howTitle: "From the board to the phone in three steps",
     how: [

@@ -9,6 +9,7 @@ import { positionName, sportOf } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
 import type { Play } from "@/lib/types";
 import Icon from "../Icon";
+import Papers from "./Papers";
 
 function useExample(): Play {
   const t = useT();
@@ -21,15 +22,11 @@ export function HeroPreview() {
   return <PlayPreview data={p} name={p.name} />;
 }
 
-/* the old way: every arrow of the whole play at once, in chalk */
-export function ChalkBoard() {
+/* the old way: the play on sheets of paper taped to the dressing-room wall, every arrow at once */
+export function WallPapers() {
   const t = useT();
   const p = useExample();
-  return (
-    <div className="chalkboard">
-      <PlayDiagram data={p} arrows="all" className="chalk" label={t.landing.boardAria} />
-    </div>
-  );
+  return <Papers play={p} label={t.landing.boardAria} />;
 }
 
 /* the Lovtac way: the same play, one step at a time */
