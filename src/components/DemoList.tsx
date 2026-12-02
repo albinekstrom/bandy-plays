@@ -8,6 +8,7 @@ import { DEMO_MAX, loadPlays, newDemoPlay, savePlays, seedPlay } from "@/lib/dem
 import { useIntlTag, useT } from "@/lib/i18n/client";
 import Rich from "./Rich";
 import { DemoBanner, Locked } from "./Demo";
+import LegalFooter from "./LegalFooter";
 
 export default function DemoList() {
   const t = useT();
@@ -88,6 +89,7 @@ export default function DemoList() {
           ))}
         </ul>
       )}
+      <LegalFooter />
     </main>
   );
 }

@@ -5,6 +5,7 @@ import { usersReady } from "@/lib/users";
 import { getT } from "@/lib/i18n/server";
 import Rich from "@/components/Rich";
 import LangSwitch from "@/components/LangSwitch";
+import LegalFooter from "@/components/LegalFooter";
 import JoinTeamForm from "./JoinTeamForm";
 
 /* The team link: one tap logs in to the shared, read-only team account. Logging in is a
@@ -27,6 +28,7 @@ export default async function JoinTeam({ params }: PageProps<"/lag/[token]">) {
       {me && me.role !== "team" && <p className="gate-alt"><Rich text={t.team.switchNote(me.name.toUpperCase())} /></p>}
       <JoinTeamForm token={token} />
       <LangSwitch />
+      <LegalFooter />
     </main>
   );
 }

@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import LoginForm from "./LoginForm";
 import { devUser } from "@/lib/auth";
 import { getT } from "@/lib/i18n/server";
 import LangSwitch from "@/components/LangSwitch";
+import LegalFooter from "@/components/LegalFooter";
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
@@ -18,8 +18,8 @@ export default async function LoginPage() {
     <main className="gate">
       <div className="title"><h1>{t.app.name}</h1></div>
       <LoginForm />
-      <p className="gate-alt"><Link href="/integritet">{t.auth.privacy}</Link> · <Link href="/villkor">{t.auth.terms}</Link></p>
       <LangSwitch />
+      <LegalFooter />
     </main>
   );
 }

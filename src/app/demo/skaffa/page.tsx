@@ -17,7 +17,7 @@ export default async function TrialPage() {
       <div className="title"><span className="kicker">{t.app.name}</span><h1>{t.leads.title}</h1></div>
       <p className="gate-alt lead-intro">{t.leads.intro}</p>
       <LeadForm />
-      <p className="gate-alt"><Rich text={t.leads.privacy} /></p>
+      <p className="gate-alt"><Rich text={t.leads.consent} /></p>
       <LangSwitch />
     </main>
   );

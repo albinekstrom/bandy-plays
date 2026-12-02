@@ -5,6 +5,7 @@ import { usersReady } from "@/lib/users";
 import { getT } from "@/lib/i18n/server";
 import Rich from "@/components/Rich";
 import LangSwitch from "@/components/LangSwitch";
+import LegalFooter from "@/components/LegalFooter";
 import InviteForm from "./InviteForm";
 
 /* An invite from a trainer: make your own account, an admin in the team. */
@@ -25,9 +26,10 @@ export default async function InvitePage({ params }: PageProps<"/inbjudan/[token
       {ok ? <>
         <p className="gate-alt">{t.invite.intro(teamName)}</p>
         <InviteForm token={token} />
+        <p className="gate-alt"><Rich text={t.invite.consent} /></p>
       </> : <p className="gate-alt">{t.errors.inviteInvalid}</p>}
-      <p className="gate-alt"><Rich text={t.invite.readTerms} /></p>
       <LangSwitch />
+      {!ok && <LegalFooter />}
     </main>
   );
 }

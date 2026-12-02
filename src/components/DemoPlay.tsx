@@ -7,6 +7,7 @@ import { loadPlays, savePlays, seedPlay } from "@/lib/demo";
 import { useT } from "@/lib/i18n/client";
 import Editor from "./Editor";
 import { DemoBanner } from "./Demo";
+import LegalFooter from "./LegalFooter";
 
 export default function DemoPlay({ id }: { id: string }) {
   const t = useT();
@@ -34,6 +35,7 @@ export default function DemoPlay({ id }: { id: string }) {
         <p className="empty">{t.demo.missing}</p>
         <Link className="btn ghost" href="/demo">{t.demo.back}</Link>
       </> : <p className="empty">{t.demo.loading}</p>}
+      <LegalFooter />
     </main>
   );
 }
