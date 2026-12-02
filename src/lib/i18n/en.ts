@@ -653,11 +653,12 @@ export const en: Dict = {
     title: "Try Lovtac",
     lead: "Play it, redraw it and take the quiz. Nothing is saved with us and you need no account.",
     tipsAria: "How to get started",
-    tip1: "Open a play and press **Play step**.",
+    tip1: "Open the play and press **Play step**.",
     tip2: "Switch to **Edit** and drag a new run from a player.",
     tip2Phone: "Draw your own plays on a **computer or tablet**. On a phone you can play them.",
     tip3: "Right for your team? Get Lovtac, the first 30 days are free.",
     get: "Get Lovtac for your team",
+    open: "Open the play",
     login: "Sign in",
     listTitle: "Demo plays",
     stripAria: "Getting started with the demo",
@@ -689,7 +690,7 @@ export const en: Dict = {
   },
   /* the board pages (play, edit, presentation, remote, lineup): the redesign's own words */
   board: {
-    back: { mine: "All plays", team: "Team plays", demo: "Demo plays" },
+    back: { mine: "All plays", team: "Team plays", demo: "Demo" },
     hintPlay: "Tap a player to see what he or she sees. Double-tap, or choose 3D, to stand in the player's skates.",
     shareButton: "Share link",
     shareIntro: "A link to the play that anyone can open without logging in. They can watch, run the quiz and see 3D, but not change anything. You can turn the link off at any time.",
