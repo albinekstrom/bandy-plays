@@ -618,8 +618,8 @@ export const sv = {
     trialLink: "30 dagar gratis för ditt lag",
     newTitle: "En spelbok som inte suddas ut",
     newLead: "Taktik lärs oftast ut vid tavlan i omklädningsrummet. Spelarna ser alla pilar på en gång, och när tavlan suddas är spelet borta. I Lovtac rör sig spelarna i den ordning det händer, och spelet finns kvar i mobilen till nästa träning.",
-    boardAria: "Taktiktavla med krita: alla pilar för hela spelet ritade på en gång.",
-    boardCaption: "**Tavlan och pappret:** hela spelet i en bild. Vem åker först? Det får spelarna minnas.",
+    boardAria: "Tre A3-papper tejpade på väggen i omklädningsrummet, ritade med tusch: några spelare på varje, motståndarna som kryss och alla pilar på en gång.",
+    boardCaption: "**Papperen på väggen:** hela spelet på tre lappar, alla pilar på en gång. Vem åker först? Det får spelarna minnas.",
     stepsCaption: "**Lovtac:** ett steg i taget. Spelarna ser ordningen, inte bara pilarna, och kan spela om det så många gånger de vill.",
     howTitle: "Från tavlan till mobilen på tre steg",
     how: [
