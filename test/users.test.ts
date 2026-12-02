@@ -87,7 +87,7 @@ test("rehash replaces only the hash that was checked and logs nobody out", async
   const v = (await u.add("rolf", "gammal", "admin"))!;
   assert.equal(await u.rehash("rolf", "annan", "ny"), false); // changed meanwhile: left alone
   assert.equal(await u.rehash("rolf", "gammal", "ny"), true);
-  assert.deepEqual(await u.credentials("rolf"), { hash: "ny", version: v, twoFactor: false });
+  assert.deepEqual(await u.credentials("rolf"), { hash: "ny", version: v, twoFactor: false, role: "admin" });
   assert.equal(await u.rehash("saknas", "gammal", "ny"), false);
 });
 

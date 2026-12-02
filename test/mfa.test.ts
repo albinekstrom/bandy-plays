@@ -61,26 +61,26 @@ test("backup codes: 8, unique, hashed per account; each works once", async () =>
   assert.notEqual(mfa.backupHash("other", codes[0]), h);
   assert.equal(mfa.backupHash("berit", "123456"), null);
 
-  assert.deepEqual(await mfa.checkSecondFactor(u, "berit", codes[0], null, NOW), { superAdmin: false });
-  assert.equal(await mfa.checkSecondFactor(u, "berit", codes[0], null, NOW), null); // used
+  assert.equal(await mfa.checkSecondFactor(u, "berit", codes[0], NOW), true);
+  assert.equal(await mfa.checkSecondFactor(u, "berit", codes[0], NOW), false); // used
   assert.equal((await u.twoFactor("berit"))?.backups, 7);
   // two requests with the same code: one wins
-  const both = await Promise.all([1, 2].map(() => mfa.checkSecondFactor(u, "berit", codes[1], null, NOW)));
+  const both = await Promise.all([1, 2].map(() => mfa.checkSecondFactor(u, "berit", codes[1], NOW)));
   assert.equal(both.filter(Boolean).length, 1);
-  assert.equal(await mfa.checkSecondFactor(u, "berit", "abcde-fghjk", null, NOW), null);
+  assert.equal(await mfa.checkSecondFactor(u, "berit", "abcde-fghjk", NOW), false);
   // another account's code doesn't work here
   const other = await trainerWith2fa("cilla");
-  assert.equal(await mfa.checkSecondFactor(u, "berit", other.codes[0], null, NOW), null);
+  assert.equal(await mfa.checkSecondFactor(u, "berit", other.codes[0], NOW), false);
 });
 
 test("a TOTP code works once; older ones are refused", async () => {
   const { u, key } = await trainerWith2fa("doris");
   const s = stepAt(NOW);
-  assert.deepEqual(await mfa.checkSecondFactor(u, "doris", hotp(key, s), null, NOW), { superAdmin: false });
-  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s), null, NOW), null); // replay
-  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s - 1), null, NOW), null); // older
-  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s + 2), null, NOW), null); // two steps ahead
-  assert.deepEqual(await mfa.checkSecondFactor(u, "doris", hotp(key, s + 1), null, NOW), { superAdmin: false });
+  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s), NOW), true);
+  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s), NOW), false); // replay
+  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s - 1), NOW), false); // older
+  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s + 2), NOW), false); // two steps ahead
+  assert.equal(await mfa.checkSecondFactor(u, "doris", hotp(key, s + 1), NOW), true);
   assert.equal((await u.twoFactor("doris"))?.step, s + 1);
 });
 
@@ -88,12 +88,11 @@ test("login of an account with two-factor needs the code; off again, it doesn't"
   const u = await usersReady();
   const v = (await u.add("evert", "h", "admin"))!;
   assert.equal((await u.credentials("evert"))?.twoFactor, false);
-  assert.equal(mfa.loginNeedsCode("evert", false, null), false);
   // a setup alone (not confirmed) changes nothing
   const key = mfa.newTotpSecret(), sealed = mfa.sealSecret(key, "evert");
   assert.equal(await u.setupTwoFactor("evert", sealed), true);
   assert.equal((await u.credentials("evert"))?.twoFactor, false);
-  assert.equal(await mfa.checkSecondFactor(u, "evert", hotp(key, stepAt(NOW)), null, NOW), null);
+  assert.equal(await mfa.checkSecondFactor(u, "evert", hotp(key, stepAt(NOW)), NOW), false);
   // switching on: only over the version seen and the secret set up; ends sessions
   assert.deepEqual(await u.enableTwoFactor("evert", sealed, 1, [], { version: v - 1 }), { ok: false, why: "changed" });
   assert.deepEqual(await u.enableTwoFactor("evert", mfa.sealSecret(key, "evert"), 1, [], { version: v }), { ok: false, why: "changed" });
@@ -102,8 +101,7 @@ test("login of an account with two-factor needs the code; off again, it doesn't"
   assert.equal(await u.setupTwoFactor("evert", mfa.sealSecret(key, "evert")), false); // no new setup while on
   const cred = (await u.credentials("evert"))!;
   assert.equal(cred.twoFactor, true);
-  assert.equal(mfa.loginNeedsCode("evert", cred.twoFactor, null), true);
-  for (const bad of ["", "12345", "abcdef", "1234567"]) assert.equal(await mfa.checkSecondFactor(u, "evert", bad, null, NOW), null, bad);
+  for (const bad of ["", "12345", "abcdef", "1234567"]) assert.equal(await mfa.checkSecondFactor(u, "evert", bad, NOW), false, bad);
   // off: ends sessions, forgets the secret
   assert.deepEqual(await u.disableTwoFactor("evert", { version: v }), { ok: false, why: "changed" });
   assert.deepEqual(await u.disableTwoFactor("evert", { version: v + 1 }), { ok: true, version: v + 2 });
@@ -116,16 +114,4 @@ test("the team account and old player accounts can't set it up", async () => {
   await u.add("laget", "h", "team");
   await u.add("pelle", "h", "player");
   for (const name of ["laget", "pelle", "nobody"]) assert.equal(await u.setupTwoFactor(name, mfa.sealSecret(mfa.newTotpSecret(), name)), false, name);
-});
-
-test("super-admin: the env secret's code marks him super-admin, his own code doesn't", async () => {
-  const { u, key } = await trainerWith2fa("boss");
-  const envKey = Buffer.from("12345678901234567890");
-  const cfg = { name: "boss", key: envKey };
-  const s = stepAt(NOW);
-  assert.equal(mfa.loginNeedsCode("boss", false, cfg), true);
-  assert.deepEqual(await mfa.checkSecondFactor(u, "boss", hotp(envKey, s), cfg, NOW), { superAdmin: true });
-  assert.deepEqual(await mfa.checkSecondFactor(u, "boss", hotp(key, s), cfg, NOW), { superAdmin: false });
-  // turning his own off needs his own code: the env code is not accepted there (cfg null)
-  assert.equal(await mfa.checkSecondFactor(u, "boss", hotp(envKey, s + 1), null, NOW), null);
 });

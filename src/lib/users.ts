@@ -86,8 +86,12 @@ export const TEAM_NAME = "laget";
 export const MAX_TEAM_NAME = 60;
 /** admin: edits plays and accounts. player: watches, quizzes, changes his own password.
     team: the shared account (TEAM_NAME); watches and comments like a player, but has no
-    password of its own and can't change or remove itself. */
-export type Role = "admin" | "player" | "team";
+    password of its own and can't change or remove itself.
+    operator: the service owner, for /platform only (platform.ts). Made by
+    `npm run operator:new`, never through the app; the coaches' app treats him as signed
+    out (auth.ts), never counts him as an admin and never lists him. */
+export type Role = "admin" | "player" | "team" | "operator";
+export const OPERATOR = "operator" as const; // non-widening: { role: OPERATOR } stays a Role
 /* A new account starts at a random session version, so a cookie from a removed
    account with the same name can never fit the new one. Existing accounts are 0,
    like cookies from before versions. */
@@ -114,7 +118,7 @@ export interface UserStore {
   list(): Promise<{ name: string; role: Role }[]>;
   /** Password hash and session version from one read, so a cookie is issued for
       exactly the version whose password was checked. */
-  credentials(name: string): Promise<{ hash: string; version: number; twoFactor: boolean } | null>;
+  credentials(name: string): Promise<{ hash: string; version: number; twoFactor: boolean; role: Role } | null>;
   /** Role and session version, or null if there is no such account. */
   account(name: string): Promise<{ role: Role; version: number } | null>;
   /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
@@ -143,7 +147,7 @@ export interface UserStore {
   /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
   teamLink(): Promise<string | null>;
   setTeamLink(token: string | null): Promise<void>;
-  /** The last TOTP time step accepted for `name` (super-admin code step), or null. */
+  /** The last TOTP time step accepted for `name` (the operator's code, platform.ts), or null. */
   totpStep(name: string): Promise<number | null>;
   /** Record `step` as used, atomically and only if it is later than the stored one:
       false means the code (or an older one) was already used. */
@@ -181,7 +185,7 @@ const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
 const fileStore: UserStore = {
   async count() { return (await readAll()).length; },
   async list() { return (await readAll()).map(u => ({ name: u.name, role: u.role ?? "player" as Role })).sort((a, b) => a.name.localeCompare(b.name)); },
-  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0, twoFactor: !!u.totpOn } : null; },
+  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0, twoFactor: !!u.totpOn, role: u.role ?? "player" } : null; },
   async account(name) { const u = (await readAll()).find(x => x.name === name); return u ? { role: u.role ?? "player", version: u.ver ?? 0 } : null; },
   async setRole(name, role) {
     return locked(FILE, async () => {
@@ -377,8 +381,8 @@ function neonStore(url: string): UserStore {
     async list() { await init(); return (await sql`SELECT name, role FROM users ORDER BY name`) as { name: string; role: Role }[]; },
     async credentials(name) {
       await init();
-      const r = ((await sql`SELECT hash, session_version, totp_enabled_at IS NOT NULL AS tf FROM users WHERE name = ${name}`) as { hash: string; session_version: number; tf: boolean }[])[0];
-      return r ? { hash: r.hash, version: r.session_version, twoFactor: r.tf } : null;
+      const r = ((await sql`SELECT hash, session_version, totp_enabled_at IS NOT NULL AS tf, role FROM users WHERE name = ${name}`) as { hash: string; session_version: number; tf: boolean; role: Role }[])[0];
+      return r ? { hash: r.hash, version: r.session_version, twoFactor: r.tf, role: r.role } : null;
     },
     async account(name) {
       await init();
@@ -523,17 +527,15 @@ let chosen: UserStore | null = null;
 let seeded: Promise<void> | null = null;
 
 /* The first time, the old shared password becomes daniel's password, so nobody has
-   to type a password anywhere new. (The old team code row in settings is left alone.) */
+   to type a password anywhere new. (The old team code row in settings is left alone.)
+   An operator account (/platform) is not part of the team: it doesn't count as an account
+   here and is never made an admin. */
 async function seed(s: UserStore) {
   const pw = process.env.APP_PASSWORD;
-  if (!pw) {
-    const all = await s.list();
-    if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");
-    return;
-  }
-  if ((await s.count()) === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin");
+  const team = async () => (await s.list()).filter(u => u.role !== OPERATOR);
+  if (pw && (await team()).length === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin");
   // there is always an admin: daniel, if nobody else is
-  const all = await s.list();
+  const all = await team();
   if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");
 }
 

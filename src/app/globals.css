@@ -968,7 +968,14 @@ details.share-link > summary::-webkit-details-marker{display:none}
 details.share-link > summary .share-count{margin-left:auto}
 details.share-link[open] > summary .icon{transform:rotate(180deg)}
 
-/* ---------- trial request (/demo/skaffa) and super-admin (/admin) ---------- */
+/* ---------- trial request (/demo/skaffa) and the service owner's page (/platform) ---------- */
+.platform-top{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:12px}
+.plog-wrap{overflow-x:auto;border:2px solid var(--natt);background:#fff}
+.plog{width:100%;border-collapse:collapse;font-size:var(--fs-sm)}
+.plog th,.plog td{padding:6px 10px;text-align:left;border-bottom:1px solid var(--isgra);white-space:nowrap}
+.plog th{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase}
+.plog tr.bad td{color:var(--rod)}
+.plog-ip{font-family:ui-monospace,Menlo,monospace;color:var(--skiffer)}
 .lead-form{width:100%}
 .gate-main > .btn{align-self:flex-start}
 .lead-pair > div{display:flex;flex-direction:column;gap:6px}

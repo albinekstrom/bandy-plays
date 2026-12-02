@@ -1,9 +1,7 @@
 import type { Metadata } from "next";
-import Link from "next/link";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
-import { isSuperAdmin } from "@/lib/superadmin";
-import { usersReady, TEAM_NAME } from "@/lib/users";
+import { usersReady, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { invites } from "@/lib/invites";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -28,18 +26,17 @@ export default async function Settings() {
   const admin = me.role === "admin";
   const team = me.role === "team";
   const u = await usersReady();
-  const all = admin ? (await u.list()).filter(x => x.name !== TEAM_NAME) : [];
+  // never the team account or the operator (/platform): neither is one of the team's people
+  const all = admin ? (await u.list()).filter(x => x.name !== TEAM_NAME && x.role !== OPERATOR) : [];
   const trainers = all.filter(x => x.role === "admin");
   const players = all.filter(x => x.role === "player"); // from before everyone was a trainer
   const pending = admin ? await invites().pending() : [];
   const teamName = (await u.teamName()) ?? t.app.club;
-  const superAdmin = await isSuperAdmin();
   const tf = team ? null : await u.twoFactor(me.name);
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} current="settings"
-        actions={superAdmin ? <Link className="btn ghost" href="/admin">{t.admin.open}</Link> : undefined} />
+      <AppHeader t={t} team={teamName} me={me} current="settings" />
       {admin && (
         <section className="acc-group" aria-labelledby="g-team">
           <h2 id="g-team" className="acc-group-h">{t.accounts.groupTeam}</h2>
