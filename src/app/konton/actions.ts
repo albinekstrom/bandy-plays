@@ -6,6 +6,8 @@ import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { usersReady, hashPassword, checkPassword, normalEmail, TEAM_NAME, MAX_TEAM_NAME } from "@/lib/users";
 import { resets } from "@/lib/resets";
+import { changeEmail, confirmations } from "@/lib/emails";
+import { emailMails } from "@/lib/mail";
 import { store } from "@/lib/store";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
@@ -71,17 +73,23 @@ export async function setEmail(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const me = await currentUser();
   if (!me) return notLoggedIn(t);
-  if (me.role === "team") return { ok: false, msg: t.errors.notLoggedIn };
+  if (me.role === "team") return { ok: false, msg: t.errors.teamNoEmail };
   const raw = String(form.get("email") ?? "").trim();
   const email = raw ? normalEmail(raw) : null;
   if (raw && !email) return { ok: false, msg: t.errors.emailInvalid };
   const cur = await currentPassword(me.name, String(form.get("pass") ?? ""), t);
   if ("msg" in cur) return { ok: false, msg: cur.msg };
-  const r = await (await usersReady()).setEmail(me.name, email, { version: cur.version, role: me.role });
-  if (!r.ok) return { ok: false, msg: r.why === "taken" ? t.errors.emailTaken : r.why === "changed" ? t.errors.accountChanged : t.errors.notLoggedIn };
-  await resets().forget(me.name);
+  // a new address waits for its confirmation link; whether it is taken is never said
+  const r = await changeEmail(me.name, raw, { version: cur.version, role: me.role }, emailMails(t));
   revalidatePath("/konton");
-  return { ok: true, msg: email ? t.accounts.emailSaved : t.accounts.emailRemoved };
+  switch (r) {
+    case "sent": return { ok: true, msg: t.accounts.emailSent(email!) };
+    case "removed": return { ok: true, msg: t.accounts.emailRemoved };
+    case "unchanged": return { ok: true, msg: t.accounts.emailUnchanged };
+    case "invalid": return { ok: false, msg: t.errors.emailInvalid };
+    case "changed": return { ok: false, msg: t.errors.accountChanged };
+    default: return notLoggedIn(t);
+  }
 }
 
 /* Remove an account: a trainer removes another trainer or an old player account, anyone
@@ -98,7 +106,9 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   const r = await u.remove(name, { version: a!.version, role: a!.role });
   if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.lastAdmin };
   await forgetName(name);
-  await resets().forget(name); // a link must not reset a new account with the same name
+  // links must not reach a new account with the same name
+  await resets().forget(name);
+  await confirmations().forget(name);
   if (name === me!.name) {
     await endSession();
     redirect("/login");

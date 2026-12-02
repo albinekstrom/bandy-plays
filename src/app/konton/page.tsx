@@ -5,6 +5,7 @@ import { currentUser } from "@/lib/auth";
 import { isSuperAdmin } from "@/lib/superadmin";
 import { usersReady, TEAM_NAME } from "@/lib/users";
 import { invites } from "@/lib/invites";
+import { confirmations } from "@/lib/emails";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
@@ -36,6 +37,7 @@ export default async function Settings() {
   const superAdmin = await isSuperAdmin();
   const tf = team ? null : await u.twoFactor(me.name);
   const email = team ? null : await u.email(me.name);
+  const waiting = team ? null : await confirmations().pending(me.name);
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
@@ -116,7 +118,7 @@ export default async function Settings() {
           <section className="acc">
             <h3 className="acc-h3">{t.accounts.emailTitle}</h3>
             <p className="acc-note">{t.accounts.emailNote}</p>
-            <EmailForm email={email} />
+            <EmailForm email={email?.email ?? null} confirmed={!!email?.confirmed} pending={waiting} />
           </section>
         )}
         {/* trainers turn it on; an account that has it on (whatever its role now) can turn it off */}

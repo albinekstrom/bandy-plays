@@ -1,36 +1,59 @@
-/* Outgoing mail (only the password reset link for now), through Resend's HTTP API with
-   fetch: no SDK, server-side only, so the CSP is unaffected. Plain and short, no tracking.
-   Env: RESEND_API_KEY; MAIL_FROM (default "Lovtac <no-reply@lovtac.se>"). Replies go to
-   info@lovtac.se. Without a key the mail is not sent: in local dev the link is printed to
-   the server console instead; in production only an error is logged (never the link). */
+/* Outgoing mail (password reset, address confirmation, address-change notice), through
+   Resend's HTTP API with fetch: no SDK, server-side only, so the CSP is unaffected. Plain
+   and short, no tracking. Links in mail use a fixed origin (mailUrl, never the request's
+   Host). Env: RESEND_API_KEY; MAIL_FROM (default "Lovtac <no-reply@lovtac.se>"). Replies
+   go to info@lovtac.se. Without a key the mail is not sent: in local dev the text (with its
+   link) is printed to the server console; in production only an error is logged. */
 import "server-only";
+import { after } from "next/server";
 import type { Dict } from "./i18n/sv";
 import { RESET_MINUTES } from "./resets";
+import { CONFIRM_HOURS, type EmailMails } from "./emails";
+import { mailUrl } from "./siteUrl";
 
 const API = "https://api.resend.com/emails";
 const REPLY_TO = "info@lovtac.se";
 export const DEFAULT_FROM = "Lovtac <no-reply@lovtac.se>";
 
 export type Mail = { to: string; subject: string; text: string; html: string };
+type T = Pick<Dict, "mail" | "app">;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
-/** The reset mail for account `name` (shown in capitals) with its link, in the language of `t`. */
-export function resetMail(t: Pick<Dict, "mail" | "app">, to: string, name: string, link: string): Mail {
-  const m = t.mail;
-  const lines = [m.resetIntro(name.toUpperCase()), m.resetAction, link, m.resetExpiry(RESET_MINUTES), m.resetIgnore, `– ${t.app.name}`];
+/** Paragraphs, and optionally a link after the first `before` of them. */
+function compose(t: T, to: string, subject: string, paras: string[], link?: { url: string; before: number }): Mail {
+  const all = [...paras, `– ${t.app.name}`];
+  const text = link ? [...all.slice(0, link.before), link.url, ...all.slice(link.before)] : all;
   const html = `<!DOCTYPE html><html><body style="font-family:sans-serif;line-height:1.5;color:#111">` +
-    `<p>${esc(lines[0])}</p><p>${esc(lines[1])}<br><a href="${esc(link)}">${esc(link)}</a></p>` +
-    `<p>${esc(lines[3])}</p><p>${esc(lines[4])}</p><p>${esc(lines[5])}</p></body></html>`;
-  return { to, subject: m.resetSubject, text: lines.join("\n\n") + "\n", html };
+    all.map((p, i) => `<p>${esc(p)}${link && i === link.before - 1 ? `<br><a href="${esc(link.url)}">${esc(link.url)}</a>` : ""}</p>`).join("") +
+    `</body></html>`;
+  return { to, subject, text: text.join("\n\n") + "\n", html };
 }
 
-/** Send `mail`; true if Resend took it. Never throws, and never logs the text (it holds the link). */
+/** The reset mail for account `name` (shown in capitals) with its link, in the language of `t`. */
+export function resetMail(t: T, to: string, name: string, link: string): Mail {
+  const m = t.mail;
+  return compose(t, to, m.resetSubject, [m.resetIntro(name.toUpperCase()), m.resetAction, m.resetExpiry(RESET_MINUTES), m.resetIgnore], { url: link, before: 2 });
+}
+
+/** The confirmation link for a new address of account `name`. */
+export function confirmMail(t: T, to: string, name: string, link: string): Mail {
+  const m = t.mail;
+  return compose(t, to, m.confirmSubject, [m.confirmIntro(name.toUpperCase()), m.confirmAction, m.confirmExpiry(CONFIRM_HOURS), m.confirmIgnore], { url: link, before: 2 });
+}
+
+/** To a confirmed address that is being replaced or removed. No link. */
+export function noticeMail(t: T, to: string, name: string): Mail {
+  const m = t.mail;
+  return compose(t, to, m.noticeSubject, [m.noticeBody(name.toUpperCase()), m.noticeIgnore]);
+}
+
+/** Send `mail`; true if Resend took it. Never throws. Production never logs the text (it may hold a link). */
 export async function sendMail(mail: Mail, env: Record<string, string | undefined> = process.env): Promise<boolean> {
   const key = env.RESEND_API_KEY?.trim();
   if (!key) {
     if (env.NODE_ENV !== "production") console.info(`[mail] RESEND_API_KEY is not set; not sent to ${mail.to}:\n${mail.text}`);
-    else console.error("[mail] RESEND_API_KEY is not set: a password reset mail was not sent");
+    else console.error("[mail] RESEND_API_KEY is not set: a mail was not sent");
     return false;
   }
   try {
@@ -46,4 +69,37 @@ export async function sendMail(mail: Mail, env: Record<string, string | undefine
     console.error("[mail] sending failed:", (e as Error).message);
     return false;
   }
+}
+
+/** Run `work` after the response (server actions only); errors are logged, never shown. */
+export function later(what: string, work: () => Promise<unknown>) {
+  after(async () => {
+    try { await work(); } catch (e) { console.error(`[mail] ${what} failed:`, (e as Error).message); }
+  });
+}
+
+/** An absolute link for a mail, or null (logged) when SITE_URL is not a usable origin. */
+async function linkTo(path: string) {
+  const url = await mailUrl(path);
+  if (!url) console.error("[mail] SITE_URL is not an http(s) origin: no link sent");
+  return url;
+}
+
+/** Send the reset mail with the link for `token` (call inside later()). */
+export async function deliverReset(t: T, to: { name: string; email: string }, token: string) {
+  const url = await linkTo(`/login/aterstall/${token}`);
+  if (url) await sendMail(resetMail(t, to.email, to.name, url));
+}
+
+/** The mails of an address change (emails.ts), each sent after the response. */
+export function emailMails(t: T): EmailMails {
+  return {
+    async confirm(to, name, token) {
+      later("confirmation", async () => {
+        const url = await linkTo(`/login/bekrafta/${token}`);
+        if (url) await sendMail(confirmMail(t, to, name, url));
+      });
+    },
+    async notice(to, name) { later("notice", () => sendMail(noticeMail(t, to, name))); },
+  };
 }

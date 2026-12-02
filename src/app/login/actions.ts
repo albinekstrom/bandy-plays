@@ -2,7 +2,6 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { startSession, endSession } from "@/lib/auth";
-import { after } from "next/server";
 import { usersReady, verifyLogin, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
@@ -11,9 +10,9 @@ import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending, needsSecond
 import { checkSecondFactor, loginNeedsCode } from "@/lib/mfa";
 import { gate, clientKey, accountGuards, ownerGuards, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
-import { requestReset, completeReset } from "@/lib/resets";
-import { resetMail, sendMail } from "@/lib/mail";
-import { siteUrl } from "@/lib/siteUrl";
+import { resetAllowed, sendReset, completeReset } from "@/lib/resets";
+import { changeEmail, confirmEmail } from "@/lib/emails";
+import { deliverReset, emailMails, later } from "@/lib/mail";
 
 const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slower
 
@@ -109,36 +108,40 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
   await g.passed([]);
   let version: number | null;
-  const u = await usersReady();
   try {
-    version = await u.add(name, await hashPassword(pass), "admin", email);
+    version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
   } catch (e) {
     await invites().release(taken).catch(() => {}); // a failed save must not use up the link
     throw e;
   }
-  if (version == null) {
-    await invites().release(taken);
-    // the name or the address is taken (add refuses both)
-    return email && !(await u.account(name)) ? t.errors.emailTaken : t.errors.nameTaken;
-  }
+  if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
+  // the address only counts once confirmed: a link goes to it (never says if it's taken)
+  if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
   await startSession(name, version);
   redirect("/");
 }
 
-/* "Glömt lösenordet?" (/login/glomt): always the same answer after about the same time,
-   whether or not the account or address exists (resets.ts). The mail goes out after the
-   response, so its time doesn't show either. */
-const RESET_ANSWER_MS = 1200;
+/* "Glömt lösenordet?" (/login/glomt): the same answer at the same pace whether or not the
+   account or address exists. Before the answer only the per-IP and per-text limits run
+   (the same for every input); finding the account, the token and the mail all happen
+   after the response (resets.ts), and their errors are only logged. */
 export type ForgotResult = { ok: boolean; msg: string } | null;
 export async function forgotPassword(_prev: ForgotResult, form: FormData): Promise<ForgotResult> {
-  const started = Date.now();
   const t = await getT();
-  const r = await requestReset(String(form.get("who") ?? ""), await clientKey(), async (to, token) => {
-    const mail = resetMail(t, to.email, to.name, await siteUrl(`/login/aterstall/${token}`));
-    after(() => sendMail(mail));
-  });
-  await new Promise(res => setTimeout(res, Math.max(0, started + RESET_ANSWER_MS - Date.now())));
-  return r === "limited" ? { ok: false, msg: t.errors.tooMany } : { ok: true, msg: t.auth.forgotSent };
+  const who = String(form.get("who") ?? "");
+  if (!(await resetAllowed(who, await clientKey()))) return { ok: false, msg: t.errors.tooMany };
+  later("reset", () => sendReset(who, (to, token) => deliverReset(t, to, token)));
+  return { ok: true, msg: t.auth.forgotSent };
+}
+
+/* The confirmation link for an address (/login/bekrafta/<token>), by its button (a POST, so
+   a mail scanner opening the link confirms nothing). */
+export type ConfirmResult = { ok: boolean; msg: string } | null;
+export async function confirmAddress(_prev: ConfirmResult, form: FormData): Promise<ConfirmResult> {
+  const t = await getT();
+  const r = await confirmEmail(String(form.get("token") ?? ""), await clientKey());
+  if (!r.ok) { await slow(); return { ok: false, msg: r.limited ? t.errors.tooMany : t.errors.confirmInvalid }; }
+  return { ok: true, msg: t.auth.confirmDone };
 }
 
 /* The link from the mail (/login/aterstall/<token>): a new password, and his code if his own

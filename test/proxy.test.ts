@@ -48,7 +48,7 @@ test("the demo stays open; token pages, legal pages and /media skip the proxy", 
   assert.equal(await outcome("/demo"), "next");
   assert.equal(await outcome("/demo/skaffa"), "next");
   assert.equal(await outcome("/demox"), "login");
-  for (const path of ["/login", "/login/kod", "/login/glomt", "/login/aterstall/abc", "/dela/abc", "/lag/abc", "/inbjudan/abc", "/integritet", "/villkor", "/media/ice.svg", "/_next/static/x.js"]) {
+  for (const path of ["/login", "/login/kod", "/login/glomt", "/login/aterstall/abc", "/login/bekrafta/abc", "/dela/abc", "/lag/abc", "/inbjudan/abc", "/integritet", "/villkor", "/media/ice.svg", "/_next/static/x.js"]) {
     assert.ok(!matched(path), path);
   }
   // a folder named like an open one is not open
