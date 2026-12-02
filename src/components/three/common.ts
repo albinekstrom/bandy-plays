@@ -250,19 +250,31 @@ export function addKeyLight(scene: THREE.Scene, renderer: THREE.WebGLRenderer, d
   return light;
 }
 
-/* ---------- the bandy sarg along the long sides: low boards in sections, standing on feet ---------- */
-export function addSarg(scene: THREE.Scene, { length: L, width: W }: Surface) {
-  const n = Math.round(L / 4), len = L / n;
-  const board = new THREE.InstancedMesh(new THREE.BoxGeometry(len - 0.04, 0.15, 0.035), new THREE.MeshStandardMaterial({ color: 0xc8402a, roughness: 0.55 }), n * 2);
+/* ---------- the bandy sarg along the long sides: low boards in sections, standing on feet ----------
+   About 4 m sections, 15 cm high, ending `gap` m short of the corners; none behind the goals.
+   The sections at the middle of the benches' side (z = 0) are red: the players' entrance. */
+export function addSarg(scene: THREE.Scene, { length: L, width: W, surface: { sarg } }: Surface) {
+  if (!sarg) return;
+  // whole sections from each corner gap to the middle line, so the entrance is centred on a joint
+  const half = L / 2 - sarg.gap, nh = Math.max(1, Math.round(half / 4)), len = half / nh, n = nh * 2;
+  const red = Math.min(nh, Math.round(sarg.entrance / 2 / len));
+  const board = new THREE.InstancedMesh(new THREE.BoxGeometry(len - 0.04, 0.15, 0.035), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }), n * 2);
+  const rim = new THREE.InstancedMesh(new THREE.BoxGeometry(len - 0.04, 0.025, 0.05), new THREE.MeshStandardMaterial({ color: 0x23282e, roughness: 0.8 }), n * 2);
   const foot = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.03, 0.34), new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.7 }), (n + 1) * 2);
+  const white = new THREE.Color(0xe9edf1), entrance = new THREE.Color(0xc8281e);
   let b = 0, f = 0;
   for (const [z, tilt] of [[-0.16, 0.12], [W + 0.16, -0.12]]) {
-    for (let i = 0; i < n; i++) board.setMatrixAt(b++, at((i + 0.5) * len, 0.085, z, 0, tilt));
+    for (let i = 0; i < n; i++) {
+      const x = sarg.gap + (i + 0.5) * len;
+      board.setColorAt(b, z < 0 && Math.abs(i + 0.5 - nh) < red ? entrance : white);
+      rim.setMatrixAt(b, at(x, 0.085 + 0.075 * Math.cos(tilt), z + 0.075 * Math.sin(tilt), 0, tilt)); // rubber edge on top
+      board.setMatrixAt(b++, at(x, 0.085, z, 0, tilt));
+    }
     const out = z < 0 ? -1 : 1; // the feet reach away from the ice, behind the board
-    for (let i = 0; i <= n; i++) foot.setMatrixAt(f++, at(i * len, 0.015, z + out * 0.12));
+    for (let i = 0; i <= n; i++) foot.setMatrixAt(f++, at(sarg.gap + i * len, 0.015, z + out * 0.12));
   }
   board.castShadow = true;
-  scene.add(board, foot);
+  scene.add(board, rim, foot);
 }
 
 /* ---------- corner flags ---------- */

@@ -20,7 +20,7 @@ export default memo(function Rink({ portrait, sport, zone }: { portrait: boolean
         <text className="zone-t" x={zx} y={zy} transform={portrait ? `rotate(90 ${zx} ${zy})` : undefined}>{sportText(t, sport).zoneLabel(zone)}</text>
       </>}
       {sport.markings.map((m, i) =>
-        m.kind === "line" ? <line key={i} className="mk" x1={m.from[0]} y1={m.from[1]} x2={m.to[0]} y2={m.to[1]} />
+        m.kind === "line" ? <line key={i} className="mk" x1={m.from[0]} y1={m.from[1]} x2={m.to[0]} y2={m.to[1]} strokeDasharray={m.dash?.join(" ")} />
           : m.kind === "dot" ? <circle key={i} className="mk-fill" cx={m.at[0]} cy={m.at[1]} r={m.r} />
             : isCircle(m) ? <circle key={i} className="mk" cx={m.at[0]} cy={m.at[1]} r={m.r} />
               : <path key={i} className="mk" d={arcPath(m)} />)}

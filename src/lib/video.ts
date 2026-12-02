@@ -250,7 +250,7 @@ function drawRink(sc: Scene) {
   ctx.strokeRect(0, 0, L, W);
   for (const m of sport.markings) {
     ctx.beginPath();
-    if (m.kind === "line") { ctx.moveTo(...m.from); ctx.lineTo(...m.to); ctx.stroke(); }
+    if (m.kind === "line") { ctx.setLineDash(m.dash ?? []); ctx.moveTo(...m.from); ctx.lineTo(...m.to); ctx.stroke(); ctx.setLineDash([]); }
     else if (m.kind === "dot") { ctx.arc(m.at[0], m.at[1], m.r, 0, 2 * Math.PI); ctx.fill(); }
     else { ctx.arc(m.at[0], m.at[1], m.r, m.from ?? 0, m.to ?? 2 * Math.PI); ctx.stroke(); }
   }
