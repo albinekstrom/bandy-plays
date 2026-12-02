@@ -2,26 +2,62 @@
    Neon when DATABASE_URL is set, otherwise .data/users.json (dev only). */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
-import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
 import { promisify } from "node:util";
+import { NAME_RE } from "./session";
 
-const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number, opts: ScryptOptions) => Promise<Buffer>;
 
-export const NAME_RE = /^[a-zåäö]{2,20}$/;
+export { NAME_RE };
 
-export async function hashPassword(pw: string) {
+/* Password hashes: "scrypt$<N>$<r>$<p>$<salt>$<hash>" (salt and hash in base64). Hashes
+   from before the cost was stored are "scrypt$<salt>$<hash>" at Node's defaults (N=2^14,
+   r=8, p=1): they keep working and are rewritten at today's cost after the next good login
+   (needsRehash + rehash). N=2^17, r=8, p=1 is OWASP's minimum for scrypt (128 MiB). */
+export const SCRYPT = { N: 2 ** 17, r: 8, p: 1 } as const;
+const OLD_SCRYPT = { N: 2 ** 14, r: 8, p: 1 } as const;
+type Cost = { N: number; r: number; p: number };
+// scrypt needs about 128 * N * r bytes; Node refuses anything above maxmem (default 32 MiB)
+const scryptOpts = ({ N, r, p }: Cost): ScryptOptions => ({ N, r, p, maxmem: 256 * N * r });
+
+/** The parts of a stored hash, or null if it isn't one we can check. The cost is bounded,
+    so a damaged row can't make a login allocate gigabytes. */
+function parseHash(stored: string): { cost: Cost; salt: Buffer; hash: Buffer } | null {
+  const parts = stored.split("$");
+  if (parts[0] !== "scrypt") return null;
+  let cost: Cost = OLD_SCRYPT, salt: string, hash: string;
+  if (parts.length === 3) [, salt, hash] = parts;
+  else if (parts.length === 6) {
+    const [N, r, p] = parts.slice(1, 4).map(Number);
+    if (!Number.isInteger(N) || N < 2 || N > 2 ** 20 || (N & (N - 1)) !== 0) return null;
+    if (!Number.isInteger(r) || r < 1 || r > 32 || !Number.isInteger(p) || p < 1 || p > 16) return null;
+    cost = { N, r, p };
+    [salt, hash] = parts.slice(4);
+  } else return null;
+  if (!salt || !hash) return null;
+  return { cost, salt: Buffer.from(salt, "base64"), hash: Buffer.from(hash, "base64") };
+}
+
+export async function hashPassword(pw: string, cost: Cost = SCRYPT) {
   const salt = randomBytes(16);
-  return `scrypt$${salt.toString("base64")}$${(await scrypt(pw, salt, 64)).toString("base64")}`;
+  const hash = await scrypt(pw, salt, 64, scryptOpts(cost));
+  return `scrypt$${cost.N}$${cost.r}$${cost.p}$${salt.toString("base64")}$${hash.toString("base64")}`;
 }
 export async function checkPassword(pw: string, stored: string) {
-  const [kind, salt, hash] = stored.split("$");
-  if (kind !== "scrypt" || !salt || !hash) return false;
-  const want = Buffer.from(hash, "base64");
-  const got = await scrypt(pw, Buffer.from(salt, "base64"), want.length);
-  return timingSafeEqual(got, want);
+  const h = parseHash(stored);
+  if (!h || !h.hash.length) return false;
+  const got = await scrypt(pw, h.salt, h.hash.length, scryptOpts(h.cost));
+  return timingSafeEqual(got, h.hash);
 }
+/** Made at a lower cost than today's (the old format included): rewrite it after a good login. */
+export function needsRehash(stored: string) {
+  const h = parseHash(stored);
+  return !h || h.cost.N < SCRYPT.N || h.cost.r < SCRYPT.r || h.cost.p < SCRYPT.p;
+}
+/** Checked when the name is unknown, so both cases take about as long (at today's cost). */
+export const DUMMY_HASH = `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${"A".repeat(22)}==$${"A".repeat(86)}==`;
 
 export const SEED_NAME = "daniel";
 /** The team's shared account: logged in through the team link, never with a password. */
@@ -67,6 +103,9 @@ export interface UserStore {
   add(name: string, hash: string, role: Role): Promise<number | null>;
   /** New password; also ends all sessions. Refused ("changed") if `expect` no longer fits. */
   setHash(name: string, hash: string, expect?: Expect): Promise<Guarded>;
+  /** The same password at a higher cost: replaces the hash only while it is still `old`,
+      and keeps the session version (nobody is logged out). */
+  rehash(name: string, old: string, hash: string): Promise<boolean>;
   /** Ends all sessions of `name`. The new session version, or null. */
   bump(name: string): Promise<number | null>;
   /** Deletes the account (name, password hash, role: all we store about a person).
@@ -155,6 +194,16 @@ const fileStore: UserStore = {
       u.hash = hash; u.ver = (u.ver ?? 0) + 1;
       await writeAll(all);
       return { ok: true, version: u.ver };
+    });
+  },
+  async rehash(name, old, hash) {
+    return locked(FILE, async () => {
+      const all = await readAll();
+      const u = all.find(x => x.name === name && x.hash === old);
+      if (!u) return false;
+      u.hash = hash;
+      await writeAll(all);
+      return true;
     });
   },
   async bump(name) {
@@ -345,6 +394,10 @@ function neonStore(url: string): UserStore {
         RETURNING session_version`) as { session_version: number }[];
       if (rows[0]) return { ok: true, version: rows[0].session_version };
       return (await this.account(name)) ? { ok: false, why: "changed" } : { ok: false, why: "missing" };
+    },
+    async rehash(name, old, hash) {
+      await init();
+      return ((await sql`UPDATE users SET hash = ${hash} WHERE name = ${name} AND hash = ${old} RETURNING name`) as unknown[]).length > 0;
     },
     async bump(name) {
       await init();

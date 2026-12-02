@@ -9,7 +9,7 @@ import { store } from "@/lib/store";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
 import { passwordProblem } from "@/lib/password";
-import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
+import { gate, forgetName, ownerGuards } from "@/lib/ratelimit";
 import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
 import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
@@ -34,8 +34,8 @@ function newPassword(form: FormData, name: string, t: Dict): { pass: string } | 
     nothing (a reset, "log out everywhere") happened in between. Any length is checked:
     older passwords may be longer than today's limit. */
 async function currentPassword(me: string, given: string, t: Dict): Promise<{ version: number } | { msg: string }> {
-  const key = "pw:name:" + me;
-  const g = await gate([{ key, limit: LIMITS.name }]);
+  const { guards, forget } = ownerGuards("pw", me);
+  const g = await gate(guards);
   if (g.wait) return { msg: t.errors.tooMany };
   const cred = await (await usersReady()).credentials(me);
   if (!cred || !(await checkPassword(given, cred.hash))) {
@@ -43,7 +43,7 @@ async function currentPassword(me: string, given: string, t: Dict): Promise<{ ve
     await new Promise(r => setTimeout(r, 600));
     return { msg: t.errors.wrongCurrentPassword };
   }
-  await g.passed([key]);
+  await g.passed(forget);
   return { version: cred.version };
 }
 
@@ -228,12 +228,12 @@ export async function enableTwoFactor(_prev: TwoFactorResult, form: FormData): P
   const tf = await u.twoFactor(me.name);
   const key = tf && !tf.on ? openSecret(tf.secret, me.name) : null;
   if (!tf?.secret || !key) return { ok: false, msg: t.errors.twoFactorRestart };
-  const nameKey = "totp:name:" + me.name;
-  const g = await gate([{ key: nameKey, limit: LIMITS.name }]);
+  const { guards, forget } = ownerGuards("totp", me.name);
+  const g = await gate(guards);
   if (g.wait) return { ok: false, msg: t.errors.tooMany };
   const step = verifyTotp(key, String(form.get("code") ?? "").replace(/\s/g, ""), Date.now());
   if (step == null) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
-  await g.passed([nameKey]);
+  await g.passed(forget);
   const codes = newBackupCodes();
   const r = await u.enableTwoFactor(me.name, tf.secret, step, codes.map(c => backupHash(me.name, c)!), { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
@@ -252,12 +252,12 @@ export async function disableTwoFactor(_prev: TwoFactorResult, form: FormData): 
   if ("msg" in cur) return { ok: false, msg: cur.msg };
   const u = await usersReady();
   if (!(await u.twoFactor(me.name))?.on) return { ok: false, msg: t.errors.accountChanged };
-  const nameKey = "totp:name:" + me.name;
-  const g = await gate([{ key: nameKey, limit: LIMITS.name }]);
+  const { guards, forget } = ownerGuards("totp", me.name);
+  const g = await gate(guards);
   if (g.wait) return { ok: false, msg: t.errors.tooMany };
   // only his own secret and backup codes (not the super-admin's env secret)
   if (!(await checkSecondFactor(u, me.name, String(form.get("code") ?? ""), null))) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
-  await g.passed([nameKey]);
+  await g.passed(forget);
   const r = await u.disableTwoFactor(me.name, { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
   await startSession(me.name, r.version, { secondFactor: "keep" });

@@ -1,17 +1,25 @@
-/* Attempt counters for login, sign-up (team code) and password checks.
+/* Attempt counters for login, codes, invites, the team link and password checks.
    Neon when DATABASE_URL is set, otherwise .data/attempts.json (dev only),
    so it works on Vercel without new infrastructure.
 
-   A key (e.g. "login:name:erik" or "login:ip:<hash>") may fail `limit` times
-   within WINDOW; after that it is locked for 1 min, then 2, 4, 8, at most 15
-   (backoff). Attempts while locked are refused without checking the password
-   and are not counted, so a locked key frees itself.
+   A key (e.g. "login:pair:erik:<ip hash>") may fail `limit` times; after that it is locked
+   for 1 min, then 2, 4, 8 ... up to the guard's `maxLock` (backoff). Attempts while locked
+   are refused without checking the secret and are not counted. A key's count starts over
+   only after `window` without a counted attempt, and the window is longer than the longest
+   lock, so a patient guesser keeps the long lock instead of starting over:
+   - STRICT (one account's secret): remembered a day, locks up to 4 h. A guesser who never
+     stops gets `limit` + ~13 tries on the first day and ~6 a day after that, per key.
+   - SHORT (the default; shared or burst keys: an IP, comments): 15 min, as before.
 
-   Count first: every attempt is counted atomically BEFORE the password is
-   checked (one SQL statement per key, or one locked read-modify-write in the
-   file store), so parallel requests cannot all get a guess before the first
-   failure is recorded. A successful attempt is then taken back: the account
-   name's count is forgotten, a shared key (the IP) only loses this one attempt. */
+   Accounts (accountGuards): the lock that a guesser runs into is per name AND IP, so a
+   stranger failing on purpose can't lock the owner out from elsewhere; a much higher
+   ceiling per name (from anywhere) caps guessing spread over many IPs.
+
+   Count first: every attempt is counted atomically BEFORE the secret is checked (one SQL
+   statement per key, or one locked read-modify-write in the file store), so parallel
+   requests cannot all get a guess before the first failure is recorded. A successful
+   attempt is then taken back: the keys named in passed() are forgotten, the others (shared
+   keys, the per-name ceiling) only lose this one attempt. */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { createHmac } from "node:crypto";
@@ -19,27 +27,61 @@ import { join } from "node:path";
 import { headers } from "next/headers";
 import { readJson, writeJson, locked } from "./jsonfile";
 
-const WINDOW = 15 * 60; // seconds: a failure older than this starts the count over
-const MAX_LOCK = 15 * 60;
+const MIN = 60, HOUR = 60 * MIN, DAY = 24 * HOUR;
+/** How long a key's failures count (since its latest counted attempt), and its longest lock. */
+export type Policy = { window: number; maxLock: number };
+export const SHORT: Policy = { window: 15 * MIN, maxLock: 15 * MIN };
+export const STRICT: Policy = { window: DAY, maxLock: 4 * HOUR };
+const KEEP = DAY; // the longest window: older records are deleted
 
 export const LIMITS = {
-  /** per account name: a person mistyping */
+  /** per account name and IP: a person mistyping */
   name: 5,
+  /** per account name from anywhere: only a guesser with many IPs gets near it */
+  nameAll: 100,
   /** per IP: a whole team can sit behind one rink wifi */
   ip: 20,
 } as const;
 
-
 type Rec = { fails: number; last: number }; // last = unix seconds of the latest counted attempt
 
 /** Seconds left of the lock, 0 when free. Pure, so it can be tested. */
-export function lockLeft(r: Rec | null | undefined, limit: number, now = Date.now() / 1000) {
-  if (!r || now - r.last > WINDOW || r.fails < limit) return 0;
-  const lock = Math.min(60 * 2 ** (r.fails - limit), MAX_LOCK);
+export function lockLeft(r: Rec | null | undefined, limit: number, now = Date.now() / 1000, policy: Policy = SHORT) {
+  if (!r || now - r.last > policy.window || r.fails < limit) return 0;
+  const lock = Math.min(MIN * 2 ** Math.min(r.fails - limit, 30), policy.maxLock); // exponent capped: a count kept for months must not overflow (SQL float8)
   return Math.max(0, Math.ceil(r.last + lock - now));
 }
 
-export type Guard = { key: string; limit: number };
+/** A key, its limit and how it is remembered (SHORT unless given). */
+export type Guard = { key: string; limit: number } & Partial<Policy>;
+const policyOf = (g: Guard): Policy => ({ window: g.window ?? SHORT.window, maxLock: g.maxLock ?? SHORT.maxLock });
+
+/** The guards for guessing one account's secret from one caller (`ip` from clientKey()):
+    the caller's IP over all names, this name from this IP (the lock a guesser meets), and
+    this name from anywhere (a high ceiling). Pass `forget` to passed() on success: the pair
+    is forgotten, the IP and the ceiling only lose this one attempt, so one good login
+    can't reset a guessing run. */
+export function accountGuards(scope: string, name: string, ip: string): { guards: Guard[]; forget: string[] } {
+  const pair = `${scope}:pair:${name}:${ip}`;
+  return {
+    guards: [
+      { key: `${scope}:ip:${ip}`, limit: LIMITS.ip },
+      { key: pair, limit: LIMITS.name, ...STRICT },
+      { key: `${scope}:name:${name}`, limit: LIMITS.nameAll, ...STRICT },
+    ],
+    forget: [pair],
+  };
+}
+
+/** The guards for a second factor or a current-password check: only someone who already
+    has the password (or the session) gets here, so the name alone is locked, strictly. */
+export function ownerGuards(scope: string, name: string, ip?: string): { guards: Guard[]; forget: string[] } {
+  const key = `${scope}:name:${name}`;
+  return {
+    guards: [...(ip ? [{ key: `${scope}:ip:${ip}`, limit: LIMITS.ip }] : []), { key, limit: LIMITS.name, ...STRICT }],
+    forget: [key],
+  };
+}
 
 interface AttemptStore {
   /** Atomically: refuse a locked key (not counted), else count one attempt.
@@ -54,15 +96,16 @@ const FILE = join(process.cwd(), ".data", "attempts.json");
 const readAll = () => readJson<Record<string, Rec>>(FILE, {});
 
 const fileStore: AttemptStore = {
-  take({ key, limit }) {
+  take(g) {
+    const { key, limit } = g, policy = policyOf(g);
     return locked(FILE, async () => {
       const all = await readAll(), now = Date.now() / 1000;
-      const wait = lockLeft(all[key], limit, now);
+      const wait = lockLeft(all[key], limit, now, policy);
       if (!wait) {
         const r = all[key];
-        all[key] = r && now - r.last <= WINDOW ? { fails: r.fails + 1, last: now } : { fails: 1, last: now };
+        all[key] = r && now - r.last <= policy.window ? { fails: r.fails + 1, last: now } : { fails: 1, last: now };
       }
-      for (const k of Object.keys(all)) if (now - all[k].last > WINDOW) delete all[k];
+      for (const k of Object.keys(all)) if (now - all[k].last > KEEP) delete all[k];
       await writeJson(FILE, all);
       return wait;
     });
@@ -95,7 +138,8 @@ function neonStore(url: string): AttemptStore {
       last_fail timestamptz NOT NULL
     )`.catch(e => { ready = null; throw e; }));
   return {
-    async take({ key, limit }) {
+    async take(g) {
+      const { key, limit } = g, { window, maxLock } = policyOf(g);
       await init();
       // One statement, so concurrent attempts on a key are counted one after the other
       // (row lock). The SET expressions see the old row: an expired count starts over at 1,
@@ -104,18 +148,18 @@ function neonStore(url: string): AttemptStore {
         INSERT INTO auth_attempts AS a (key, fails, last_fail) VALUES (${key}, 1, now())
         ON CONFLICT (key) DO UPDATE SET
           fails = CASE
-            WHEN a.last_fail < now() - make_interval(secs => ${WINDOW}::float8) THEN 1
-            WHEN a.fails >= ${limit}::int AND a.last_fail + make_interval(secs => least(60 * power(2::float8, (a.fails - ${limit}::int)::float8), ${MAX_LOCK}::float8)) > now() THEN a.fails
+            WHEN a.last_fail < now() - make_interval(secs => ${window}::float8) THEN 1
+            WHEN a.fails >= ${limit}::int AND a.last_fail + make_interval(secs => least(60 * power(2::float8, least(a.fails - ${limit}::int, 30)::float8), ${maxLock}::float8)) > now() THEN a.fails
             ELSE a.fails + 1 END,
           last_fail = CASE
-            WHEN a.last_fail < now() - make_interval(secs => ${WINDOW}::float8) THEN now()
-            WHEN a.fails >= ${limit}::int AND a.last_fail + make_interval(secs => least(60 * power(2::float8, (a.fails - ${limit}::int)::float8), ${MAX_LOCK}::float8)) > now() THEN a.last_fail
+            WHEN a.last_fail < now() - make_interval(secs => ${window}::float8) THEN now()
+            WHEN a.fails >= ${limit}::int AND a.last_fail + make_interval(secs => least(60 * power(2::float8, least(a.fails - ${limit}::int, 30)::float8), ${maxLock}::float8)) > now() THEN a.last_fail
             ELSE now() END
         RETURNING fails, extract(epoch FROM last_fail)::float8 AS last, (last_fail = now()) AS counted`) as
         { fails: number; last: number; counted: boolean }[];
-      await sql`DELETE FROM auth_attempts WHERE last_fail < now() - interval '1 day'`; // kept at most a day
+      await sql`DELETE FROM auth_attempts WHERE last_fail < now() - make_interval(secs => ${KEEP}::float8)`; // kept at most a day
       const r = rows[0];
-      return r.counted ? 0 : Math.max(1, lockLeft(r, limit));
+      return r.counted ? 0 : Math.max(1, lockLeft(r, limit, Date.now() / 1000, { window, maxLock }));
     },
     async giveBack(keys) {
       await init();
@@ -171,7 +215,8 @@ export async function gate(guards: Guard[]) {
   };
 }
 
-/** Forget everything about an account name (when the account is removed). */
+/** Forget the per-name counts of an account (when the account is removed). Per name+IP
+    pairs are left to expire (a day). */
 export async function forgetName(name: string) {
-  await attempts().clear(["login:name:" + name, "pw:name:" + name]);
+  await attempts().clear(["login:name:" + name, "pw:name:" + name, "totp:name:" + name]);
 }
