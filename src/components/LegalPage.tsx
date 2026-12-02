@@ -11,12 +11,12 @@ import { getT } from "@/lib/i18n/server";
 export default async function LegalPage({ doc }: { doc: "privacy" | "terms" }) {
   const t = await getT();
   const page = t.legal[doc];
-  const me = await currentUser(); // back to the plays, or to the login for a visitor
+  const me = await currentUser(); // back to the plays, or to the start page for a visitor
   return (
     <main className="legal">
       <div className="title">
         {me ? <Link className="back" href="/">{me.role === "team" ? t.editor.teamPlays : t.editor.myPlays}</Link>
-          : <Link className="back" href="/login">{t.legal.toLogin}</Link>}
+          : <Link className="back" href="/">{t.legal.toStart}</Link>}
         <h1>{page.title}</h1>
       </div>
       {page.sections.map(s => (
