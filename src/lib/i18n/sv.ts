@@ -333,7 +333,7 @@ export const sv = {
           after: ["Vi säljer inga uppgifter och använder dem inte till något annat."],
         },
         { h: "Kakor", p: ["Bara nödvändiga kakor: en inloggningskaka och en språkkaka (lang). Därför visas ingen kakbanner. Vissa val, som textstorlek, 3D-miljö, ditt kommentarsnamn och demospelen, sparas bara i din webbläsare."] },
-        { h: "Var uppgifterna finns", p: ["Webbtjänsten körs hos **Vercel** i Frankfurt (fra1) och databasen hos **Neon** (Postgres) i Frankfurt (AWS eu-central-1). De är våra enda underbiträden. Båda är amerikanska företag; om uppgifter förs över till USA sker det med stöd av EU–US Data Privacy Framework eller EU-kommissionens standardavtalsklausuler."] },
+        { h: "Var uppgifterna finns", p: ["Webbtjänsten körs hos **Vercel** i Frankfurt (fra1) och databasen hos **Neon** (Postgres) i Frankfurt (AWS eu-central-1). E-post för att återställa lösenord skickas via **Resend** från Irland (AWS eu-west-1). De är våra enda underbiträden. Alla tre är amerikanska företag; om uppgifter förs över till USA sker det med stöd av EU–US Data Privacy Framework eller EU-kommissionens standardavtalsklausuler."] },
         {
           h: "Hur länge",
           list: [
@@ -369,7 +369,7 @@ export const sv = {
             "behandlar uppgifterna bara enligt klubbens dokumenterade instruktioner, det vill säga genom att tillhandahålla tjänsten som klubben använder den;",
             "ser till att de som behandlar uppgifterna har tystnadsplikt;",
             "skyddar uppgifterna med lämpliga tekniska och organisatoriska åtgärder;",
-            "anlitar bara de godkända underbiträdena Vercel och Neon, och informerar klubben innan ett underbiträde byts eller läggs till, så att klubben kan invända;",
+            "anlitar bara de godkända underbiträdena Vercel, Neon och Resend, och informerar klubben innan ett underbiträde byts eller läggs till, så att klubben kan invända;",
             "hjälper klubben att svara på de registrerades begäranden och meddelar klubben utan onödigt dröjsmål vid en personuppgiftsincident;",
             "raderar eller lämnar tillbaka uppgifterna när klubben slutar använda tjänsten;",
             "ger klubben den information som behövs för att visa att detta följs.",
