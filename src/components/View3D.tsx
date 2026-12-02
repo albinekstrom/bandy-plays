@@ -14,11 +14,11 @@ import { useClub } from "@/lib/club";
 import { clamp, lerp } from "@/lib/geom";
 import { ballPoint, frameAt, plan as planMove, type Plan } from "@/lib/play";
 import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments";
+import { buildBall, buildRink } from "./three/rink";
 import { buildSkater, KIT_THEM, KIT_US } from "./three/skater";
 import Icon from "./Icon";
 
 const EYE = 1.55; // eye height in a skating stance
-const C = { line: 0xd32f2f, ball: 0xe6007e };
 const DEG = Math.PI / 180;
 const OVERLAY = 1; // layer for labels and rings: the ice mirror's camera doesn't see it
 
@@ -104,53 +104,6 @@ function ringSprite(color: string, dashed: boolean) {
   return s;
 }
 
-function buildRink(scene: THREE.Scene, sport: Sport) {
-  const L = sport.length, W = sport.width, MIDY = W / 2, goal = sport.goal;
-  const flat = (geo: THREE.BufferGeometry, color: number, y: number, x = 0, z = 0) => {
-    const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }));
-    m.rotation.x = -Math.PI / 2;
-    m.position.set(x, y, z);
-    scene.add(m);
-    return m;
-  };
-  const lw = 0.12, y = 0.006; // painted lines, just above the hall's ice
-  // outline
-  flat(new THREE.PlaneGeometry(L, lw), C.line, y, L / 2, 0);
-  flat(new THREE.PlaneGeometry(L, lw), C.line, y, L / 2, W);
-  flat(new THREE.PlaneGeometry(lw, W), C.line, y, 0, MIDY);
-  flat(new THREE.PlaneGeometry(lw, W), C.line, y, L, MIDY);
-  // the sport's markings; the plane's local angle a lies at rink angle -a once laid flat
-  for (const m of sport.markings) {
-    if (m.kind === "line") {
-      const [x1, y1] = m.from, [x2, y2] = m.to;
-      const line = flat(new THREE.PlaneGeometry(Math.hypot(x2 - x1, y2 - y1), lw), C.line, y, (x1 + x2) / 2, (y1 + y2) / 2);
-      line.rotation.z = -Math.atan2(y2 - y1, x2 - x1);
-    } else if (m.kind === "dot") {
-      flat(new THREE.CircleGeometry(m.r, 24), C.line, y, m.at[0], m.at[1]);
-    } else if (!m.flat) {
-      const a = m.from ?? 0, b = m.to ?? Math.PI * 2;
-      flat(new THREE.RingGeometry(m.r - lw / 2, m.r + lw / 2, 96, 1, -b, b - a), C.line, y, m.at[0], m.at[1]);
-    }
-  }
-  // goals
-  const post = new THREE.MeshStandardMaterial({ color: 0xd8462b, roughness: 0.5 });
-  const net = new THREE.MeshStandardMaterial({ color: 0xe8edf1, transparent: true, opacity: 0.4 });
-  const gw = goal.width, gh = goal.height;
-  for (const [x, back] of [[0, -goal.net], [L, L + goal.net]] as const) {
-    for (const dz of [-gw / 2, gw / 2]) {
-      const p = new THREE.Mesh(new THREE.BoxGeometry(0.08, gh, 0.08), post);
-      p.position.set(x, gh / 2, MIDY + dz);
-      scene.add(p);
-    }
-    const bar = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, gw), post);
-    bar.position.set(x, gh, MIDY);
-    scene.add(bar);
-    const n = new THREE.Mesh(new THREE.BoxGeometry(Math.abs(back - x), gh, gw), net);
-    n.position.set((x + back) / 2, gh / 2, MIDY);
-    scene.add(n);
-  }
-}
-
 interface Player {
   id: string;
   sk: ReturnType<typeof buildSkater>;
@@ -209,21 +162,27 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
 
   useEffect(() => {
     const host = hostRef.current!;
-    const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setPixelRatio(Math.min(devicePixelRatio, 1.75));
-    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    /* Two levels: touch screens (phones, tablets) get fewer pixels, a smaller mirror in the ice
+       and the round shadow under each player only; everything else also gets real shadows. */
+    const lite = matchMedia("(pointer: coarse)").matches || Math.min(screen.width, screen.height) < 600;
+    const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+    renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1.5 : 1.75));
+    renderer.toneMapping = THREE.NeutralToneMapping; // keeps the kits' colours and the white of the ice
+    renderer.shadowMap.enabled = !lite;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false; // only when somebody has moved (apply)
     renderer.setSize(host.clientWidth, host.clientHeight, false);
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const L = sport.length, W = sport.width, MIDY = W / 2;
     const env = (ENVIRONMENTS.find(e => e.id === envId) ?? ENVIRONMENTS[0]).build(scene, renderer, sport, club);
-    const { mirror } = env;
     const SPOTS = spots(L, W), spot = SPOTS[envId] ?? SPOTS.hall;
     buildRink(scene, sport);
 
     /* ---------- players and ball: built once, moved every frame ---------- */
+    const shirt = { us: 0, them: 0 }; // numbers on the backs: in the order they stand in the play
     const players: Player[] = pieces.map((pc, i) => {
-      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false });
+      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false, number: ++shirt[pc.side] });
       scene.add(sk.root);
       return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });
@@ -249,8 +208,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       snap = true;
       apply();
     };
-    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.08, 16, 12), new THREE.MeshStandardMaterial({ color: C.ball, emissive: 0x550030, roughness: 0.4 }));
-    scene.add(ball);
+    const putBall = buildBall(scene);
 
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let dirty = true, hudDirty = true, sight: Record<string, Status> | null = null;
@@ -272,7 +230,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         if (p.rings) { p.rings[0].position.copy(p.chest); p.rings[1].position.copy(p.chest); }
         p.sk.setHolder(pose.holder === p.id);
       }
-      ball.position.set(pose.ball[0], 0.08 + (pose.lift ?? 0) * 3, pose.ball[1]); // a lob flies up to ~3 m
+      putBall(pose.ball[0], pose.ball[1], (pose.lift ?? 0) * 3); // a lob flies up to ~3 m
       // rings for teammates hidden behind someone: only from his eyes
       sight = eyes ? sightlines(pieces, pose.pos, viewerRef.current) : null;
       for (const p of mates) {
@@ -280,6 +238,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         p.rings![0].visible = st === "hidden";
         p.rings![1].visible = st === "partial";
       }
+      renderer.shadowMap.needsUpdate = true;
       dirty = hudDirty = true;
     };
 
@@ -389,7 +348,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     const camChanged = () => {
       // from above: no roof, and the straight-up sky in the mirror would turn the ice blue
       renderer.clippingPlanes = camRef.current === "top" ? TOP_CLIP : NO_CLIP;
-      mirror.visible = camRef.current !== "top";
+      env.reflect(camRef.current !== "top");
       snap = true;
       lens();
       apply();
@@ -469,6 +428,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
           if (p.moved && p.sk.root.visible) {
             p.t += dt * 1.9;
             p.sk.update(p.t);
+            renderer.shadowMap.needsUpdate = true;
           }
           p.moved = false;
         }
@@ -487,6 +447,14 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     camChanged();
     raf = requestAnimationFrame(frame);
     sceneRef.current = { apply, camChanged, setViewer };
+    // local development only: lets a script frame a still (the start page's 3D picture is made this way)
+    if (process.env.NODE_ENV !== "production") {
+      (window as unknown as Record<string, unknown>).__lovtac3d = {
+        look: (yaw: number, pitch: number) => { Object.assign(lookRef.current, { yaw, pitch }); dirty = true; },
+        info: () => ({ ...renderer.info.render, lite }),
+        labels: (on: boolean) => { if (on) camera.layers.enable(OVERLAY); else camera.layers.disable(OVERLAY); dirty = true; },
+      };
+    }
 
     /* ---------- drag: turn the head, or swing the camera ---------- */
     let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
@@ -535,7 +503,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         const mat = m.material as THREE.Material | THREE.Material[] | undefined;
         (Array.isArray(mat) ? mat : mat ? [mat] : []).forEach(x => { (x as THREE.SpriteMaterial).map?.dispose(); x.dispose(); });
       });
-      mirror.dispose();
+      env.mirror.dispose();
       env.dispose?.();
       renderer.dispose();
       el.remove();

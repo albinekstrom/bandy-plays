@@ -118,13 +118,11 @@ export function cottageGeo() {
 export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const sun = sunDir(62, 15);
-  const disposeSky = addSky(scene, sun, surf);
+  const disposeSky = addSky(scene, renderer, sun, surf);
   scene.fog = new THREE.Fog(0xdce8f2, 140, 560);
 
   /* ---------- natural ice with sun glare, snow around ---------- */
-  const mirror = addIce(scene, renderer, -ICE, L + ICE, -ICE, W + ICE, {
-    mirrorColor: 0x93a3b3, iceColor: 0xdfe8ef, opacity: 0.72, roughness: 0.12,
-  });
+  const ice = addIce(scene, renderer, -ICE, L + ICE, -ICE, W + ICE, { color: 0xd3dfea, reflect: 0.95, streak: 0.8, roughness: 0.2 });
   addSnowGround(scene, surf);
   if (surf.surface.sarg) addSarg(scene, surf);
   if (surf.surface.cornerFlags) addCornerFlags(scene, surf);
@@ -234,5 +232,5 @@ export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
   const far = forestBand(0, L, 0, W, 70, 170, 520, 6, clear).map(([x, z, s]) => [x, z, s * 1.25] as [number, number, number]);
   addTrees(scene, [...near, ...far], 9);
 
-  return { mirror, dispose: disposeSky };
+  return { ...ice, dispose: disposeSky };
 }

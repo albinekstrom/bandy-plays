@@ -58,11 +58,11 @@ function standGeo(L: number, rows: number, front: number, dir: 1 | -1, seat: num
 export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2, SX1 = L - SX_END;
   const sun = sunDir(72, 19);
-  const disposeSky = addSky(scene, sun, surf);
+  const disposeSky = addSky(scene, renderer, sun, surf);
   scene.fog = new THREE.Fog(0xdce8f2, 160, 600);
 
   /* ---------- ice, sarg, flags, boards ---------- */
-  const mirror = addIce(scene, renderer, -B, L + B, -B, W + B, { mirrorColor: 0x8f9daa, iceColor: 0xe9f0f5, opacity: 0.76, roughness: 0.14 });
+  const ice = addIce(scene, renderer, -B, L + B, -B, W + B, { color: 0xe6eef5, reflect: 0.88, roughness: 0.26 });
   if (surf.surface.sarg) addSarg(scene, surf);
   if (surf.surface.cornerFlags) addCornerFlags(scene, surf);
   const frame = new THREE.MeshStandardMaterial({ color: 0xeef1f3, roughness: 0.5 });
@@ -225,5 +225,5 @@ export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, su
   /* ---------- trees beyond the stadium ---------- */
   addTrees(scene, forestBand(0, L, 0, W, 48, 170, 480, 8), 13);
 
-  return { mirror, dispose: disposeSky };
+  return { ...ice, dispose: disposeSky };
 }
