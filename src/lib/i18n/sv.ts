@@ -657,11 +657,12 @@ export const sv = {
     title: "Prova Lovtac",
     lead: "Spela upp, rita om och kör quiz. Inget sparas hos oss och du behöver inget konto.",
     tipsAria: "Så kommer du igång",
-    tip1: "Öppna ett spel och tryck **Spela steg**.",
+    tip1: "Öppna spelet och tryck **Spela steg**.",
     tip2: "Byt till **Redigera** och dra en ny åkning från en spelare.",
     tip2Phone: "Rita egna spel på **dator eller surfplatta**. I mobilen kan du spela upp dem.",
     tip3: "Passar det laget? Skaffa Lovtac, de första 30 dagarna är gratis.",
     get: "Skaffa Lovtac till laget",
+    open: "Öppna spelet",
     login: "Logga in",
     listTitle: "Demospel",
     stripAria: "Kom igång med demon",
@@ -693,7 +694,7 @@ export const sv = {
   },
   /* the board pages (play, edit, presentation, remote, lineup): the redesign's own words */
   board: {
-    back: { mine: "Alla spel", team: "Lagets spel", demo: "Demospel" },
+    back: { mine: "Alla spel", team: "Lagets spel", demo: "Demon" },
     hintPlay: "Tryck på en spelare för att se vad hen ser. Dubbeltryck, eller välj 3D, för att stå i spelarens skor.",
     shareButton: "Dela länk",
     shareIntro: "En länk till spelet som vem som helst kan öppna utan att logga in. De kan titta, köra quiz och se 3D, men inte ändra något. Du kan stänga av länken när du vill.",
