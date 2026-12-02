@@ -12,7 +12,7 @@ export default function LangSwitch() {
   const router = useRouter();
   const [pending, start] = useTransition();
   return (
-    <div className="seg-mini lang" role="group" aria-label={t.lang.label}>
+    <div className="seg lang" role="group" aria-label={t.lang.label}>
       {LOCALES.map(l => (
         <button key={l} type="button" lang={l} aria-pressed={current === l} disabled={pending}
           onClick={() => { if (l !== current) start(async () => { await setLocale(l); router.refresh(); }); }}>

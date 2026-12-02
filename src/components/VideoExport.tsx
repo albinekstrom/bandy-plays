@@ -5,6 +5,7 @@ import type { Piece, Step } from "@/lib/types";
 import { exportVideo, videoDuration, type VideoResult } from "@/lib/video";
 import type { Sport } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
+import Icon from "./Icon";
 
 type Format = "16:9" | "9:16";
 const SPEEDS = [0.5, 1, 1.5, 2];
@@ -165,7 +166,7 @@ export default function VideoExport({ name, pieces, steps, sport, zone, onClose,
             <summary>{t.video.more}</summary>
             <div className="vx-opts">
               <span className="vx-lbl">{t.video.format}</span>
-              <div className="vx-seg" role="group" aria-label={t.video.format}>
+              <div className="seg vx-seg" role="group" aria-label={t.video.format}>
                 {(["16:9", "9:16"] as const).map(f => (
                   <button key={f} type="button" aria-pressed={format === f} onClick={() => setFormat(f)}>
                     {f === "16:9" ? t.video.landscape : t.video.portrait}
@@ -173,7 +174,7 @@ export default function VideoExport({ name, pieces, steps, sport, zone, onClose,
                 ))}
               </div>
               <span className="vx-lbl">{t.video.speed}</span>
-              <div className="vx-seg" role="group" aria-label={t.video.speed}>
+              <div className="seg vx-seg" role="group" aria-label={t.video.speed}>
                 {SPEEDS.map(s => (
                   <button key={s} type="button" aria-pressed={speed === s} onClick={() => setSpeed(s)}>
                     {t.editor.speed(s)}
@@ -189,7 +190,7 @@ export default function VideoExport({ name, pieces, steps, sport, zone, onClose,
           </details>
         )}
 
-        <button type="button" className="vx-close" onClick={close} aria-label={t.common.close}>✕</button>
+        <button type="button" className="icon-btn vx-close" onClick={close} aria-label={t.common.close}><Icon name="close" /></button>
       </div>
     </div>
   );

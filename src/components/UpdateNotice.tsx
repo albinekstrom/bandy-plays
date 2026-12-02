@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { flushAll } from "@/lib/unsaved";
 import { useT } from "@/lib/i18n/client";
+import Icon from "./Icon";
 
 const MINE = process.env.BUILD_ID;
 const EVERY = 5 * 60 * 1000;
@@ -44,7 +45,7 @@ export default function UpdateNotice() {
     <div className="update" role="status">
       <span>{failed ? t.update.saveFailed : t.update.newVersion}</span>
       <button type="button" className="update-go" onClick={reload} disabled={busy}>{busy ? t.update.saving : t.update.reload}</button>
-      <button type="button" className="update-x" aria-label={t.common.close} onClick={() => setHidden(true)}>×</button>
+      <button type="button" className="icon-btn" aria-label={t.common.close} onClick={() => setHidden(true)}><Icon name="close" /></button>
     </div>
   );
 }
