@@ -1,10 +1,24 @@
 import { NextResponse, type NextRequest } from "next/server";
-import { COOKIE, tokenOk } from "@/lib/session";
+import { COOKIE, COOKIE_OPTIONS, renewedToken, tokenOk } from "@/lib/session";
 
 /* A quick first gate: only the cookie's signature and expiry, no database. Whether the
    session is still valid (version, account exists) is checked by currentUser() in every
    page, route handler and server action that touches data. */
 export async function proxy(req: NextRequest) {
+  return keepSignedIn(req, await gate(req));
+}
+
+/* Rolling sign-in: a valid session cookie older than a day is re-issued for another year on
+   the way out. Not for the super-admin: his 2FA mark (bp_2fa) is an HMAC over the exact
+   cookie, so he keeps the cookie he logged in with. */
+async function keepSignedIn(req: NextRequest, res: NextResponse) {
+  if (res.status !== 200 || req.cookies.has("bp_2fa") /* VERIFIED_COOKIE, lib/twofactor.ts (server-only) */) return res;
+  const fresh = await renewedToken(req.cookies.get(COOKIE)?.value);
+  if (fresh) res.cookies.set(COOKIE, fresh, COOKIE_OPTIONS);
+  return res;
+}
+
+async function gate(req: NextRequest) {
   const path = req.nextUrl.pathname;
   // "/" exactly: the start page for a visitor, the playbook for a signed-in account. The
   // page decides with currentUser() and reads no team data for a visitor (app/page.tsx).
