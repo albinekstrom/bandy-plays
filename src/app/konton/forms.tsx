@@ -2,7 +2,7 @@
 import { useActionState, useState } from "react";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { changePassword, removeUser, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
+import { changePassword, removeAccount, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
 
 const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
@@ -88,22 +88,25 @@ function TwoFactorOff({ left, onOff }: { left: number; onOff: (msg: string) => v
   );
 }
 
-/* Admin: remove an old player account (second click confirms). */
-export function RemovePlayer({ name }: { name: string }) {
+/* Remove an account (second click confirms): another trainer or an old player account
+   (admins), or your own (`mine`). The server checks who may, and never removes the last trainer. */
+export function RemoveAccount({ name, mine = false }: { name: string; mine?: boolean }) {
   const t = useT();
-  const [removed, removeAction, removing] = useActionState(removeUser, null);
+  const [removed, removeAction, removing] = useActionState(removeAccount, null);
   const [armed, setArmed] = useState(false);
   const shown = name.toUpperCase();
+  if (removed?.ok) return <p className="msg ok" role="status">{removed.msg}</p>;
   return (
     <form action={removeAction} className="acc-rm">
       <input type="hidden" name="name" value={name} />
       {armed
         ? <span className="code-row">
-            <button className="btn danger sm" type="submit" disabled={removing}>{t.accounts.confirmRemove(shown)}</button>
+            <button className="btn danger sm" type="submit" disabled={removing}>{mine ? t.accounts.confirmRemoveMine : t.accounts.confirmRemove(shown)}</button>
             <button className="btn ghost sm" type="button" onClick={() => setArmed(false)}>{t.common.cancel}</button>
           </span>
-        : <button className="btn ghost sm" type="button" onClick={() => setArmed(true)}>{t.accounts.removeAccount}</button>}
-      {removed && <p className={"msg" + (removed.ok ? " ok" : "")} role="status">{removed.msg}</p>}
+        : <button className="btn ghost sm danger" type="button" onClick={() => setArmed(true)}
+            aria-label={mine ? undefined : `${t.accounts.removeAccount} ${shown}`}>{mine ? t.accounts.removeMine : t.accounts.removeAccount}</button>}
+      {removed && <p className="msg" role="status">{removed.msg}</p>}
     </form>
   );
 }

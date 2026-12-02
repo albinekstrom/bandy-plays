@@ -37,6 +37,8 @@ interface CommentStore {
   remove(id: string): Promise<void>;
   /** When the play is removed. */
   removeForPlay(playId: string): Promise<void>;
+  /** How many comments each play has (plays without comments are left out). */
+  counts(): Promise<Record<string, number>>;
 }
 
 const FILE = join(process.cwd(), ".data", "comments.json");
@@ -59,6 +61,11 @@ const fileStore: CommentStore = {
   },
   async removeForPlay(playId) {
     return locked(FILE, async () => { await writeJson(FILE, (await readAll()).filter(c => c.playId !== playId)); });
+  },
+  async counts() {
+    const n: Record<string, number> = {};
+    for (const c of await readAll()) n[c.playId] = (n[c.playId] ?? 0) + 1;
+    return n;
   },
 };
 
@@ -116,6 +123,11 @@ function neonStore(url: string): CommentStore {
       if (!isUuid(playId)) return;
       await init();
       await sql`DELETE FROM comments WHERE play_id = ${playId}`;
+    },
+    async counts() {
+      await init();
+      const rows = (await sql`SELECT play_id, count(*)::int AS n FROM comments GROUP BY play_id`) as { play_id: string; n: number }[];
+      return Object.fromEntries(rows.map(r => [r.play_id, Number(r.n)]));
     },
   };
 }
