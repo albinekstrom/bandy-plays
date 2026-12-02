@@ -1,0 +1,56 @@
+import { test, before } from "node:test";
+import assert from "node:assert/strict";
+
+process.env.AUTH_SECRET = "test-secret-test-secret-test-secret-123";
+let proxy: typeof import("../src/proxy").proxy;
+let config: typeof import("../src/proxy").config;
+let NextRequest: typeof import("next/server").NextRequest;
+let makeToken: typeof import("../src/lib/session").makeToken;
+let COOKIE: string;
+before(async () => {
+  ({ proxy, config } = await import("../src/proxy"));
+  ({ NextRequest } = await import("next/server"));
+  ({ makeToken, COOKIE } = await import("../src/lib/session"));
+});
+
+const req = (path: string, cookie?: string) =>
+  new NextRequest(new URL(path, "https://lovtac.se"), cookie ? { headers: { cookie: `${COOKIE}=${cookie}` } } : undefined);
+/** "next": let through; "login": sent to the login; 401: the API's answer. */
+async function outcome(path: string, cookie?: string) {
+  const r = await proxy(req(path, cookie));
+  if (r.status === 401) return 401;
+  const to = r.headers.get("location");
+  if (to) return new URL(to).pathname === "/login" ? "login" : to;
+  assert.equal(r.headers.get("x-middleware-next"), "1", path);
+  return "next";
+}
+/* Next compiles the matcher like a path regex; this one is a plain regex already. */
+const matched = (path: string) => config.matcher.some(m => new RegExp(`^${m}$`).test(path));
+
+test("the start page is open to visitors (the page itself shows them the landing page)", async () => {
+  assert.ok(matched("/"));
+  assert.equal(await outcome("/"), "next");
+  assert.equal(await outcome("/", await makeToken("daniel", 0)), "next");
+});
+
+test("only / itself is open: every other app page still needs a session", async () => {
+  for (const path of ["/konton", "/uppstallning", "/spel/abc", "/presentera/abc", "/fjarr", "/admin", "/index"]) {
+    assert.ok(matched(path), path);
+    assert.equal(await outcome(path), "login", path);
+    assert.equal(await outcome(path, "junk"), "login", path);
+    assert.equal(await outcome(path, await makeToken("daniel", 0)), "next", path);
+  }
+  assert.equal(await outcome("/api/plays"), 401);
+  assert.equal(await outcome("/api/plays/abc/comments"), 401);
+});
+
+test("the demo stays open; token pages, legal pages and /media skip the proxy", async () => {
+  assert.equal(await outcome("/demo"), "next");
+  assert.equal(await outcome("/demo/skaffa"), "next");
+  assert.equal(await outcome("/demox"), "login");
+  for (const path of ["/login", "/login/kod", "/dela/abc", "/lag/abc", "/inbjudan/abc", "/integritet", "/villkor", "/media/ice.svg", "/_next/static/x.js"]) {
+    assert.ok(!matched(path), path);
+  }
+  // a folder named like an open one is not open
+  assert.ok(matched("/mediax"));
+});
