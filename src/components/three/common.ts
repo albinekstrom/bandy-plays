@@ -6,10 +6,15 @@ import { Reflector } from "three/addons/objects/Reflector.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Sport } from "@/lib/sports";
 
+/** The words on the scoreboards, in the viewer's language. */
+export interface BoardWords { home: string; away: string; half: (n: number) => string }
+
 export interface Env {
   mirror: Reflector;
   /** Turn the ice's mirror picture on or off (off from straight above). */
   reflect: (on: boolean) => void;
+  /** The canvas changed size (window, rotation): fit the mirror picture to it. */
+  resize: () => void;
   dispose?: () => void;
 }
 
@@ -151,11 +156,13 @@ export const isLite = (renderer: THREE.WebGLRenderer) => !renderer.shadowMap.ena
 
 export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: number, x1: number, z0: number, z1: number,
   { color = 0xf4f8fb, reflect = 0.8, streak = 1, roughness = 0.32, tile = 9 } = {}) {
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
   const k = isLite(renderer) ? 0.34 : 0.5; // the mirror is smeared anyway, so it can be small
+  const size = new THREE.Vector2();
+  const fit = () => renderer.getDrawingBufferSize(size).set(Math.max(192, Math.round(size.x * k)), Math.max(192, Math.round(size.y * k)));
+  fit();
   const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
   const mirror = new Reflector(geo, {
-    textureWidth: Math.max(192, Math.round(size.x * k)), textureHeight: Math.max(192, Math.round(size.y * k)), multisample: 0,
+    textureWidth: size.x, textureHeight: size.y, multisample: 0,
   });
   // the Reflector itself draws nothing: it only keeps its picture fresh for the sheet below
   const own = mirror.material as THREE.ShaderMaterial;
@@ -206,14 +213,19 @@ export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: nu
   ice.position.set((x0 + x1) / 2, 0.002, (z0 + z1) / 2);
   ice.receiveShadow = true;
   scene.add(ice);
-  return { mirror, reflect: (yes: boolean) => { mirror.visible = yes; on.value = yes ? 1 : 0; } };
+  return {
+    mirror,
+    reflect: (yes: boolean) => { mirror.visible = yes; on.value = yes ? 1 : 0; },
+    resize: () => { fit(); target.setSize(size.x, size.y); }, // no-op when the size is the same
+  };
 }
 
 /* ---------- light with shadows: the sun, or the hall's lamps as one light from above ---------- */
 /** A directional light from `dir` (towards the light). Where shadow maps are on, the players'
-    shadows fall on the ice; the map is fitted to the surface so no texel is wasted. */
+    shadows fall on the ice; the map is fitted to the surface so no texel is wasted.
+    `soft` blurs the edge, `depth` is how dark the shadow gets. */
 export function addKeyLight(scene: THREE.Scene, renderer: THREE.WebGLRenderer, dir: THREE.Vector3, { length: L, width: W }: Surface,
-  color: THREE.ColorRepresentation, intensity: number, soft = 2) {
+  color: THREE.ColorRepresentation, intensity: number, { soft = 1.5, depth = 1 } = {}) {
   const light = new THREE.DirectionalLight(color, intensity);
   const mid = v3(L / 2, 0, W / 2);
   light.position.copy(dir).normalize().multiplyScalar(160).add(mid);
@@ -230,7 +242,8 @@ export function addKeyLight(scene: THREE.Scene, renderer: THREE.WebGLRenderer, d
     cam.near = Math.max(1, -box.max.z - 5); cam.far = -box.min.z + 5;
     cam.updateProjectionMatrix();
     light.shadow.mapSize.set(2048, 2048);
-    light.shadow.radius = soft;
+    light.shadow.radius = soft;       // in texels of the map (about 5 cm each); needs PCFShadowMap
+    light.shadow.intensity = depth;   // below 1: other lamps fill the shadow in
     light.shadow.bias = -0.0004;
     light.shadow.normalBias = 0.02;
   }
@@ -245,7 +258,8 @@ export function addSarg(scene: THREE.Scene, { length: L, width: W }: Surface) {
   let b = 0, f = 0;
   for (const [z, tilt] of [[-0.16, 0.12], [W + 0.16, -0.12]]) {
     for (let i = 0; i < n; i++) board.setMatrixAt(b++, at((i + 0.5) * len, 0.085, z, 0, tilt));
-    for (let i = 0; i <= n; i++) foot.setMatrixAt(f++, at(i * len, 0.015, z + tilt));
+    const out = z < 0 ? -1 : 1; // the feet reach away from the ice, behind the board
+    for (let i = 0; i <= n; i++) foot.setMatrixAt(f++, at(i * len, 0.015, z + out * 0.12));
   }
   board.castShadow = true;
   scene.add(board, foot);
@@ -326,10 +340,10 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun: T
     // thin high cloud: long faint streaks, thicker towards the horizon
     const r = rng(17);
     for (let i = 0; i < 70; i++) {
-      const x = r() * Wd, y = H * (0.2 + 0.27 * Math.sqrt(r())), w = 120 + r() * 380, h = 5 + r() * 16, a = 0.04 + r() * 0.1;
+      const x = r() * Wd, y = H * (0.2 + 0.27 * Math.sqrt(r())), w = 120 + r() * 380, h = 5 + r() * 16, a = 0.04 + r() * 0.1, turn = (r() - 0.5) * 0.08;
       for (const dx of [-Wd, 0, Wd]) {
         g.save();
-        g.translate(x + dx, y); g.rotate((r() - 0.5) * 0.08); g.scale(w / h, 1);
+        g.translate(x + dx, y); g.rotate(turn); g.scale(w / h, 1);
         const c = g.createRadialGradient(0, 0, 0, 0, 0, h);
         c.addColorStop(0, `rgba(255,255,255,${a})`); c.addColorStop(1, "rgba(255,255,255,0)");
         g.fillStyle = c; g.fillRect(-h, -h, h * 2, h * 2);
@@ -354,7 +368,7 @@ export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun: T
   scene.background = tex;
 
   // low winter sun: warm and strong, with the blue of the sky filling the shadows
-  addKeyLight(scene, renderer, sun, surf, 0xffe9c8, 4.2, 1.5);
+  addKeyLight(scene, renderer, sun, surf, 0xffe9c8, 4.2, { soft: 1.3 });
   scene.add(new THREE.HemisphereLight(0xb4d0f7, 0xe9f0f6, 2.0));
   return () => tex.dispose();
 }

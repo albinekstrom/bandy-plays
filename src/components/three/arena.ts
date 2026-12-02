@@ -6,7 +6,7 @@
 import * as THREE from "three";
 import {
   addBoardRing, addCornerFlags, addIce, addSarg, addSky, addSnowGround, addTrees, at, Beams, canvasTex, forestBand, merge, paint, type Surface,
-  rng, sunDir, v3, type Env, clubWord, fitText,
+  rng, sunDir, v3, type BoardWords, type Env, clubWord, fitText,
 } from "./common";
 
 const B = 5;                       // boards this far outside the lines
@@ -55,7 +55,7 @@ function standGeo(L: number, rows: number, front: number, dir: 1 | -1, seat: num
   return { geo: merge(parts), back };
 }
 
-export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
+export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null, words: BoardWords): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2, SX1 = L - SX_END;
   const sun = sunDir(72, 19);
   const disposeSky = addSky(scene, renderer, sun, surf);
@@ -170,11 +170,11 @@ export function buildArena(scene: THREE.Scene, renderer: THREE.WebGLRenderer, su
       g.fillStyle = "#FFC20E"; g.font = "bold 44px 'Barlow Condensed', 'Arial Narrow', sans-serif";
       g.textAlign = "center"; g.textBaseline = "middle"; fitText(g, `${clubWord(club) ?? "LOVTAC"}  ·  BANDY`, 384, 30, 44, 740);
       g.fillStyle = "#f4f1ea"; g.font = "bold 48px 'Barlow Condensed', 'Arial Narrow', sans-serif";
-      fitText(g, clubWord(club) ?? "HEMMA", 150, 110, 48, 280); g.font = "bold 48px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("BORTA", 618, 110);
+      fitText(g, clubWord(club) ?? words.home, 150, 110, 48, 280); fitText(g, words.away, 618, 110, 48, 280);
       g.fillStyle = "#FFC20E"; g.font = "bold 120px 'Courier New', monospace";
       g.fillText("3", 150, 210); g.fillText("2", 618, 210);
       g.fillStyle = "#ff5a3c"; g.font = "bold 72px 'Courier New', monospace"; g.fillText("71:05", 384, 190);
-      g.fillStyle = "#f4f1ea"; g.font = "bold 32px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("HALVLEK 2", 384, 256);
+      g.fillStyle = "#f4f1ea"; g.font = "bold 32px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText(words.half(2), 384, 256);
     });
     const dark = new THREE.MeshLambertMaterial({ color: 0x2b3036 });
     const board = new THREE.Mesh(new THREE.BoxGeometry(12, 4.5, 0.5), [dark, dark, dark, dark, new THREE.MeshBasicMaterial({ map: tex }), dark]);

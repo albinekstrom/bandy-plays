@@ -1,14 +1,14 @@
 /* The selectable surroundings for the 3D view, and the per-device choice. */
 import type * as THREE from "three";
-import type { Env, Surface } from "./common";
+import type { BoardWords, Env, Surface } from "./common";
 import { buildHall } from "./hall";
 import { buildOutdoor } from "./outdoor";
 import { buildArena } from "./arena";
 
 export type EnvId = "hall" | "outdoor" | "arena";
 
-/** `club`: the team's name for the boards and scoreboard (null: neutral words). */
-export const ENVIRONMENTS: { id: EnvId; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface, club: string | null) => Env }[] = [
+/** `club`: the team's name for the boards and scoreboard (null: neutral words); `words`: the scoreboard's own text. */
+export const ENVIRONMENTS: { id: EnvId; build: (scene: THREE.Scene, renderer: THREE.WebGLRenderer, surface: Surface, club: string | null, words: BoardWords) => Env }[] = [
   { id: "hall", build: buildHall },
   { id: "outdoor", build: buildOutdoor },
   { id: "arena", build: buildArena },

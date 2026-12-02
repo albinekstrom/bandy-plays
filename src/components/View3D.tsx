@@ -147,8 +147,14 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
   const onIce = pieces.filter(p => step.pos[p.id]);
   const ours = onIce.filter(p => p.side === "us");
   const theirs = onIce.filter(p => p.side === "them");
-  const nameOf = (p: Piece, i: number) => (p.label ? positionName(t, sport, p.label) : t.editor.opponentNumbered(i + 1));
-  const myName = me ? nameOf(me, Math.max(0, theirs.indexOf(me))) : "";
+  // one number per player, in the order they stand in the play: on his back and in an opponent's name
+  const numbers = useMemo(() => {
+    const next = { us: 0, them: 0 }, out: Record<string, number> = {};
+    for (const p of pieces) out[p.id] = ++next[p.side];
+    return out;
+  }, [pieces]);
+  const nameOf = (p: Piece) => (p.label ? positionName(t, sport, p.label) : t.editor.opponentNumbered(numbers[p.id]));
+  const myName = me ? nameOf(me) : "";
 
   // shared with the render loop, which outlives renders
   const poseRef = useRef<Pose>(stillPose(step));
@@ -169,20 +175,19 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     renderer.setPixelRatio(Math.min(devicePixelRatio, lite ? 1.5 : 1.75));
     renderer.toneMapping = THREE.NeutralToneMapping; // keeps the kits' colours and the white of the ice
     renderer.shadowMap.enabled = !lite;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap; // the one that honours each light's shadow.radius
     renderer.shadowMap.autoUpdate = false; // only when somebody has moved (apply)
     renderer.setSize(host.clientWidth, host.clientHeight, false);
     host.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const L = sport.length, W = sport.width, MIDY = W / 2;
-    const env = (ENVIRONMENTS.find(e => e.id === envId) ?? ENVIRONMENTS[0]).build(scene, renderer, sport, club);
+    const env = (ENVIRONMENTS.find(e => e.id === envId) ?? ENVIRONMENTS[0]).build(scene, renderer, sport, club, t.view3d.board);
     const SPOTS = spots(L, W), spot = SPOTS[envId] ?? SPOTS.hall;
     buildRink(scene, sport);
 
     /* ---------- players and ball: built once, moved every frame ---------- */
-    const shirt = { us: 0, them: 0 }; // numbers on the backs: in the order they stand in the play
     const players: Player[] = pieces.map((pc, i) => {
-      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false, number: ++shirt[pc.side] });
+      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false, number: numbers[pc.id] });
       scene.add(sk.root);
       return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });
@@ -281,6 +286,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     const lens = () => {
       w = host.clientWidth || 1; h = host.clientHeight || 1;
       renderer.setSize(w, h, false);
+      env.resize();
       const aspect = w / h, mode = camRef.current;
       // eyes: ~95° wide where the screen allows it, never taller than 75°; cameras: ~70° / 60°
       const [hor, cap] = mode === "eyes" ? [95, 75] : [70, 60];
@@ -493,6 +499,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       clearInterval(hudTimer);
       ro.disconnect();
       sceneRef.current = null;
+      delete (window as unknown as Record<string, unknown>).__lovtac3d;
       el.removeEventListener("pointerdown", down);
       el.removeEventListener("pointermove", move);
       el.removeEventListener("pointerup", up);
@@ -508,7 +515,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       renderer.dispose();
       el.remove();
     };
-  }, [pieces, envId, sport, t, club]); // not viewer: switching perspective updates the scene in place (below)
+  }, [pieces, envId, sport, t, club, numbers]); // not viewer: switching perspective updates the scene in place (below)
 
   useEffect(() => {
     if (viewerRef.current !== viewer) sceneRef.current?.setViewer(viewer);
@@ -585,11 +592,11 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
               <span>{t.view3d.switchView}</span>
               <select value={viewer} onChange={e => onViewer(e.target.value)}>
                 <optgroup label={t.view3d.ourTeam}>
-                  {ours.map((p, i) => <option key={p.id} value={p.id}>{p.label ? `${positionCode(t, sport, p.label)} · ${nameOf(p, i)}` : nameOf(p, i)}</option>)}
+                  {ours.map(p => <option key={p.id} value={p.id}>{p.label ? `${positionCode(t, sport, p.label)} · ${nameOf(p)}` : nameOf(p)}</option>)}
                 </optgroup>
                 {theirs.length > 0 && (
                   <optgroup label={t.view3d.opponents}>
-                    {theirs.map((p, i) => <option key={p.id} value={p.id}>{nameOf(p, i)}</option>)}
+                    {theirs.map(p => <option key={p.id} value={p.id}>{nameOf(p)}</option>)}
                   </optgroup>
                 )}
               </select>

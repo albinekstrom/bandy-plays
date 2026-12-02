@@ -544,6 +544,7 @@ export const sv = {
       outdoor: { label: "Utomhus", name: "Utomhusplan" },
       arena: { label: "Arena", name: "Arena" },
     },
+    board: { home: "HEMMA", away: "BORTA", half: (n: number) => `HALVLEK ${n}` },
     dialog: (name: string) => `3D-vy från ${name}`,
     kicker: (k: number, n: number) => `Steg ${k}/${n}`,
     sees: "Ser som",

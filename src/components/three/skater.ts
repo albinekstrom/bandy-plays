@@ -59,8 +59,7 @@ const TRUNK_Y0 = -0.06, TRUNK_H = 0.74;
 const trunkGeo = () => {
   const pts = TRUNK_R.map((r, j) => new THREE.Vector2(r, TRUNK_Y0 + (TRUNK_H * j) / (TRUNK_R.length - 1)));
   const g = new THREE.LatheGeometry(pts, 20);
-  g.scale(0.74, 1, 1.2); // deeper than a board, wider at the shoulders than deep
-  g.computeVertexNormals();
+  g.scale(0.74, 1, 1.2); // wider at the shoulders than deep (the normals follow, so the seam at the side stays smooth)
   return g;
 };
 
@@ -168,7 +167,8 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
   root.add(stickBlade);
 
   root.traverse(o => { o.castShadow = true; });
-  root.scale.setScalar(0.96 + 0.08 * ((opts.phase * 7.3) % 1)); // not everybody is the same height
+  const SIZE = 0.96 + 0.08 * ((opts.phase * 7.3) % 1); // not everybody is the same height
+  root.scale.setScalar(SIZE);
 
   // the soft shadow straight under him
   const shadow = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 1.15), new THREE.MeshBasicMaterial({ map: blobTex(), transparent: true, depthWrite: false }));
@@ -210,7 +210,8 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
 
     // club: blade on the ice ahead (at the ball for the ball carrier), swaying a little
     const sweep = holder ? 0.18 * Math.sin(ph * 2) : 0.05 * Math.sin(ph);
-    heel.set(holder ? 0.95 : 0.75, 0.03, 0.12 + sweep);
+    // the club's reach is in metres on the ice whatever his size, so the blade meets the ball
+    heel.set(holder ? 0.95 : 0.75, 0.03, 0.12 + sweep).divideScalar(SIZE);
     top.set(0.28, hipY + 0.28, -0.12);
     low.copy(top).lerp(heel, 0.42);
     grip.copy(top).sub(heel).normalize().multiplyScalar(0.08).add(top);

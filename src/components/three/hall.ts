@@ -4,7 +4,7 @@
    z across it (the 2D y), y up. Built from code: no photos or downloaded models. */
 import * as THREE from "three";
 import { netTex } from "./rink";
-import { addBoardRing, addCornerFlags, addIce, addKeyLight, addSarg, Beams, boardTexts, canvasTex, clubWord, fitText, type Env, type Surface, v3 } from "./common";
+import { addBoardRing, addCornerFlags, addIce, addKeyLight, addSarg, Beams, boardTexts, canvasTex, clubWord, fitText, type BoardWords, type Env, type Surface, v3 } from "./common";
 
 const WALL = 8, PEAK = 17;            // eaves and ridge height
 
@@ -17,7 +17,7 @@ const corrugated = (repeat: [number, number], base = 198, depth = 9) => canvasTe
   }
 }, repeat);
 
-export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
+export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null, words: BoardWords): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const X0 = -14, X1 = L + 14;          // hall ends
   const Z0 = -13, Z1 = W + 17;          // hall sides (stands on the far side)
@@ -143,7 +143,7 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
       g.fillStyle = "#0d1116"; g.fillRect(0, 0, 512, 160);
       g.textAlign = "center"; g.textBaseline = "middle";
       g.fillStyle = "#f4f1ea";
-      fitText(g, clubWord(club) ?? "HEMMA", 100, 36, 34, 180); g.font = "bold 34px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("BORTA", 412, 36);
+      fitText(g, clubWord(club) ?? words.home, 100, 36, 34, 180); fitText(g, words.away, 412, 36, 34, 180);
       g.fillStyle = "#FFC20E"; g.font = "bold 84px 'Courier New', monospace";
       g.fillText("1", 100, 104); g.fillText("1", 412, 104);
       g.fillStyle = "#ff5a3c"; g.font = "bold 58px 'Courier New', monospace"; g.fillText("38:47", 256, 86);
@@ -160,7 +160,8 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
   scene.background = new THREE.Color(0x8f98a1);
   scene.fog = new THREE.Fog(0xa9b3bd, 110, 420);
   scene.add(new THREE.HemisphereLight(0xf4f7fa, 0xbfcbd6, 1.0)); // the ice throws light back up
-  addKeyLight(scene, renderer, v3(0.3, 1, 0.38), surf, 0xfffaf2, 2.8, 3.5);
+  // rows of lamps: a wide, soft-edged shadow that never goes fully dark
+  addKeyLight(scene, renderer, v3(0.3, 1, 0.38), surf, 0xfffaf2, 2.8, { soft: 3.5, depth: 0.65 });
   scene.add(new THREE.AmbientLight(0xffffff, 0.2));
 
   return ice;
