@@ -2,7 +2,8 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { startSession, endSession } from "@/lib/auth";
-import { usersReady, verifyLogin, hashPassword, needsRehash, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { after } from "next/server";
+import { usersReady, verifyLogin, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
@@ -10,6 +11,9 @@ import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending, needsSecond
 import { checkSecondFactor, loginNeedsCode } from "@/lib/mfa";
 import { gate, clientKey, accountGuards, ownerGuards, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
+import { requestReset, completeReset } from "@/lib/resets";
+import { resetMail, sendMail } from "@/lib/mail";
+import { siteUrl } from "@/lib/siteUrl";
 
 const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slower
 
@@ -95,6 +99,9 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const bad = passwordProblem(pass, name, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
+  const rawEmail = String(form.get("email") ?? "").trim();
+  const email = rawEmail ? normalEmail(rawEmail) : null;
+  if (rawEmail && !email) return t.errors.emailInvalid;
   const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   const token = String(form.get("token") ?? "");
@@ -102,14 +109,51 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
   await g.passed([]);
   let version: number | null;
+  const u = await usersReady();
   try {
-    version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
+    version = await u.add(name, await hashPassword(pass), "admin", email);
   } catch (e) {
     await invites().release(taken).catch(() => {}); // a failed save must not use up the link
     throw e;
   }
-  if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
+  if (version == null) {
+    await invites().release(taken);
+    // the name or the address is taken (add refuses both)
+    return email && !(await u.account(name)) ? t.errors.emailTaken : t.errors.nameTaken;
+  }
   await startSession(name, version);
+  redirect("/");
+}
+
+/* "Glömt lösenordet?" (/login/glomt): always the same answer after about the same time,
+   whether or not the account or address exists (resets.ts). The mail goes out after the
+   response, so its time doesn't show either. */
+const RESET_ANSWER_MS = 1200;
+export type ForgotResult = { ok: boolean; msg: string } | null;
+export async function forgotPassword(_prev: ForgotResult, form: FormData): Promise<ForgotResult> {
+  const started = Date.now();
+  const t = await getT();
+  const r = await requestReset(String(form.get("who") ?? ""), await clientKey(), async (to, token) => {
+    const mail = resetMail(t, to.email, to.name, await siteUrl(`/login/aterstall/${token}`));
+    after(() => sendMail(mail));
+  });
+  await new Promise(res => setTimeout(res, Math.max(0, started + RESET_ANSWER_MS - Date.now())));
+  return r === "limited" ? { ok: false, msg: t.errors.tooMany } : { ok: true, msg: t.auth.forgotSent };
+}
+
+/* The link from the mail (/login/aterstall/<token>): a new password, and his code if his own
+   two-factor is on. Every session ends; then this browser is signed in as at login: the
+   super-admin still gives the env secret's code first (/login/kod). */
+export async function resetPassword(_prev: string | null, form: FormData): Promise<string | null> {
+  const t = await getT();
+  const f = (k: string) => String(form.get(k) ?? "");
+  const r = await completeReset({ token: f("token"), pass: f("pass"), pass2: f("pass2"), code: f("code") }, await clientKey(), t);
+  if (!r.ok) return r.msg;
+  if (r.codeStep) {
+    (await cookies()).set(PENDING_COOKIE, makePending(r.name, r.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
+    redirect("/login/kod");
+  }
+  await startSession(r.name, r.version);
   redirect("/");
 }
 

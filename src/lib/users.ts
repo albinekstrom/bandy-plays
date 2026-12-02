@@ -104,6 +104,16 @@ const fits = (u: { role?: Role; ver?: number }, e?: Expect) =>
 // serialises role changes and removals in Postgres, so two of them can't each see "2 admins"
 const ADMIN_LOCK = 7_331_001;
 
+export const MAX_EMAIL = 254;
+const EMAIL_RE = /^[^\s@<>",;]+@[^\s@<>",;.]+(\.[^\s@<>",;.]+)*\.[^\s@<>",;.]{2,}$/;
+/** An e-mail address as stored: trimmed and in small letters, or null if `raw` isn't one. */
+export function normalEmail(raw: string): string | null {
+  const e = raw.trim().toLowerCase();
+  return e.length <= MAX_EMAIL && EMAIL_RE.test(e) ? e : null;
+}
+/** Outcome of setting an e-mail address. */
+export type EmailSet = { ok: true } | { ok: false; why: "missing" | "changed" | "taken" };
+
 /** A trainer's own two-factor state (see mfa.ts). `secret` is sealed (encrypted); while
     `on` is false it is a setup that waits for its first code. `step`: the last accepted
     time step. `backups`: how many unused backup codes are left. */
@@ -119,8 +129,16 @@ export interface UserStore {
   account(name: string): Promise<{ role: Role; version: number } | null>;
   /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
   setRole(name: string, role: Role): Promise<Guarded>;
-  /** The new account's session version, or null if the name is taken. */
-  add(name: string, hash: string, role: Role): Promise<number | null>;
+  /** The new account's session version, or null if the name (or the e-mail) is taken.
+      `email` must come from normalEmail(). */
+  add(name: string, hash: string, role: Role, email?: string | null): Promise<number | null>;
+  /** The account's e-mail address (for a password reset), or null. */
+  email(name: string): Promise<string | null>;
+  /** The account (not the team account) that has this e-mail address (from normalEmail()). */
+  nameByEmail(email: string): Promise<string | null>;
+  /** Set (or with null remove) the e-mail address; only if `expect` still fits. Never for
+      the team account. "taken": another account has it. Sessions are not ended. */
+  setEmail(name: string, email: string | null, expect: Expect): Promise<EmailSet>;
   /** New password; also ends all sessions. Refused ("changed") if `expect` no longer fits. */
   setHash(name: string, hash: string, expect?: Expect): Promise<Guarded>;
   /** The same password at a higher cost: replaces the hash only while it is still `old`,
@@ -173,7 +191,7 @@ function idList(json: string | undefined): string[] {
 
 const FILE = join(process.cwd(), ".data", "users.json");
 const SETTINGS = join(process.cwd(), ".data", "settings.json");
-type Rec = { name: string; hash: string; role?: Role; ver?: number; totp?: string; totpOn?: string; totpStep?: number; backup?: string[] };
+type Rec = { name: string; hash: string; role?: Role; ver?: number; email?: string; totp?: string; totpOn?: string; totpStep?: number; backup?: string[] };
 const readAll = () => readJson<Rec[]>(FILE, []);
 const writeAll = (u: Rec[]) => writeJson(FILE, u);
 const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
@@ -195,14 +213,28 @@ const fileStore: UserStore = {
       return { ok: true, version: u.ver };
     });
   },
-  async add(name, hash, role) {
+  async add(name, hash, role, email) {
     return locked(FILE, async () => {
       const all = await readAll();
-      if (all.some(u => u.name === name)) return null;
+      if (all.some(u => u.name === name || (email && u.email === email))) return null;
       const ver = firstVersion();
-      all.push({ name, hash, role, ver });
+      all.push({ name, hash, role, ver, ...(email ? { email } : {}) });
       await writeAll(all);
       return ver;
+    });
+  },
+  async email(name) { return (await readAll()).find(x => x.name === name)?.email ?? null; },
+  async nameByEmail(email) { return (await readAll()).find(x => x.email === email && x.role !== "team")?.name ?? null; },
+  async setEmail(name, email, expect) {
+    return locked(FILE, async (): Promise<EmailSet> => {
+      const all = await readAll();
+      const u = all.find(x => x.name === name);
+      if (!u) return { ok: false, why: "missing" };
+      if (!fits(u, expect) || u.role === "team") return { ok: false, why: "changed" };
+      if (email && all.some(x => x.email === email && x.name !== name)) return { ok: false, why: "taken" };
+      if (email) u.email = email; else delete u.email;
+      await writeAll(all);
+      return { ok: true };
     });
   },
   async setHash(name, hash, expect) {
@@ -370,6 +402,9 @@ function neonStore(url: string): UserStore {
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at timestamptz`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_step integer`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_backup text[]`;
+    // optional, for a password reset (resets.ts): normalEmail(), one account per address
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email text`;
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email) WHERE email IS NOT NULL`;
     await sql`CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL)`;
   })().catch(e => { ready = null; throw e; }));
   return {
@@ -400,9 +435,32 @@ function neonStore(url: string): UserStore {
       if (!a) return { ok: false, why: "missing" };
       return a.role === role ? { ok: true, version: a.version } : { ok: false, why: "last-admin" };
     },
-    async add(name, hash, role) {
+    async add(name, hash, role, email) {
       await init();
-      return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
+      // no conflict target: a taken name or a taken e-mail (unique index) both give no row
+      return ((await sql`INSERT INTO users (name, hash, role, session_version, email) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}, ${email ?? null}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
+    },
+    async email(name) {
+      await init();
+      return ((await sql`SELECT email FROM users WHERE name = ${name}`) as { email: string | null }[])[0]?.email ?? null;
+    },
+    async nameByEmail(email) {
+      await init();
+      return ((await sql`SELECT name FROM users WHERE email = ${email} AND role <> 'team'`) as { name: string }[])[0]?.name ?? null;
+    },
+    async setEmail(name, email, expect) {
+      await init();
+      try {
+        const rows = (await sql`UPDATE users SET email = ${email}
+          WHERE name = ${name} AND role <> 'team' AND session_version = ${expect.version}
+            AND (${expect.role ?? null}::text IS NULL OR role = ${expect.role ?? null}::text)
+          RETURNING name`) as unknown[];
+        if (rows.length) return { ok: true };
+      } catch (e) {
+        if ((e as { code?: string }).code === "23505") return { ok: false, why: "taken" }; // unique_violation
+        throw e;
+      }
+      return (await this.account(name)) ? { ok: false, why: "changed" } : { ok: false, why: "missing" };
     },
     async setHash(name, hash, expect) {
       await init();
