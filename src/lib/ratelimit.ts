@@ -10,10 +10,15 @@
    - STRICT (one account's secret): remembered a day, locks up to 4 h. A guesser who never
      stops gets `limit` + ~13 tries on the first day and ~6 a day after that, per key.
    - SHORT (the default; shared or burst keys: an IP, comments): 15 min, as before.
+   - CEILING (the per-name ceiling below): remembered a day, but locks at most 15 min.
 
-   Accounts (accountGuards): the lock that a guesser runs into is per name AND IP, so a
-   stranger failing on purpose can't lock the owner out from elsewhere; a much higher
-   ceiling per name (from anywhere) caps guessing spread over many IPs.
+   Accounts (accountGuards): the lock that a guesser runs into is per name AND IP (STRICT),
+   so a stranger failing on purpose can't lock the owner out from elsewhere; a much higher
+   ceiling per name (from anywhere) caps guessing spread over many IPs. The ceiling locks
+   the owner out too, whatever his IP, so its lock is short (CEILING): a distributed guesser
+   gets more tries (300 a day, then ~4 an hour, instead of 100 and then ~6 a day), and in
+   exchange anyone who trips the ceiling on purpose shuts the owner out for at most 15 min
+   after he stops, not 4 h. While such an attack goes on the owner may still be refused.
 
    Count first: every attempt is counted atomically BEFORE the secret is checked (one SQL
    statement per key, or one locked read-modify-write in the file store), so parallel
@@ -32,13 +37,14 @@ const MIN = 60, HOUR = 60 * MIN, DAY = 24 * HOUR;
 export type Policy = { window: number; maxLock: number };
 export const SHORT: Policy = { window: 15 * MIN, maxLock: 15 * MIN };
 export const STRICT: Policy = { window: DAY, maxLock: 4 * HOUR };
+export const CEILING: Policy = { window: DAY, maxLock: 15 * MIN };
 const KEEP = DAY; // the longest window: older records are deleted
 
 export const LIMITS = {
   /** per account name and IP: a person mistyping */
   name: 5,
-  /** per account name from anywhere: only a guesser with many IPs gets near it */
-  nameAll: 100,
+  /** per account name from anywhere: only a guesser with many IPs gets near it (short lock: CEILING) */
+  nameAll: 300,
   /** per IP: a whole team can sit behind one rink wifi */
   ip: 20,
 } as const;
@@ -67,7 +73,7 @@ export function accountGuards(scope: string, name: string, ip: string): { guards
     guards: [
       { key: `${scope}:ip:${ip}`, limit: LIMITS.ip },
       { key: pair, limit: LIMITS.name, ...STRICT },
-      { key: `${scope}:name:${name}`, limit: LIMITS.nameAll, ...STRICT },
+      { key: `${scope}:name:${name}`, limit: LIMITS.nameAll, ...CEILING }, // also hits the owner: short lock
     ],
     forget: [pair],
   };

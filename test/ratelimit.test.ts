@@ -101,6 +101,22 @@ test("account guards: many IPs together hit the per-name ceiling", async () => {
     if (await wrongTry(rl.accountGuards("login", "olof", "ip" + Math.floor(i / 2)).guards)) allowed++;
   }
   assert.equal(allowed, rl.LIMITS.nameAll);
+  // the ceiling also refuses the owner (any IP), but only briefly: a short lock, not STRICT's 4 h
+  const wait = (await rl.gate(rl.accountGuards("login", "olof", "ip-owner").guards)).wait;
+  assert.ok(wait > 0 && wait <= 60, `wait ${wait}`);
+});
+
+test("per-name ceiling: high limit, locks at most 15 min however long it is hammered", () => {
+  const now = 1_000_000;
+  assert.equal(rl.LIMITS.nameAll, 300);
+  assert.equal(rl.CEILING.maxLock, 15 * 60);
+  assert.equal(rl.lockLeft({ fails: 5000, last: now }, rl.LIMITS.nameAll, now, rl.CEILING), 15 * 60);
+  // the count is still kept a day: after the lock, one try and it locks again
+  assert.ok(rl.lockLeft({ fails: 400, last: now - 16 * 60 }, rl.LIMITS.nameAll, now, rl.CEILING) === 0);
+  assert.ok(rl.CEILING.window >= rl.STRICT.window);
+  // the per name+IP pair keeps the escalating STRICT lock
+  const pair = rl.accountGuards("login", "x", "ip").guards.find(g => g.key.includes(":pair:"))!;
+  assert.equal(pair.maxLock, rl.STRICT.maxLock);
 });
 
 test("owner guards (codes, current password): the name is locked strictly", async () => {

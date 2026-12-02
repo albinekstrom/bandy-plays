@@ -5,7 +5,7 @@ import Editor from "@/components/Editor";
 import LegalFooter from "@/components/LegalFooter";
 
 /* A play shared with the team: anyone with the link can watch, nobody can edit. */
-export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: "no-referrer" };
+export const metadata: Metadata = { robots: { index: false, follow: false }, referrer: "same-origin" };
 
 export default async function SharedPlay({ params, searchParams }: PageProps<"/dela/[token]">) {
   const { token } = await params;

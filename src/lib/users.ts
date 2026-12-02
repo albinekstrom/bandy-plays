@@ -14,13 +14,17 @@ export { NAME_RE };
 
 /* Password hashes: "scrypt$<N>$<r>$<p>$<salt>$<hash>" (salt and hash in base64). Hashes
    from before the cost was stored are "scrypt$<salt>$<hash>" at Node's defaults (N=2^14,
-   r=8, p=1): they keep working and are rewritten at today's cost after the next good login
-   (needsRehash + rehash). N=2^17, r=8, p=1 is OWASP's minimum for scrypt (128 MiB). */
-export const SCRYPT = { N: 2 ** 17, r: 8, p: 1 } as const;
+   r=8, p=1). Every hash keeps working at the cost stored with it; one at another cost than
+   today's (the old format, or N=2^17, r=8, p=1 from before) is rewritten at today's cost
+   after the next good login (needsRehash + rehash). N=2^16, r=8, p=2 is OWASP's scrypt
+   option with the same work as N=2^17, p=1 but half the memory (64 MiB per hash). */
+export const SCRYPT = { N: 2 ** 16, r: 8, p: 2 } as const;
 const OLD_SCRYPT = { N: 2 ** 14, r: 8, p: 1 } as const;
 type Cost = { N: number; r: number; p: number };
-// scrypt needs about 128 * N * r bytes; Node refuses anything above maxmem (default 32 MiB)
+// scrypt needs about 128 * r * (N + p + 2) bytes; Node refuses anything above maxmem (default 32 MiB)
 const scryptOpts = ({ N, r, p }: Cost): ScryptOptions => ({ N, r, p, maxmem: 256 * N * r });
+/** CPU work of one hash at this cost: scrypt's time grows with N * r * p. */
+const work = ({ N, r, p }: Cost) => N * r * p;
 
 /** The parts of a stored hash, or null if it isn't one we can check. The cost is bounded,
     so a damaged row can't make a login allocate gigabytes. */
@@ -51,13 +55,29 @@ export async function checkPassword(pw: string, stored: string) {
   const got = await scrypt(pw, h.salt, h.hash.length, scryptOpts(h.cost));
   return timingSafeEqual(got, h.hash);
 }
-/** Made at a lower cost than today's (the old format included): rewrite it after a good login. */
+/** Made at another cost than today's (the old format included): rewrite it after a good login. */
 export function needsRehash(stored: string) {
   const h = parseHash(stored);
-  return !h || h.cost.N < SCRYPT.N || h.cost.r < SCRYPT.r || h.cost.p < SCRYPT.p;
+  return !h || h.cost.N !== SCRYPT.N || h.cost.r !== SCRYPT.r || h.cost.p !== SCRYPT.p;
 }
 /** Checked when the name is unknown, so both cases take about as long (at today's cost). */
 export const DUMMY_HASH = `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${"A".repeat(22)}==$${"A".repeat(86)}==`;
+
+/** A login's password check: against the account's hash, or against DUMMY_HASH when the
+    name is unknown (`stored` null). Every failed check costs at least one hash at today's
+    cost, so the time doesn't tell an unknown name from an account whose hash is cheaper
+    (the old format is 1/8 of today's work): a wrong password on such a hash, or on one we
+    can't read, is followed by a dummy check at today's cost. A right one on a cheaper hash
+    is followed by the rehash at today's cost (login). `check` is for tests. */
+export async function verifyLogin(pw: string, stored: string | null | undefined, check = checkPassword): Promise<boolean> {
+  if (stored == null) { await check(pw, DUMMY_HASH); return false; }
+  const ok = await check(pw, stored);
+  if (!ok) {
+    const h = parseHash(stored);
+    if (!h || !h.hash.length || work(h.cost) < work(SCRYPT)) await check(pw, DUMMY_HASH);
+  }
+  return ok;
+}
 
 export const SEED_NAME = "daniel";
 /** The team's shared account: logged in through the team link, never with a password. */

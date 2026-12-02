@@ -166,12 +166,13 @@ export async function shareWithTeam(_prev: Result, form: FormData): Promise<Resu
   const exists = new Set((await store().list()).map(p => p.id));
   const ids = [...new Set(form.getAll("play").map(String))].filter(id => exists.has(id));
   const u = await usersReady();
-  await u.setTeamPlays(ids);
+  // open the team login first: if that fails, the ticked plays are not saved either
   const wasOpen = !!(await u.teamLink()) && (await u.account(TEAM_NAME))?.role === "team";
   if (!wasOpen) {
     const r = await openTeamLogin();
     if (!r?.ok) return r;
   }
+  await u.setTeamPlays(ids);
   revalidatePath("/");
   return { ok: true, msg: t.share.saved(ids.length) };
 }

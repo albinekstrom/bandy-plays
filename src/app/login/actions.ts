@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { startSession, endSession } from "@/lib/auth";
-import { usersReady, checkPassword, hashPassword, needsRehash, DUMMY_HASH, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { usersReady, verifyLogin, hashPassword, needsRehash, NAME_RE, TEAM_NAME } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
@@ -23,10 +23,10 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
-  const ok = await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
+  const ok = await verifyLogin(pass, cred?.hash); // an unknown name costs as much as an account
   if (!cred || !ok) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
   await g.passed(forget); // the IP and the per-name ceiling keep their failures: one good login must not reset a guessing run
-  // a hash from before today's scrypt cost: the same password at today's cost, nobody logged out
+  // a hash at another scrypt cost than today's: the same password at today's cost, nobody logged out
   if (needsRehash(cred.hash)) await u.rehash(name, cred.hash, await hashPassword(pass)).catch(() => {});
   // two-factor (his own, or the super-admin's): a code first (/login/kod); no session until then
   if (loginNeedsCode(name, cred.twoFactor, superAdminConfig())) {
@@ -84,7 +84,8 @@ export async function joinTeam(_prev: string | null, form: FormData): Promise<st
 
 /* An invite (/inbjudan/<token>): a trainer makes his own account, an admin in the team.
    The invite is taken atomically before the account is made, and given back if the name
-   is taken, so one link makes one account. Rate-limited per IP, the token is a secret. */
+   is taken or the account can't be saved, so one link makes one account. Rate-limited per
+   IP, the token is a secret. */
 export async function acceptInvite(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const name = String(form.get("name") ?? "").trim().toLowerCase();
@@ -100,7 +101,13 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const taken = INVITE_TOKEN_RE.test(token) ? await invites().use(token, name) : null;
   if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
   await g.passed([]);
-  const version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
+  let version: number | null;
+  try {
+    version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
+  } catch (e) {
+    await invites().release(taken).catch(() => {}); // a failed save must not use up the link
+    throw e;
+  }
   if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
   await startSession(name, version);
   redirect("/");
