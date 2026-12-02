@@ -127,7 +127,7 @@ export function comments(): CommentStore {
 
 /** What the browser gets: no account names, but whether this viewer may remove it and
     whether the team login wrote it (`team`; its author is then marked, e.g. "Anna (laget)"). */
-export type CommentView = Omit<Comment, "account" | "playId"> & { canRemove: boolean; team: boolean };
+export type CommentView = Omit<Comment, "account" | "playId"> & { canRemove: boolean; team: boolean; coach?: boolean };
 
 /** Admins remove any comment; a personal account its own. The shared team account removes
     none, since everyone on it is the same user. */
@@ -136,10 +136,11 @@ export function canRemove(c: Comment, me: { name: string; role: string }) {
 }
 
 /** `teamAuthor` marks a name typed on the team login (t.comments.teamAuthor), so it can
-    never pass for a trainer's (whose name is his account's, in capitals). */
-export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string): CommentView => {
+    never pass for a trainer's (whose name is his account's, in capitals). `coaches` are the
+    admin accounts' names: their comments are tagged "Tränare" (`coach`). */
+export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string, coaches?: ReadonlySet<string>): CommentView => {
   const { account: _a, playId: _p, ...rest } = c;
   void _a; void _p;
   const team = c.account === TEAM_NAME;
-  return { ...rest, author: team ? teamAuthor(c.author) : c.author, team, canRemove: canRemove(c, me) };
+  return { ...rest, author: team ? teamAuthor(c.author) : c.author, team, coach: !team && !!coaches?.has(c.account), canRemove: canRemove(c, me) };
 };
