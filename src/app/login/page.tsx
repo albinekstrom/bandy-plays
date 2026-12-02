@@ -22,6 +22,7 @@ export default async function LoginPage() {
         <p className="gate-lead">{t.app.tagline}</p>
       </div>
       <LoginForm />
+      <p className="gate-alt"><Link href="/login/glomt">{t.auth.forgot}</Link></p>
       <p className="gate-new"><span>{t.auth.newHere}</span><Link className="gate-go" href="/demo">{t.auth.tryDemo}<Icon name="right" size={18} /></Link></p>
     </Gate>
   );

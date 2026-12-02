@@ -4,7 +4,8 @@ import { redirect } from "next/navigation";
 import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
-import { usersReady, hashPassword, checkPassword, TEAM_NAME, MAX_TEAM_NAME } from "@/lib/users";
+import { usersReady, hashPassword, checkPassword, normalEmail, TEAM_NAME, MAX_TEAM_NAME } from "@/lib/users";
+import { resets } from "@/lib/resets";
 import { store } from "@/lib/store";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
@@ -64,6 +65,25 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   return { ok: true, msg: t.accounts.changed };
 }
 
+/* My e-mail address (optional, only for a password reset): set, change or (empty) remove,
+   with my current password. Never on the team account. Older reset links stop working. */
+export async function setEmail(_prev: Result, form: FormData): Promise<Result> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me) return notLoggedIn(t);
+  if (me.role === "team") return { ok: false, msg: t.errors.notLoggedIn };
+  const raw = String(form.get("email") ?? "").trim();
+  const email = raw ? normalEmail(raw) : null;
+  if (raw && !email) return { ok: false, msg: t.errors.emailInvalid };
+  const cur = await currentPassword(me.name, String(form.get("pass") ?? ""), t);
+  if ("msg" in cur) return { ok: false, msg: cur.msg };
+  const r = await (await usersReady()).setEmail(me.name, email, { version: cur.version, role: me.role });
+  if (!r.ok) return { ok: false, msg: r.why === "taken" ? t.errors.emailTaken : r.why === "changed" ? t.errors.accountChanged : t.errors.notLoggedIn };
+  await resets().forget(me.name);
+  revalidatePath("/konton");
+  return { ok: true, msg: email ? t.accounts.emailSaved : t.accounts.emailRemoved };
+}
+
 /* Remove an account: a trainer removes another trainer or an old player account, anyone
    removes their own; never the last trainer (the store's guard), never by the team account.
    The removed account's sessions die with it (currentUser() finds no account). */
@@ -78,6 +98,7 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   const r = await u.remove(name, { version: a!.version, role: a!.role });
   if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.lastAdmin };
   await forgetName(name);
+  await resets().forget(name); // a link must not reset a new account with the same name
   if (name === me!.name) {
     await endSession();
     redirect("/login");

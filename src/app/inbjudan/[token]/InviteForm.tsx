@@ -17,6 +17,8 @@ export default function InviteForm({ token }: { token: string }) {
       <input id="pass" name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
       <label htmlFor="pass2">{t.invite.passwordAgain}</label>
       <input id="pass2" name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+      <label htmlFor="email">{t.invite.email}</label>
+      <input id="email" name="email" type="email" className="field" autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} />
       <button className="btn big" type="submit" disabled={pending}>{t.invite.create}</button>
       <p className="msg" role="status" aria-live="polite">{msg}</p>
     </form>
