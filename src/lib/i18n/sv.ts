@@ -270,7 +270,7 @@ export const sv = {
     privacy: {
       title: "Integritetspolicy",
       sections: [
-        { h: "Vem ansvarar", p: ["Lovtac drivs av **Nordtrip AB** (org.nr 559485-5909), Sverige. Kontakt: [support@lovtac.se](mailto:support@lovtac.se).", "Nordtrip AB är personuppgiftsansvarigt för tränarkonton, säkerhetsloggar och provförfrågningar. För det en klubb lägger in i Lovtac (spel, laguppställningar, kommentarer) är **klubben** personuppgiftsansvarig och Nordtrip AB dess personuppgiftsbiträde, enligt [villkoren](/villkor)."] },
+        { h: "Vem ansvarar", p: ["Lovtac drivs av **Nordtrip AB** (org.nr 559485-5909), Gibraltargatan 56, 412 58 Göteborg. Kontakt: [support@lovtac.se](mailto:support@lovtac.se).", "Nordtrip AB är personuppgiftsansvarigt för tränarkonton, säkerhetsloggar och provförfrågningar. För det en klubb lägger in i Lovtac (spel, laguppställningar, kommentarer) är **klubben** personuppgiftsansvarig och Nordtrip AB dess personuppgiftsbiträde, enligt [villkoren](/villkor)."] },
         {
           h: "Vad vi sparar",
           list: [
@@ -308,7 +308,7 @@ export const sv = {
     terms: {
       title: "Användarvillkor",
       sections: [
-        { h: "Tjänsten", p: ["Lovtac är en taktiktavla där tränare ritar spel steg för steg, spelar upp dem och visar dem för laget. Tjänsten tillhandahålls av **Nordtrip AB** (org.nr 559485-5909), Sverige. Kontakt: [support@lovtac.se](mailto:support@lovtac.se)."] },
+        { h: "Tjänsten", p: ["Lovtac är en taktiktavla där tränare ritar spel steg för steg, spelar upp dem och visar dem för laget. Tjänsten tillhandahålls av **Nordtrip AB** (org.nr 559485-5909), Gibraltargatan 56, 412 58 Göteborg. Kontakt: [support@lovtac.se](mailto:support@lovtac.se)."] },
         {
           h: "Konton och länkar",
           list: [

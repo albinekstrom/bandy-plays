@@ -268,7 +268,7 @@ export const en: Dict = {
     privacy: {
       title: "Privacy policy",
       sections: [
-        { h: "Who is responsible", p: ["Lovtac is run by **Nordtrip AB** (reg. no. 559485-5909), Sweden. Contact: [support@lovtac.se](mailto:support@lovtac.se).", "Nordtrip AB is the controller for trainer accounts, security logs and trial requests. For what a club puts into Lovtac (plays, lineups, comments) the **club** is the controller and Nordtrip AB its processor, under the [terms](/villkor)."] },
+        { h: "Who is responsible", p: ["Lovtac is run by **Nordtrip AB** (reg. no. 559485-5909), Gibraltargatan 56, 412 58 Gothenburg, Sweden. Contact: [support@lovtac.se](mailto:support@lovtac.se).", "Nordtrip AB is the controller for trainer accounts, security logs and trial requests. For what a club puts into Lovtac (plays, lineups, comments) the **club** is the controller and Nordtrip AB its processor, under the [terms](/villkor)."] },
         {
           h: "What we store",
           list: [
@@ -306,7 +306,7 @@ export const en: Dict = {
     terms: {
       title: "Terms of use",
       sections: [
-        { h: "The service", p: ["Lovtac is a tactics board where trainers draw plays step by step, play them back and show them to the team. It is provided by **Nordtrip AB** (reg. no. 559485-5909), Sweden. Contact: [support@lovtac.se](mailto:support@lovtac.se)."] },
+        { h: "The service", p: ["Lovtac is a tactics board where trainers draw plays step by step, play them back and show them to the team. It is provided by **Nordtrip AB** (reg. no. 559485-5909), Gibraltargatan 56, 412 58 Gothenburg, Sweden. Contact: [support@lovtac.se](mailto:support@lovtac.se)."] },
         {
           h: "Accounts and links",
           list: [
