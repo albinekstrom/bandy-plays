@@ -7,7 +7,7 @@ import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
 import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending, needsSecondFactor, superAdminConfig } from "@/lib/twofactor";
-import { verifyTotp } from "@/lib/totp";
+import { checkSecondFactor, loginNeedsCode } from "@/lib/mfa";
 import { gate, clientKey, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
 
@@ -28,8 +28,8 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const ok = await checkPassword(pass, cred?.hash ?? DUMMY_HASH);
   if (!cred || !ok) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
   await g.passed([nameKey]); // the IP keeps its failures: one good login must not reset a guessing run
-  // the super-admin gives a TOTP code first (/login/kod); no session until then
-  if (needsSecondFactor(name, superAdminConfig())) {
+  // two-factor (his own, or the super-admin's): a code first (/login/kod); no session until then
+  if (loginNeedsCode(name, cred.twoFactor, superAdminConfig())) {
     (await cookies()).set(PENDING_COOKIE, makePending(name, cred.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
     redirect("/login/kod");
   }
@@ -38,29 +38,30 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   redirect("/");
 }
 
-/* The super-admin's second step: a TOTP code after the password (the pending cookie says
-   whose). Wrong codes are rate-limited per account and per IP; a code works once. */
+/* The second step: a TOTP code or a backup code after the password (the pending cookie says
+   whose). Wrong codes are rate-limited per account and per IP; a code works once. Only the
+   super-admin's env-secret code marks the session as super-admin (twofactor.ts). */
 export async function verifyCode(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const jar = await cookies();
   const p = checkPending(jar.get(PENDING_COOKIE)?.value);
   const cfg = superAdminConfig();
   const u = await usersReady();
-  const a = p && needsSecondFactor(p.name, cfg) ? await u.account(p.name) : null;
-  // expired, forged, no longer the super-admin, or his password changed since
-  if (!p || !cfg?.key || !a || a.version !== p.version) {
+  const a = p ? await u.account(p.name) : null;
+  const due = !!p && !!a && a.role !== "team" && (needsSecondFactor(p.name, cfg) || !!(await u.twoFactor(p.name))?.on);
+  // expired, forged, no code due any more, or his password (or two-factor) changed since
+  if (!p || !a || !due || a.version !== p.version) {
     if (jar.has(PENDING_COOKIE)) jar.delete(PENDING_COOKIE);
     return t.errors.codeExpired;
   }
   const nameKey = "totp:name:" + p.name;
   const g = await gate([{ key: "totp:ip:" + await clientKey(), limit: LIMITS.name }, { key: nameKey, limit: LIMITS.name }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
-  const code = String(form.get("code") ?? "").replace(/\s/g, "");
-  const step = verifyTotp(cfg.key, code, Date.now(), (await u.totpStep(p.name)) ?? -1);
-  if (step == null || !(await u.takeTotpStep(p.name, step))) { await slow(); return t.errors.wrongCode; } // gate() already counted it
+  const ok = await checkSecondFactor(u, p.name, String(form.get("code") ?? ""), cfg);
+  if (!ok) { await slow(); return t.errors.wrongCode; } // gate() already counted it
   await g.passed([nameKey]);
   jar.delete(PENDING_COOKIE);
-  await startSession(p.name, a.version, { secondFactor: "verified" });
+  await startSession(p.name, a.version, ok.superAdmin ? { secondFactor: "verified" } : {});
   redirect("/");
 }
 

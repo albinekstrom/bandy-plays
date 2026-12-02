@@ -10,10 +10,10 @@ import LangSwitch from "@/components/LangSwitch";
 import Rich from "@/components/Rich";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
-import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm } from "./forms";
+import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm, TwoFactorForm } from "./forms";
 
 /* Inställningar: the team's trainers (all admins) and invites, the team's name, language,
-   password and logging out. Sharing plays with the team is under "Dela" on the home page. */
+   password, two-factor and logging out. Sharing plays with the team is under "Dela" on the home page. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.accounts.title} · ${t.app.name}` };
@@ -31,6 +31,7 @@ export default async function Settings() {
   const players = all.filter(x => x.role === "player"); // from before everyone was a trainer
   const pending = admin ? await invites().pending() : [];
   const teamName = (await u.teamName()) ?? t.app.club;
+  const tf = team ? null : await u.twoFactor(me.name);
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
@@ -97,6 +98,13 @@ export default async function Settings() {
         <section className="acc">
           <h2>{t.accounts.changeTitle}</h2>
           <ChangePasswordForm />
+        </section>
+      )}
+      {/* trainers turn it on; an account that has it on (whatever its role now) can turn it off */}
+      {(admin || tf?.on) && (
+        <section className="acc">
+          <h2>{t.twoFactor.title}</h2>
+          <TwoFactorForm on={!!tf?.on} left={tf?.backups ?? 0} />
         </section>
       )}
       <section className="acc">
