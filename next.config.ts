@@ -40,10 +40,21 @@ const securityHeaders = [
   { key: "Permissions-Policy", value: "camera=(), microphone=(), geolocation=(), payment=(), usb=()" },
 ];
 
+/* /platform (the service owner's page) on top of the above (which already forbids framing:
+   frame-ancestors 'none', X-Frame-Options): never indexed, never cached. */
+const platformHeaders = [
+  { key: "X-Robots-Tag", value: "noindex, nofollow" },
+  { key: "Cache-Control", value: "no-store" },
+];
+
 const nextConfig: NextConfig = {
   env: { BUILD_ID },
   async headers() {
-    return [{ source: "/:path*", headers: securityHeaders }];
+    return [
+      { source: "/:path*", headers: securityHeaders },
+      { source: "/platform", headers: platformHeaders },
+      { source: "/platform/:path*", headers: platformHeaders },
+    ];
   },
 };
 

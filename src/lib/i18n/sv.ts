@@ -383,13 +383,30 @@ export const sv = {
       message: "Meddelandet är för långt",
     },
   },
-  admin: {
-    title: "Administration",
-    open: "Admin",
+  /** /platform: the service owner's page (not linked anywhere). */
+  platform: {
+    title: "Plattform",
+    signIn: "Logga in",
+    name: "Namn",
+    password: "Lösenord",
+    code: "Kod",
+    failed: "Inloggningen misslyckades.",
+    signOut: "Logga ut",
+    signedInAs: (name: string) => `Inloggad som ${name}, i högst 8 timmar.`,
     leads: (n: number) => `Provförfrågningar (${n})`,
     none: "Inga förfrågningar än.",
     markHandled: "Markera som hanterad",
     handledAt: (d: string) => `Hanterad ${d}`,
+    log: "Logg",
+    logNone: "Inget loggat än.",
+    logWhen: "När",
+    logEvent: "Händelse",
+    logName: "Namn",
+    logDetail: "Detalj",
+    logIp: "IP (hash)",
+    events: { "sign-in": "Inloggning", "sign-out": "Utloggning", "lead-handled": "Förfrågan hanterad" } as Record<string, string>,
+    ok: "lyckades",
+    fail: (reason: string) => `misslyckades (${reason})`,
   },
   sports: {
     bandy: {

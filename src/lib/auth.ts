@@ -1,8 +1,17 @@
 import "server-only";
 import { cookies } from "next/headers";
-import { COOKIE, COOKIE_OPTIONS, DEV_NO_LOGIN, checkToken, makeToken } from "./session";
-import { usersReady, SEED_NAME, type Role } from "./users";
-import { PENDING_COOKIE, VERIFIED_COOKIE, flagOk, superAdminConfig, verifiedFlag } from "./twofactor";
+import { COOKIE, COOKIE_OPTIONS, DEV_NO_LOGIN, checkToken, makeToken, type Session } from "./session";
+import { usersReady, verifyLogin, SEED_NAME, OPERATOR, NAME_RE, type Role, type UserStore } from "./users";
+import { PENDING_COOKIE } from "./twofactor";
+
+/** The coaches' app user for a checked session cookie: the account must exist at that
+    session version and must not be the operator (/platform has its own sign-in, platform.ts;
+    here he counts as signed out, so he sees no team and no plays). */
+export async function sessionUser(s: Session | null, u: UserStore): Promise<{ name: string; role: Role } | null> {
+  if (!s) return null;
+  const a = await u.account(s.name);
+  return a && a.version === s.version && a.role !== OPERATOR ? { name: s.name, role: a.role } : null;
+}
 
 /** The logged-in user and his role, from the database on every call, so a changed
     role counts at once and a session ended elsewhere (password change, "Logga ut
@@ -10,38 +19,46 @@ import { PENDING_COOKIE, VERIFIED_COOKIE, flagOk, superAdminConfig, verifiedFlag
     page that shows data checks this; the proxy only checks the signature. */
 export async function currentUser(): Promise<{ name: string; role: Role } | null> {
   const s = await checkToken((await cookies()).get(COOKIE)?.value);
-  const u = await usersReady();
-  if (s) {
-    const a = await u.account(s.name);
-    if (a && a.version === s.version) return { name: s.name, role: a.role };
-  }
+  const me = await sessionUser(s, await usersReady());
+  if (me) return me;
   if (DEV_NO_LOGIN) return devUser();
   return null;
 }
 
 /** Local dev without login: the seed account, else the first admin. null when the file
-    store has no admin yet; then /login is shown instead of bouncing back to /. */
+    store has no admin yet; then /login is shown instead of bouncing back to /. Never the
+    operator. */
 export async function devUser(): Promise<{ name: string; role: Role } | null> {
   if (!DEV_NO_LOGIN) return null;
   const u = await usersReady();
   const a = await u.account(SEED_NAME);
-  if (a) return { name: SEED_NAME, role: a.role };
+  if (a && a.role !== OPERATOR) return { name: SEED_NAME, role: a.role };
   const admin = (await u.list()).find(x => x.role === "admin");
   return admin ? { name: admin.name, role: admin.role } : null;
+}
+
+/** The coaches' password check (/login): the account's credentials when `pass` is right,
+    else null. The scrypt check runs for every name (unknown ones against a dummy hash), and
+    an operator gets the same null as a wrong password: he can't sign in here. */
+export async function coachLogin(u: UserStore, name: string, pass: string) {
+  const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
+  const ok = await verifyLogin(pass, cred?.hash); // an unknown name costs as much as an account
+  return cred && ok && cred.role !== OPERATOR ? cred : null;
 }
 
 type Me = { name: string; role: Role };
 
 /** May this user see the play? The team login sees only the plays shared with the team
-    ("Dela"); everyone else sees all. Checked wherever a play is read. */
+    ("Dela"); everyone else sees all. Checked wherever a play is read. Never the operator. */
 export async function canSee(me: Me | null, playId: string) {
-  if (!me) return false;
+  if (!me || me.role === OPERATOR) return false;
   if (me.role !== "team") return true;
   return (await (await usersReady()).teamPlays()).includes(playId);
 }
 
-/** The plays in `list` this user may see. */
+/** The plays in `list` this user may see (none for the operator). */
 export async function visible<P extends { id: string }>(me: Me, list: P[]): Promise<P[]> {
+  if (me.role === OPERATOR) return [];
   if (me.role !== "team") return list;
   const shared = new Set(await (await usersReady()).teamPlays());
   return list.filter(p => shared.has(p.id));
@@ -58,24 +75,13 @@ export async function isAdmin() {
 }
 
 /** Set the session cookie for `name` at `version`, which must come from the same read or
-    write that checked or changed his password (server actions only).
-    secondFactor "verified": the super-admin just gave a correct TOTP code. "keep": a new
-    session for the same logged-in account (password change) keeps a verified flag it had.
-    Otherwise any verified flag is dropped. */
-export async function startSession(name: string, version: number, opts: { secondFactor?: "verified" | "keep" } = {}) {
-  const jar = await cookies();
-  const old = jar.get(COOKIE)?.value;
-  const token = await makeToken(name, version);
-  jar.set(COOKIE, token, COOKIE_OPTIONS);
-  const key = superAdminConfig()?.key;
-  const verified = !!key && (opts.secondFactor === "verified" ||
-    (opts.secondFactor === "keep" && (await checkToken(old))?.name === name && flagOk(old, jar.get(VERIFIED_COOKIE)?.value, key)));
-  if (verified) jar.set(VERIFIED_COOKIE, verifiedFlag(token, key), COOKIE_OPTIONS);
-  else if (jar.has(VERIFIED_COOKIE)) jar.delete(VERIFIED_COOKIE);
+    write that checked or changed his password (server actions only). */
+export async function startSession(name: string, version: number) {
+  (await cookies()).set(COOKIE, await makeToken(name, version), COOKIE_OPTIONS);
 }
 
 export async function endSession() {
   const jar = await cookies();
   jar.delete(COOKIE);
-  for (const c of [VERIFIED_COOKIE, PENDING_COOKIE]) if (jar.has(c)) jar.delete(c);
+  if (jar.has(PENDING_COOKIE)) jar.delete(PENDING_COOKIE);
 }

@@ -5,14 +5,21 @@ import { COOKIE, COOKIE_OPTIONS, renewedToken, tokenOk } from "@/lib/session";
    session is still valid (version, account exists) is checked by currentUser() in every
    page, route handler and server action that touches data. */
 export async function proxy(req: NextRequest) {
+  const path = req.nextUrl.pathname;
+  // the old super-admin page is gone (its content is on /platform)
+  if (under(path, "/admin")) return new NextResponse("Not Found", { status: 404, headers: { "content-type": "text/plain" } });
+  // /platform has its own cookie and sign-in (lib/platform.ts), checked by its page and server
+  // actions: not the coaches' gate, and no cookie is ever renewed or set here
+  if (under(path, "/platform")) return NextResponse.next();
   return keepSignedIn(req, await gate(req));
 }
 
-/* Rolling sign-in: a valid session cookie older than a day is re-issued for another year on
-   the way out. Not for the super-admin: his 2FA mark (bp_2fa) is an HMAC over the exact
-   cookie, so he keeps the cookie he logged in with. */
+const under = (path: string, dir: string) => path === dir || path.startsWith(dir + "/");
+
+/* Rolling sign-in: a valid coaches' session cookie older than a day is re-issued for another
+   year on the way out. Only that cookie: the platform cookie is never renewed. */
 async function keepSignedIn(req: NextRequest, res: NextResponse) {
-  if (res.status !== 200 || req.cookies.has("bp_2fa") /* VERIFIED_COOKIE, lib/twofactor.ts (server-only) */) return res;
+  if (res.status !== 200) return res;
   const fresh = await renewedToken(req.cookies.get(COOKIE)?.value);
   if (fresh) res.cookies.set(COOKIE, fresh, COOKIE_OPTIONS);
   return res;
@@ -24,7 +31,7 @@ async function gate(req: NextRequest) {
   // page decides with currentUser() and reads no team data for a visitor (app/page.tsx).
   if (path === "/") return NextResponse.next();
   // the open demo and everything under it (its sign-up form included) needs no login
-  if (path === "/demo" || path.startsWith("/demo/")) return NextResponse.next();
+  if (under(path, "/demo")) return NextResponse.next();
   if (await tokenOk(req.cookies.get(COOKIE)?.value)) return NextResponse.next();
   if (path.startsWith("/api/")) return NextResponse.json({ error: "unauthorized" }, { status: 401 });
   return NextResponse.redirect(new URL("/login", req.url));
