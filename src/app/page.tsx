@@ -1,11 +1,12 @@
+import type { Metadata } from "next";
 import Link from "next/link";
-import { redirect } from "next/navigation";
 import { connection } from "next/server";
 import { currentUser, visible } from "@/lib/auth";
 import QRCode from "qrcode";
-import { teamUrl } from "@/lib/siteUrl";
+import { siteUrl, teamUrl } from "@/lib/siteUrl";
 import ShareTeam from "@/components/ShareTeam";
 import { store } from "@/lib/store";
+import { comments } from "@/lib/comments";
 import { usersReady } from "@/lib/users";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -13,45 +14,76 @@ import EmptyState from "@/components/EmptyState";
 import { shortWhen } from "@/lib/when";
 import NewPlayButton from "@/components/NewPlayButton";
 import PlayList from "@/components/PlayList";
+import AppHeader from "@/components/AppHeader";
+import FormationRink from "@/components/FormationRink";
+import Landing from "@/components/landing/Landing";
+import Icon from "@/components/Icon";
+
+/* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
+   the team's playbook. Only the visitor's page is indexed. */
+export async function generateMetadata(): Promise<Metadata> {
+  const t = await getT();
+  if (await currentUser()) return { title: `${t.home.title} · ${t.app.name}` };
+  const lang = await locale();
+  const url = await siteUrl("/");
+  return {
+    title: t.landing.metaTitle,
+    description: t.landing.metaDescription,
+    metadataBase: new URL(url),
+    alternates: { canonical: "/" },
+    robots: { index: true, follow: true },
+    openGraph: {
+      type: "website",
+      url: "/",
+      siteName: t.app.name,
+      title: t.landing.metaTitle,
+      description: t.landing.metaDescription,
+      locale: lang === "sv" ? "sv_SE" : "en_GB",
+      images: [{ url: "/media/3d-hall.webp", width: 1470, height: 655, alt: t.landing.threeAlt }],
+    },
+    twitter: { card: "summary_large_image", title: t.landing.metaTitle, description: t.landing.metaDescription, images: ["/media/3d-hall.webp"] },
+  };
+}
 
 export default async function Home() {
   await connection(); // always read fresh from the store
   const t = await getT();
-  const tag = intlTag(await locale());
   const me = await currentUser();
-  if (!me) redirect("/login"); // e.g. a session ended on another device
+  if (!me) return <Landing />; // a visitor, or a session that ended on another device
+  const tag = intlTag(await locale());
   const plays = await visible(me, await store().list()); // the team login: only what is shared
-  const admin = me?.role === "admin";
+  const admin = me.role === "admin";
+  const team = me.role === "team";
   const u = await usersReady();
   const teamName = (await u.teamName()) ?? t.app.club;
   const url = admin ? await teamUrl() : null;
   const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
   const shared = admin ? await u.teamPlays() : [];
-  const team = me.role === "team";
+  const counts = await comments().counts();
   const now = new Date();
   return (
     <main className="page">
-      <header className="top">
-        <div className="title">
-          {/* the shared team account is the team: its name once is enough */}
-          <span className="kicker who">
-            <span>{teamName}</span>
-            {!team && <span>{me.name.toUpperCase()}</span>}
-            {admin && <span className="role-tag">{t.roles.admin}</span>}
-          </span>
-          <h1>{t.home.title}</h1>
-        </div>
-        <div className="bar">
-          {admin && <NewPlayButton />}
-          <Link className="btn ghost" href="/uppstallning">{t.home.lineup}</Link>
-          {admin && <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />}
-          <Link className="btn ghost" href="/konton">{t.home.accounts}</Link>
-        </div>
-      </header>
+      <AppHeader t={t} team={teamName} me={me} current="plays" actions={admin && <>
+        <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
+        <NewPlayButton />
+      </>} />
       {plays.length === 0 ? (
-        admin ? <EmptyState title={t.home.firstPlay}><NewPlayButton /></EmptyState> : <EmptyState title={t.home.noPlays} />
+        admin ? (
+          <section className="first-play" aria-labelledby="first-play">
+            <FormationRink />
+            <h2 id="first-play">{t.home.firstPlay}</h2>
+            <p>{t.home.firstPlayText}</p>
+            <NewPlayButton big />
+            <Link className="gate-go" href="/demo">{t.home.seeDemo}<Icon name="right" size={18} /></Link>
+          </section>
+        ) : <EmptyState title={team ? t.home.noPlaysTeam : t.home.noPlays} />
       ) : (
-        <PlayList canEdit={admin} plays={plays.map(p => ({ ...p, date: team ? "" : shortWhen(p.updatedAt, tag, t.common, now, "Europe/Stockholm") }))} />
+        <PlayList canEdit={admin} plays={plays.map(p => ({
+          ...p,
+          shared: admin && shared.includes(p.id),
+          comments: counts[p.id] ?? 0,
+          date: team ? "" : shortWhen(p.updatedAt, tag, t.common, now, "Europe/Stockholm"),
+        }))} />
       )}
     </main>
   );

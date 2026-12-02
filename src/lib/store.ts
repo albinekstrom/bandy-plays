@@ -30,7 +30,7 @@ const writeAll = (plays: Play[]) => writeJson(FILE, plays);
 const fileStore: PlayStore = {
   async list() {
     return (await readAll())
-      .map(({ id, name, updatedAt, tags }) => ({ id, name, updatedAt, tags: tags ?? [] }))
+      .map(({ id, name, updatedAt, tags, steps }) => ({ id, name, updatedAt, tags: tags ?? [], steps: Array.isArray(steps) ? steps.length : 0 }))
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   },
   async get(id) {
@@ -112,8 +112,12 @@ function neonStore(url: string): PlayStore {
   return {
     async list() {
       await init();
-      const rows = (await sql`SELECT id, name, updated_at, tags FROM plays ORDER BY updated_at DESC`) as Omit<Row, "data">[];
-      return rows.map(r => ({ id: r.id, name: r.name, updatedAt: new Date(r.updated_at).toISOString(), tags: r.tags ?? [] }));
+      // the step count is read from the jsonb (nothing is written)
+      const rows = (await sql`
+        SELECT id, name, updated_at, tags,
+          CASE WHEN jsonb_typeof(data->'steps') = 'array' THEN jsonb_array_length(data->'steps') ELSE 0 END AS steps
+        FROM plays ORDER BY updated_at DESC`) as (Omit<Row, "data"> & { steps: number })[];
+      return rows.map(r => ({ id: r.id, name: r.name, updatedAt: new Date(r.updated_at).toISOString(), tags: r.tags ?? [], steps: Number(r.steps) || 0 }));
     },
     async get(id) {
       if (!isUuid(id)) return null;

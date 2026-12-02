@@ -36,13 +36,32 @@ export function canvasTex(w: number, h: number, draw: (g: CanvasRenderingContext
   return t;
 }
 
+/** Text in bold Barlow Condensed, shrunk until it fits `max` pixels (team names can be long). */
+export function fitText(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, max: number) {
+  let s = size;
+  do { g.font = `bold ${s}px 'Barlow Condensed', 'Arial Narrow', sans-serif`; s -= 2; } while (s > 12 && g.measureText(text).width > max);
+  g.fillText(text, x, y);
+}
+
 export function boardTex(text: string, bg: string, fg: string) {
   return canvasTex(512, 96, g => {
     g.fillStyle = bg; g.fillRect(0, 0, 512, 96);
-    g.fillStyle = fg; g.font = "bold 54px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+    g.fillStyle = fg;
     g.textAlign = "center"; g.textBaseline = "middle";
-    g.fillText(text, 256, 52);
+    fitText(g, text, 256, 52, 54, 480);
   });
+}
+
+/* What the boards and the scoreboard say: the team's name (settings.team_name) where it is
+   known, else neutral words. Never another club's name. */
+export const clubWord = (club: string | null | undefined) => (club?.trim() ? club.trim().toLocaleUpperCase("sv") : null);
+
+export function boardTexts(club: string | null | undefined): [string, string, string][] {
+  const c = clubWord(club);
+  return [
+    [c ?? "LOVTAC", "#0057A8", "#FFC20E"], ["BANDY", "#ffffff", "#D32F2F"], [c ? `HEJA ${c}` : "VINTERBANDY", "#FFC20E", "#0F1B2A"],
+    ["UPPSPEL", "#0F1B2A", "#ffffff"], ["ISHALLEN", "#ffffff", "#0057A8"], [c ?? "BANDY", "#D32F2F", "#ffffff"],
+  ];
 }
 
 /** Thin beams as one instanced mesh: cheap even with a couple of thousand. */
@@ -139,13 +158,8 @@ export function addCornerFlags(scene: THREE.Scene, { length: L, width: W }: Surf
 }
 
 /* ---------- a ring of board panels around a rectangle, text facing the ice ---------- */
-export const BOARD_TEXTS: [string, string, string][] = [
-  ["SURTE BK", "#0057A8", "#FFC20E"], ["BANDY", "#ffffff", "#D32F2F"], ["HEJA SURTE", "#FFC20E", "#0F1B2A"],
-  ["UPPSPEL", "#0F1B2A", "#ffffff"], ["ISHALLEN", "#ffffff", "#0057A8"], ["SURTE", "#D32F2F", "#ffffff"],
-];
-
 export function addBoardRing(scene: THREE.Scene, x0: number, x1: number, z0: number, z1: number,
-  { height = 1.1, texts = BOARD_TEXTS, frame, rail = true, panel = 6 }: {
+  { height = 1.1, texts = boardTexts(null), frame, rail = true, panel = 6 }: {
     height?: number; texts?: [string, string, string][]; frame: THREE.Material; rail?: boolean; panel?: number;
   }) {
   const boards = texts.map(([t, b, f]) => new THREE.MeshStandardMaterial({ map: boardTex(t, b, f), roughness: 0.6 }));

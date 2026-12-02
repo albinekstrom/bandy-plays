@@ -31,7 +31,7 @@ export default function ShareTeam({ plays, shared, url, qr }: {
   const toggle = (id: string) => setPicked(s => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
 
   return <>
-    <button className="btn ghost" type="button" onClick={show}>{t.share.button}</button>
+    <button className="btn ghost" type="button" onClick={show}><Icon name="team" />{t.share.button}</button>
     {open && (
       <div className="pop" onClick={e => { if (e.target === e.currentTarget) setOpen(false); }}>
         <div className="pop-card share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
@@ -61,13 +61,19 @@ export default function ShareTeam({ plays, shared, url, qr }: {
             <button className="btn" type="submit" disabled={pending}>{t.share.submit}</button>
             {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
           </form>
-          <section className="share-link">
-            <h3>{t.accounts.teamTitle}</h3>
-            {url ? <>
+          {/* once the link exists it folds away: choosing plays is what the dialog is mostly for */}
+          {url ? (
+            <details className="share-link">
+              <summary><h3>{t.accounts.teamTitle}</h3><span className="share-count">{t.share.linkToggle}</span><Icon name="down" /></summary>
               <p className="pop-k">{t.share.linkNote}</p>
               <TeamLoginForm url={url} qr={qr} />
-            </> : <p className="pop-k">{t.share.noLink}</p>}
-          </section>
+            </details>
+          ) : (
+            <section className="share-link">
+              <h3>{t.accounts.teamTitle}</h3>
+              <p className="pop-k">{t.share.noLink}</p>
+            </section>
+          )}
         </div>
       </div>
     )}

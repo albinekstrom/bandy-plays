@@ -38,7 +38,20 @@ const PATHS = {
   expand: "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5",
   /* a list at the side: show or hide a panel */
   panel: "M3 4h18v16H3zM15 4v16",
+  /* ---------- pages: playbook, settings, gates ---------- */
+  more: "M5 12h.01M12 12h.01M19 12h.01",
+  team: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20v-1.5A4.5 4.5 0 0 1 7.5 14h3a4.5 4.5 0 0 1 4.5 4.5V20M16 4.3a3.5 3.5 0 0 1 0 6.4M21 20v-1.5a4.5 4.5 0 0 0-3-4.2",
+  search: "M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13zM15.5 15.5L20 20",
+  tag: "M3.5 3.5h8l9 9-8 8-9-9zM8 8h.01",
+  copy: "M8.5 8.5h11.5v11.5H8.5zM15.5 8.5V4H4v11.5h4.5",
+  door: "M14 4h6v16h-6M3 12h12M10 7l5 5-5 5",
+  lock: "M5 11h14v10H5zM8 11V7.5a4 4 0 0 1 8 0V11",
+  open: "M4 12h15M13 6l6 6-6 6",
+  phone: "M7 2.5h10v19H7zM11 18.5h2",
 } satisfies Record<string, string | readonly Part[]>;
+
+/* dots need a wider pen to read as dots */
+const WIDTH: Partial<Record<IconName, number>> = { more: 3.6 };
 
 export type IconName = keyof typeof PATHS;
 
@@ -49,7 +62,7 @@ export default function Icon({ name, size = 20, className }: { name: IconName; s
     <svg className={"icon" + (className ? " " + className : "")} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false">
       {parts.map((part, i) => {
         const [d, dash] = typeof part === "string" ? [part, undefined] : part;
-        return <path key={i} d={d} strokeDasharray={dash} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="square" strokeLinejoin="miter" />;
+        return <path key={i} d={d} strokeDasharray={dash} fill="none" stroke="currentColor" strokeWidth={WIDTH[name] ?? 2.5} strokeLinecap="square" strokeLinejoin="miter" />;
       })}
     </svg>
   );

@@ -1,16 +1,22 @@
 "use client";
-/* The open demo's play list (/demo): the visitor's plays from this browser only. */
+/* The open demo (/demo): the example play playing itself above a three-step guide, then the
+   visitor's plays from this browser only. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { Play } from "@/lib/types";
 import { DEMO_MAX, loadPlays, newDemoPlay, savePlays, seedPlay } from "@/lib/demo";
 import { useIntlTag, useT } from "@/lib/i18n/client";
 import { shortWhen } from "@/lib/when";
 import EmptyState from "./EmptyState";
 import PlayMenu from "./PlayMenu";
-import { DemoBanner, Locked } from "./Demo";
+import { PlayRow } from "./PlayList";
+import PlayPreview from "./PlayPreview";
+import { GET_URL } from "./Demo";
 import LegalFooter from "./LegalFooter";
+import LangSwitch from "./LangSwitch";
+import Rich from "./Rich";
+import Icon from "./Icon";
 
 export default function DemoList() {
   const t = useT();
@@ -19,6 +25,8 @@ export default function DemoList() {
   const [plays, setPlays] = useState<Play[] | null>(null); // null until read from this browser
   const [armed, setArmed] = useState<"reset" | null>(null); // tap again to confirm
   const seed = () => seedPlay(t.demo.seed.name, t.demo.seed.steps);
+  // the preview always shows the example, whatever the visitor has done to his copy
+  const example = useMemo(() => seedPlay(t.demo.seed.name, t.demo.seed.steps), [t]);
 
   useEffect(() => {
     // read after mount: the server has no plays and the first render has to match it
@@ -50,44 +58,58 @@ export default function DemoList() {
 
   const sorted = plays ? [...plays].sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)) : [];
   return (
-    <main className="page demo-page">
-      <DemoBanner />
-      <header className="top">
-        <div className="title">
-          <span className="kicker">{t.demo.badge}</span>
-          <h1>{t.demo.title}</h1>
-        </div>
-        <div className="bar">
-          <button className="btn" type="button" onClick={create} disabled={!plays || full}>{t.home.newPlay}</button>
-          <button className={"btn ghost" + (armed === "reset" ? " on" : "")} type="button" onClick={reset} disabled={!plays}>
-            {armed === "reset" ? t.list.sure : t.demo.reset}
-          </button>
-          <Locked label={t.demo.shareTeam} />
-        </div>
+    <div className="demo-home ice">
+      <header className="demo-top">
+        <Link className="wm" href="/"><span className="wm-mark" aria-hidden="true" />{t.app.name}</Link>
+        <span className="demo-top-end">
+          <LangSwitch />
+          <Link className="gate-go" href="/login">{t.demo.login}</Link>
+        </span>
       </header>
-      <p className="hint">{full ? t.demo.full(DEMO_MAX) : t.demo.intro(DEMO_MAX)}</p>
-      {!plays ? (
-        <p className="empty">{t.demo.loading}</p>
-      ) : plays.length === 0 ? (
-        <EmptyState title={t.home.firstPlay} note={t.demo.empty}>
-          <button className="btn" type="button" onClick={create}>{t.home.newPlay}</button>
-        </EmptyState>
-      ) : (
-        <ul className="plays">
-          {sorted.map(p => (
-            <li key={p.id}>
-              <Link href={`/demo/${p.id}`} className="play-main">
-                <span className="play-top">
-                  <span className="play-name">{p.name || t.common.unnamedPlay}</span>
-                  <span className="play-date">{shortWhen(p.updatedAt, tag, t.common)}</span>
-                </span>
-              </Link>
-              <PlayMenu id={p.id} name={p.name || t.common.unnamedPlay} onRemove={() => remove(p.id)} />
-            </li>
-          ))}
-        </ul>
-      )}
+      <main className="demo-main">
+        <section className="demo-hero" aria-labelledby="demo-h">
+          <div className="demo-intro">
+            <div className="title"><h1 id="demo-h">{t.demo.title}</h1></div>
+            <p className="demo-lead">{t.demo.lead}</p>
+            <ol className="tips" aria-label={t.demo.tipsAria}>
+              <li><span className="tip-n" aria-hidden="true">1</span><span><Rich text={t.demo.tip1} /></span></li>
+              {/* a phone has no edit mode: say where drawing works instead */}
+              <li><span className="tip-n" aria-hidden="true">2</span><span className="wide-only"><Rich text={t.demo.tip2} /></span><span className="phone-only"><Rich text={t.demo.tip2Phone} /></span></li>
+              <li><span className="tip-n" aria-hidden="true">3</span><span>{t.demo.tip3}</span></li>
+            </ol>
+            <Link className="btn big" href={GET_URL}>{t.demo.get}</Link>
+          </div>
+          <PlayPreview data={example} name={example.name} />
+        </section>
+        <section className="demo-list" aria-labelledby="demo-list-h">
+          <div className="demo-list-head">
+            <h2 id="demo-list-h">{t.demo.listTitle}</h2>
+            <span className="app-actions">
+              <button className={"btn ghost" + (armed === "reset" ? " on" : "")} type="button" onClick={reset} disabled={!plays}>
+                <Icon name="undo" />{armed === "reset" ? t.list.sure : t.demo.reset}
+              </button>
+              <button className="btn" type="button" onClick={create} disabled={!plays || full}><Icon name="plus" />{t.home.newPlay}</button>
+            </span>
+          </div>
+          <p className="plays-count">{full ? t.demo.full(DEMO_MAX) : t.demo.intro(DEMO_MAX)}</p>
+          {!plays ? (
+            <p className="empty">{t.demo.loading}</p>
+          ) : plays.length === 0 ? (
+            <EmptyState title={t.home.firstPlay} note={t.demo.empty}>
+              <button className="btn" type="button" onClick={create}><Icon name="plus" />{t.home.newPlay}</button>
+            </EmptyState>
+          ) : (
+            <ul className="plays">
+              {sorted.map(p => (
+                <PlayRow key={p.id} href={`/demo/${p.id}`}
+                  p={{ id: p.id, name: p.name, steps: p.steps.length, date: shortWhen(p.updatedAt, tag, t.common) }}
+                  menu={<PlayMenu id={p.id} name={p.name || t.common.unnamedPlay} href={`/demo/${p.id}`} onRemove={() => remove(p.id)} />} />
+              ))}
+            </ul>
+          )}
+        </section>
+      </main>
       <LegalFooter />
-    </main>
+    </div>
   );
 }

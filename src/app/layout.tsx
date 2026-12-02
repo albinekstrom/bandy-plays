@@ -1,12 +1,13 @@
 import type { Metadata, Viewport } from "next";
-import { Barlow_Condensed, Inter } from "next/font/google";
+import { Barlow, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
 import UpdateNotice from "@/components/UpdateNotice";
 import { I18nProvider } from "@/lib/i18n/client";
 import { getT, locale } from "@/lib/i18n/server";
 
 const head = Barlow_Condensed({ variable: "--font-head", weight: ["700", "800"], subsets: ["latin"] });
-const body = Inter({ variable: "--font-body", weight: ["400", "600"], subsets: ["latin"] });
+// body text in Barlow: the same family as the headings, so the app speaks with one voice
+const body = Barlow({ variable: "--font-body", weight: ["400", "600"], subsets: ["latin"] });
 
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();

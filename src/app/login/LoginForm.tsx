@@ -12,7 +12,7 @@ export default function LoginForm() {
       <input id="name" name="name" className="field field-name" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoFocus required />
       <label htmlFor="pass">{t.auth.password}</label>
       <input id="pass" name="pass" type="password" className="field" autoComplete="current-password" required />
-      <button className="btn" type="submit" disabled={pending}>{t.auth.loginTitle}</button>
+      <button className="btn big" type="submit" disabled={pending}>{t.auth.loginTitle}</button>
       <p className="msg" role="status" aria-live="polite">{msg}</p>
     </form>
   );

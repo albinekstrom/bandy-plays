@@ -13,6 +13,7 @@ import { gate, forgetName, ownerGuards } from "@/lib/ratelimit";
 import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
 import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
+import { removalProblem } from "@/lib/accounts";
 import type { Dict } from "@/lib/i18n/sv";
 
 export type Result = { ok: boolean; msg: string } | null;
@@ -47,19 +48,6 @@ async function currentPassword(me: string, given: string, t: Dict): Promise<{ ve
   return { version: cred.version };
 }
 
-/** An admin may remove an old player account. The version and role seen here are checked
-    again by the write itself. */
-async function playerToManage(form: FormData, t: Dict): Promise<{ name: string; version: number } | { msg: string }> {
-  const me = await currentUser();
-  if (me?.role !== "admin") return { msg: t.errors.onlyAdmin };
-  const name = String(form.get("name") ?? "");
-  if (name === me.name) return { msg: t.errors.ownAccountBelow };
-  const a = await (await usersReady()).account(name);
-  if (!a) return { msg: t.errors.noSuchAccount };
-  if (a.role !== "player") return { msg: t.errors.makePlayerFirst };
-  return { name, version: a.version };
-}
-
 export async function changePassword(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const me = (await currentUser())?.name;
@@ -76,16 +64,26 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   return { ok: true, msg: t.accounts.changed };
 }
 
-/* Admin: remove an old player account (from before everyone was a trainer). */
-export async function removeUser(_prev: Result, form: FormData): Promise<Result> {
+/* Remove an account: a trainer removes another trainer or an old player account, anyone
+   removes their own; never the last trainer (the store's guard), never by the team account.
+   The removed account's sessions die with it (currentUser() finds no account). */
+export async function removeAccount(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
-  const who = await playerToManage(form, t);
-  if ("msg" in who) return { ok: false, msg: who.msg };
-  const r = await (await usersReady()).remove(who.name, { version: who.version, role: "player" });
-  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.accountIsAdmin };
-  await forgetName(who.name);
+  const me = await currentUser();
+  const name = String(form.get("name") ?? "");
+  const u = await usersReady();
+  const a = me && me.role !== "team" ? await u.account(name) : null;
+  const problem = removalProblem(me, a && { name, role: a.role });
+  if (problem) return { ok: false, msg: problem === "notLoggedIn" ? t.errors.notLoggedIn : problem === "missing" ? t.errors.noSuchAccount : t.errors.onlyAdmin };
+  const r = await u.remove(name, { version: a!.version, role: a!.role });
+  if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.lastAdmin };
+  await forgetName(name);
+  if (name === me!.name) {
+    await endSession();
+    redirect("/login");
+  }
   revalidatePath("/konton");
-  return { ok: true, msg: t.accounts.removed(who.name.toUpperCase()) };
+  return { ok: true, msg: t.accounts.removed(name.toUpperCase()) };
 }
 
 /* Admin: the team's name, shown on the home page and the team link. */

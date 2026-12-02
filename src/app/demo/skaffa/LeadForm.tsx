@@ -40,7 +40,7 @@ export default function LeadForm() {
         <label htmlFor="l-web">Website</label>
         <input id="l-web" name="website" tabIndex={-1} autoComplete="off" />
       </div>
-      <button className="btn" type="submit" disabled={pending}>{t.leads.submit}</button>
+      <button className="btn big" type="submit" disabled={pending}>{t.leads.submit}</button>
       <p className="msg" role="alert" aria-live="polite">{s.message}</p>
     </form>
   );
