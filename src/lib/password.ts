@@ -5,7 +5,7 @@ import type { Dict } from "./i18n/sv";
 export const MIN_PASSWORD = 8;
 /* New passwords only. Login and current-password checks accept any length, so an older,
    longer password keeps working and its owner can still change it. */
-export const MAX_PASSWORD = 32;
+export const MAX_PASSWORD = 128;
 
 // The most used passwords that pass the length rule, plus obvious ones for this team.
 const COMMON = new Set([

@@ -2,6 +2,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useT } from "@/lib/i18n/client";
+import Icon from "./Icon";
 
 export default function CodeEntry() {
   const router = useRouter();
@@ -13,7 +14,7 @@ export default function CodeEntry() {
       <div className="row">
         <input id="code" inputMode="numeric" pattern="\d{4}" maxLength={4} autoComplete="off" autoFocus
           value={code} onChange={e => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} />
-        <button className="btn" type="submit" aria-label={t.remote.connect} disabled={code.length !== 4}>→</button>
+        <button className="btn icon-only" type="submit" aria-label={t.remote.connect} disabled={code.length !== 4}><Icon name="right" size={24} /></button>
       </div>
     </form>
   );

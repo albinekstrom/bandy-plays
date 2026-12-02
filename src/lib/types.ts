@@ -84,4 +84,6 @@ export interface PlaySummary {
   name: string;
   updatedAt: string;
   tags?: string[];
+  /** Steps in the main line (for the list; read only). */
+  steps?: number;
 }

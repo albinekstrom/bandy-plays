@@ -1,5 +1,8 @@
 import type { Metadata } from "next";
+import { redirect } from "next/navigation";
 import CodeEntry from "@/components/CodeEntry";
+import { currentUser } from "@/lib/auth";
+import { mayUseRemote } from "@/lib/remote";
 import { getT } from "@/lib/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -8,6 +11,8 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RemoteStart() {
+  // trainers only (the API refuses everyone else with 403)
+  if (!mayUseRemote(await currentUser())) redirect("/");
   const t = await getT();
   return (
     <main className="gate">

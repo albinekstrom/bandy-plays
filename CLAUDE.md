@@ -1,6 +1,6 @@
-# bandy-plays
+# Lovtac
 
-A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://bandy-plays.vercel.app. **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
+A tactics board for a bandy coach: draw plays step by step on a rink, play them back, view them in 3D. Live at https://lovtac.se (repo albinekstrom/lovtac). **UI text is Swedish and English** (`src/lib/i18n/`); code and comments are English.
 
 Read `AGENTS.md` first: this is Next.js 16 (App Router, `proxy.ts` instead of middleware, async `params`). Docs ship in `node_modules/next/dist/docs/`.
 
@@ -23,15 +23,21 @@ Read `AGENTS.md` first: this is Next.js 16 (App Router, `proxy.ts` instead of mi
 - Units are metres: x 0–105 along the rink (we attack towards +x), y 0–65 across; directions in degrees, 0 = +x.
 
 ## Auth
-- Accounts: name (stored lowercase, shown in capitals) + scrypt password. Session cookie `<name>.<exp>.<version>.<hmac>` signed with `AUTH_SECRET` (`src/lib/session.ts`); `currentUser()` refuses it when `users.session_version` has moved on (password change, role change, "Logga ut överallt"); old 3-part cookies count as version 0. Failed logins, team codes and password checks are rate-limited in `src/lib/ratelimit.ts`; new passwords go through `passwordProblem` (`src/lib/password.ts`).
-- Roles: **admin** (edit plays, accounts, team code) and **player** (watch, quiz, 3D). Enforce in the API/server actions with `isAdmin()` / `currentUser()` from `src/lib/auth.ts`, not only in the UI.
-- First start: `APP_PASSWORD` seeds the account `daniel` (admin) and the team code for sign-up.
-- Public without login: `/login`, `/registrera`, `/dela/<token>` (read-only shared play). See the matcher in `src/proxy.ts`.
+- Accounts: name (stored lowercase, shown in capitals) + scrypt password. Session cookie `<name>.<exp>.<version>.<hmac>` signed with `AUTH_SECRET` (`src/lib/session.ts`); `currentUser()` refuses it when `users.session_version` has moved on (password change, role change, "Logga ut överallt"); old 3-part cookies count as version 0. Failed logins, team links and password checks are rate-limited in `src/lib/ratelimit.ts`; new passwords go through `passwordProblem` (`src/lib/password.ts`).
+- One team for now (several teams: #11). Users are the team's trainers, all **admin**; new ones only through a one-time invite (`src/lib/invites.ts`, table `invites`, token stored hashed, 7 days, `/inbjudan/<token>`). Players have no accounts: they use the **team** login (the shared account `laget`: reached only through the team link, no password, sees only the plays shared with the team, signs comments with a typed name). Old **player** accounts are only listed for removal on Inställningar (/konton). Enforce in the API/server actions with `isAdmin()` / `currentUser()` / `canSee()` / `visible()` from `src/lib/auth.ts`, not only in the UI.
+- Team login: "Dela" on the home page (`components/ShareTeam.tsx`) saves which plays the team sees (`settings.team_plays`, ids; shared live, so edits show at once) and opens the login if needed (account `laget` + secret in `settings.team_link`). The link stays when the choice changes; "Ny länk" replaces the secret and bumps the account's session version; "Stäng av" removes the account. `/lag/<token>` logs in with a button (POST).
+- Comments: table `comments` (`src/lib/comments.ts`, API `/api/plays/[id]/comments`), per play, optionally tied to a step + line. Admins remove any, personal accounts their own, the team account none.
+- First start: `APP_PASSWORD` seeds the account `daniel` (admin). The team's name is `settings.team_name` (set on Inställningar, /konton; falls back to `app.club`). The old `team_code` row is no longer read.
+- Super-admin (`/admin`, `isSuperAdmin()` in `src/lib/superadmin.ts`): the personal account named in env `SUPER_ADMIN`, and only with a TOTP code. Its base32 secret is env `SUPER_ADMIN_TOTP` only (make one with `npm run totp:new -- <name>`); unset or invalid in production = nobody is super-admin; unset in local dev = no code asked (warned).
+- Code step: after his password, login sets a 5-min signed pending cookie (`bp_2fa_pending`, name + session_version) and sends him to `/login/kod`; a correct code (±1 step, each step once, rate-limited) issues the session plus `bp_2fa`, an HMAC over that exact session cookie and the secret's hash (`src/lib/twofactor.ts`, `totp.ts`). The session format is unchanged.
+- Own two-factor (optional, trainers only; Inställningar, `src/lib/mfa.ts`): columns `users.totp_secret` (AES-256-GCM, key HKDF'd from `AUTH_SECRET`, `v1.` prefix, name as AAD), `totp_enabled_at`, `totp_step`, `totp_backup` (8 HMAC'd one-time codes, shown once). On: password + a code; off: password + a code or backup code; both bump `session_version` and re-issue this session. A password login for such an account only sets the pending cookie: the session comes from `/login/kod` (TOTP or backup code). Only the env secret's code sets `bp_2fa` (super-admin). Changing `AUTH_SECRET` makes stored secrets unreadable.
+- Public without login: `/login`, `/dela/<token>` (read-only shared play), `/lag/<token>` (team link), `/inbjudan/<token>` (trainer invite). See the matcher in `src/proxy.ts`. Token pages use `referrer: "same-origin"`, not `no-referrer`: with that a form POST before hydration gets `Origin: null` and Next refuses the server action.
 
 ## Map
 - `src/components/Editor.tsx` — the board: play/edit modes, branches, quiz, passing lanes, space map, tasks, share, presentation + phone remote. Big file; the pure logic lives in `src/lib/`.
 - `src/lib/play.ts` (motion: `plan`/`frameAt`), `geom.ts`, `lines.ts` (variants), `lanes.ts`, `space.ts`, `auto.ts`, `tasks.ts`, `video.ts` (canvas + MediaRecorder export).
 - `src/lib/sports/` — sport as configuration (`Sport`: size, players, positions, start shapes, markings, 3D surface, optional features like bandy's växlingszon). A play's optional `sport` id picks one (`sportOf`); missing = bandy. Read sizes and names from the play's sport, never hard-code 105 × 65.
+- `src/components/LineupEditor.tsx` — the team lineup (/uppstallning, settings `lineup`): full-screen rink, "Start 11"/"Avbytare" side panel, a substitute's optional `replaces` (id of the player on the ice) drawn as a line.
 - `src/components/View3D.tsx` + `three/` — first-person 3D, environments (hall/outdoor/arena), skaters.
 
 ## Rules

@@ -12,7 +12,7 @@ const dev = process.env.NODE_ENV !== "production";
      'unsafe-eval' only in dev (React's debugging needs it).
      TODO: per-request nonce would remove 'unsafe-inline' at the cost of dynamic rendering.
    - style-src 'unsafe-inline': React inline style={{}} attributes and next/font's inline @font-face.
-   - fonts: next/font self-hosts Barlow Condensed and Inter at build time, so 'self' is enough.
+   - fonts: next/font self-hosts Barlow Condensed and Barlow at build time, so 'self' is enough.
    - blob:/data: in img/media: video export builds a Blob URL from canvas + MediaRecorder.
    - worker-src blob: for three.js / bundler workers. */
 const csp = [

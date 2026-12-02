@@ -1,13 +1,18 @@
 import { notFound, redirect } from "next/navigation";
 import { store } from "@/lib/store";
-import { currentUser } from "@/lib/auth";
+import { currentUser, canSee, forViewer } from "@/lib/auth";
 import Editor from "@/components/Editor";
+import { usersReady } from "@/lib/users";
+import { ClubProvider } from "@/lib/club";
 
 export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   const me = await currentUser();
   if (!me) redirect("/login");
   const admin = me.role === "admin";
-  const play = await store().get((await params).id);
+  const { id } = await params;
+  const play = (await canSee(me, id)) ? await store().get(id) : null;
   if (!play) notFound();
-  return <Editor initial={admin ? play : { ...play, shareToken: null }} readOnly={!admin} />;
+  // the team's name for the 3D view's boards and scoreboard
+  const club = await (await usersReady()).teamName();
+  return <ClubProvider name={club}><Editor initial={forViewer(play, me)} readOnly={!admin} me={me} /></ClubProvider>;
 }

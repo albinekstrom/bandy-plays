@@ -1,18 +1,24 @@
 import { Fragment } from "react";
 import Link from "next/link";
+import { currentUser } from "@/lib/auth";
 import Rich from "./Rich";
+import LegalFooter from "./LegalFooter";
 import { getT } from "@/lib/i18n/server";
 
-/* A legal page from the dictionaries (legal.privacy / legal.terms). DRAFT: written as a
-   starting point, not legal advice. Must be reviewed (ideally by a lawyer) before anyone
-   outside the owner's own team signs up. Fill in the [bracketed] placeholders. */
+/* A legal page from the dictionaries (legal.privacy / legal.terms). Kept to the minimum
+   Swedish/EU law asks for; written without a lawyer's review, so have one read it before
+   relying on it. */
 export default async function LegalPage({ doc }: { doc: "privacy" | "terms" }) {
   const t = await getT();
   const page = t.legal[doc];
+  const me = await currentUser(); // back to the plays, or to the start page for a visitor
   return (
     <main className="legal">
-      <div className="title"><span className="kicker">{t.legal.draftKicker}</span><h1>{page.title}</h1></div>
-      <p className="legal-draft" role="note">{t.legal.draftNote}</p>
+      <div className="title">
+        {me ? <Link className="back" href="/">{me.role === "team" ? t.editor.teamPlays : t.editor.myPlays}</Link>
+          : <Link className="back" href="/">{t.legal.toStart}</Link>}
+        <h1>{page.title}</h1>
+      </div>
       {page.sections.map(s => (
         <Fragment key={s.h}>
           <h2>{s.h}</h2>
@@ -21,7 +27,7 @@ export default async function LegalPage({ doc }: { doc: "privacy" | "terms" }) {
           {s.after?.map((p, i) => <p key={i}><Rich text={p} /></p>)}
         </Fragment>
       ))}
-      <p className="gate-alt"><Rich text={page.other} /> · <Link href="/login">{t.legal.toLogin}</Link></p>
+      <LegalFooter />
     </main>
   );
 }

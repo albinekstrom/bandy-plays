@@ -11,6 +11,11 @@ export const COOKIE_OPTIONS = {
   httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/", maxAge: MAX_AGE,
 } as const;
 
+/** An account name: small letters only. A session's name must be one, so no other value
+    signed with the same secret (e.g. the 2FA pending cookie, "2fa-pending:<name>...") can
+    pass as a session. */
+export const NAME_RE = /^[a-zåäö]{2,20}$/;
+
 const enc = new TextEncoder();
 const hex = (b: ArrayBuffer) => [...new Uint8Array(b)].map(x => x.toString(16).padStart(2, "0")).join("");
 
@@ -51,7 +56,7 @@ export async function checkToken(token: string | undefined): Promise<Session | n
   if (parts.length !== 3 && parts.length !== 4) return null;
   const sig = parts.pop()!;
   const [name, exp, ver = "0"] = parts; // no version: a cookie from before versions
-  if (!name || !/^\d+$/.test(exp) || !/^\d+$/.test(ver) || Number(exp) < Date.now() / 1000) return null;
+  if (!name || !NAME_RE.test(name) || !/^\d+$/.test(exp) || !/^\d+$/.test(ver) || Number(exp) < Date.now() / 1000) return null;
   return same(sig, await hmac(parts.join("."))) ? { name, version: Number(ver) } : null;
 }
 

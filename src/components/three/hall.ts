@@ -3,7 +3,7 @@
    long side, corner flags, and shiny ice. Units are metres; x along the rink,
    z across it (the 2D y), y up. Built from code: no photos or downloaded models. */
 import * as THREE from "three";
-import { addBoardRing, addCornerFlags, addIce, addSarg, Beams, canvasTex, type Env, type Surface } from "./common";
+import { addBoardRing, addCornerFlags, addIce, addSarg, Beams, boardTexts, canvasTex, type Env, type Surface } from "./common";
 
 const WALL = 8, PEAK = 17;            // eaves and ridge height
 
@@ -16,7 +16,7 @@ const corrugated = (repeat: [number, number], base = 150) => canvasTex(64, 8, g 
   }
 }, repeat);
 
-export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface): Env {
+export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const X0 = -14, X1 = L + 14;          // hall ends
   const Z0 = -13, Z1 = W + 17;          // hall sides (stands on the far side)
@@ -103,7 +103,7 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
 
   /* ---------- barrier with boards around the ice ---------- */
   const BX0 = -5, BX1 = L + 5, BZ0 = -5, BZ1 = W + 5, BH = 1.1;
-  addBoardRing(scene, BX0, BX1, BZ0, BZ1, { height: BH, frame: wood });
+  addBoardRing(scene, BX0, BX1, BZ0, BZ1, { height: BH, frame: wood, texts: boardTexts(club) });
 
   /* ---------- wooden stands on the far long side ---------- */
   for (let r = 0; r < 7; r++) {

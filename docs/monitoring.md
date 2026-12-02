@@ -31,7 +31,7 @@ As documented by Vercel at the time of writing (verify, it changes):
 
 ## Option B: plan-independent fallback
 
-1. **External uptime monitor.** `/api/version` is public and returns `{ "id": "<build id>" }` with 200. Create a free monitor (UptimeRobot, Better Stack or similar): `https://bandy-plays.vercel.app/api/version`, every 5 minutes, alert by email/SMS on non-200. It does not touch the database, so also add a monitor on a public page that does, or ask for a `/api/health` route that does a `SELECT 1`.
+1. **External uptime monitor.** `/api/version` is public and returns `{ "id": "<build id>" }` with 200. Create a free monitor (UptimeRobot, Better Stack or similar): `https://lovtac.se/api/version`, every 5 minutes, alert by email/SMS on non-200. It does not touch the database, so also add a monitor on a public page that does, or ask for a `/api/health` route that does a `SELECT 1`.
 2. **Logs.** Either check Project > Logs for the codes above (for example weekly and after each deploy), or set up a **Log Drain** (a paid Vercel feature) to an external service that can alert on a text match such as `PLAY_SAVE_FAILED`.
 
 ## Testing that you would find out

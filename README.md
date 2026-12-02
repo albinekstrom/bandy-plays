@@ -1,6 +1,6 @@
-# Bandyspel
+# Lovtac
 
-Draw bandy plays step by step, play them back, and see them in 3D. Live at https://bandy-plays.vercel.app.
+The tactics board for bandy coaches: draw plays step by step, play them back, and see them in 3D. Live at https://lovtac.se.
 
 ## Run locally (macOS)
 
@@ -8,7 +8,7 @@ Draw bandy plays step by step, play them back, and see them in 3D. Live at https
 xcode-select --install                  # git
 brew install node gh                    # Homebrew: https://brew.sh
 gh auth login
-gh repo clone albinekstrom/bandy-plays && cd bandy-plays
+gh repo clone albinekstrom/lovtac && cd lovtac
 npm install
 cp .env.example .env.local              # fill in APP_PASSWORD and AUTH_SECRET (openssl rand -hex 32)
 npm run dev                             # http://localhost:3000, log in as "daniel" with APP_PASSWORD

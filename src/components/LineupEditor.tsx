@@ -1,15 +1,20 @@
 "use client";
-/* The team's lineup: drag the players on the ice into place, name them, give each a
-   two-letter position. Substitutes (avbytare) sit on the bench by the middle line, under
-   the rink; drag a player between bench and ice. Saves by itself. */
+/* The team's lineup: drag the players on the ice into place. Substitutes (avbytare) sit on the
+   bench by the middle line (under the rink; on a standing phone rink, beside it). The player
+   lists sit in a panel beside the rink (under it on a phone) with two tabs, "Start 11" and
+   "Avbytare"; the panel can be hidden so the rink fills the screen, e.g. on a TV, and this
+   device remembers it. Drag a substitute onto a player on the ice, or pick him in "Byter mot",
+   to draw who he replaces; drag him to an empty spot to put him on. Saves by itself. */
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import Rink from "./Rink";
 import { DEFAULT_SPORT } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
-import { ON_ICE, MAX_PLAYERS, POS_RE, onIce, type Lineup, type LineupPlayer } from "@/lib/lineup";
+import { ON_ICE, MAX_PLAYERS, POS_RE, onIce, tidySubs, type Lineup, type LineupPlayer } from "@/lib/lineup";
 import { saveLineup } from "@/app/uppstallning/actions";
+import Icon from "./Icon";
+import EmptyState from "./EmptyState";
 
 // the lineup is for the team's one sport; per-team sports come with multiple teams (#11)
 const SPORT = DEFAULT_SPORT;
@@ -19,10 +24,12 @@ const MIDY = W / 2;
 const newId = () => globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2);
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 const R = 3.2;              // player circle radius on this page (bigger than in plays)
+const HIT = R * 1.6;        // how near a substitute must be dropped to a player to replace him
 const BENCH_Y = W + 7;      // first bench row, under the rink
 const BENCH_ROW = 10;       // metres between bench rows
 const BENCH_GAP = 9;        // metres between substitutes
 const PER_ROW = 9;
+const PANEL_KEY = "bp-lineup-panel"; // "0": the list is hidden on this device
 const round = (v: number) => Math.round(v * 10) / 10;
 
 /** Where substitute i sits: rows centred on the middle line. */
@@ -31,23 +38,54 @@ function benchSpot(i: number, n: number): [number, number] {
   return [L / 2 + (i % PER_ROW - (inRow - 1) / 2) * BENCH_GAP, BENCH_Y + row * BENCH_ROW];
 }
 
-export default function LineupEditor({ initial, canEdit }: { initial: Lineup; canEdit: boolean }) {
+type Tab = "ice" | "bench";
+
+export default function LineupEditor({ initial, canEdit, team = false, teamName }: { initial: Lineup; canEdit: boolean; team?: boolean; teamName: string }) {
   const t = useT();
-  const [players, setPlayers] = useState<LineupPlayer[]>(initial.players);
+  const [players, setRaw] = useState<LineupPlayer[]>(initial.players);
   const [saved, setSaved] = useState(JSON.stringify(initial.players));
   const [status, setStatus] = useState<{ busy: boolean; error: string | null }>({ busy: false, error: null });
   const [sel, setSel] = useState<string | null>(null);
   const [drag, setDrag] = useState<{ id: string; x: number; y: number } | null>(null);
+  const [tab, setTab] = useState<Tab>("ice");
+  const [panel, setPanel] = useState(true);
+  const [portrait, setPortrait] = useState(false);
+  const worldRef = useRef<SVGGElement>(null);
   const svgRef = useRef<SVGSVGElement>(null);
   const busy = useRef(false);
 
+  // read after mount, so the server render and the first client render agree
+  useEffect(() => {
+    const load = () => { try { setPanel(localStorage.getItem(PANEL_KEY) !== "0"); } catch { /* storage blocked */ } };
+    load();
+  }, []);
+  const togglePanel = () => setPanel(v => {
+    try { localStorage.setItem(PANEL_KEY, v ? "0" : "1"); } catch { /* storage blocked */ }
+    return !v;
+  });
+
+  // a standing rink on narrow portrait screens (we attack upwards, the bench at the side)
+  useEffect(() => {
+    const mq = matchMedia("(max-width: 700px) and (orientation: portrait)");
+    const on = () => setPortrait(mq.matches);
+    on();
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+
+  // every change keeps the substitutions sound (a line only to someone on the ice)
+  const setPlayers = (f: (ps: LineupPlayer[]) => LineupPlayer[]) => setRaw(ps => tidySubs(f(ps)));
+
   const ice = players.filter(onIce);
   const bench = players.filter(p => !onIce(p));
+  const byId = new Map(players.map(p => [p.id, p]));
   const json = JSON.stringify(players);
   const dirty = json !== saved;
   const bad = players.some(p => !POS_RE.test(p.pos));
   const rows = Math.max(1, Math.ceil(bench.length / PER_ROW));
   const viewH = W + 3 + 4 + rows * BENCH_ROW;
+  /** A point on the rink (metres) where it is drawn: the same, or turned a quarter for the standing rink. */
+  const onScreen = (x: number, y: number): [number, number] => (portrait ? [y, L - x] : [x, y]);
 
   // the newest edit, for a save started from a timer or from a link
   const latest = useRef({ json, saved, bad });
@@ -96,11 +134,9 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
 
   const update = (id: string, patch: Partial<LineupPlayer>) => setPlayers(ps => ps.map(p => (p.id === id ? { ...p, ...patch } : p)));
 
+  /** The pointer in rink metres (through the rink's own turn on a standing rink). */
   const toWorld = (e: React.PointerEvent): [number, number] => {
-    const svg = svgRef.current!;
-    const pt = svg.createSVGPoint();
-    pt.x = e.clientX; pt.y = e.clientY;
-    const w = pt.matrixTransform(svg.getScreenCTM()!.inverse());
+    const w = new DOMPoint(e.clientX, e.clientY).matrixTransform(worldRef.current!.getScreenCTM()!.inverse());
     return [clamp(w.x, 0, L), clamp(w.y, 0, viewH - 3)];
   };
 
@@ -118,8 +154,15 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
     if (ice.length >= ON_ICE) return;
     const p = players.find(x => x.id === id)!;
     const [x, y] = at ?? spotFor(p.pos);
-    update(id, { x: round(x), y: round(y) });
+    setPlayers(ps => ps.map(q => (q.id === id ? { id: q.id, name: q.name, pos: q.pos, x: round(x), y: round(y) } : q)));
   };
+  const setReplaces = (id: string, target: string | null) =>
+    setPlayers(ps => ps.map(p => {
+      if (p.id !== id) return p;
+      const { replaces: _r, ...rest } = p;
+      void _r;
+      return target ? { ...rest, replaces: target } : rest;
+    }));
   const addSub = () => {
     if (players.length >= MAX_PLAYERS) return;
     const id = newId();
@@ -128,20 +171,48 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
   };
   const remove = (id: string) => { setPlayers(ps => ps.filter(p => p.id !== id)); if (sel === id) setSel(null); };
 
+  /** The player on the ice under a dragged substitute, if any. */
+  const dragged = drag ? byId.get(drag.id) : undefined;
+  const target = drag && dragged && !onIce(dragged)
+    ? ice.reduce<{ p: LineupPlayer; d: number } | null>((best, p) => {
+        const d = Math.hypot(p.x! - drag.x, p.y! - drag.y);
+        return d < HIT && (!best || d < best.d) ? { p, d } : best;
+      }, null)?.p ?? null
+    : null;
+
   const drop = () => {
     if (!drag) return;
-    const p = players.find(x => x.id === drag.id);
+    const p = byId.get(drag.id);
     setDrag(null);
     if (!p) return;
     const onRink = drag.y <= W;
     if (onIce(p)) {
       if (onRink) update(p.id, { x: round(drag.x), y: round(drag.y) });
       else toBench(p.id); // dragged off the ice onto the bench
+    } else if (target) {
+      setReplaces(p.id, p.replaces === target.id ? null : target.id); // the same player again takes it back
     } else if (onRink) toIce(p.id, [drag.x, drag.y]); // in from the bench (not if 11 are on)
   };
 
+  const label = (p: LineupPlayer) => (p.name ? `${p.pos} ${p.name}` : p.pos);
+  // on the rink: first names only, and the name above the piece when another piece sits just under it on screen
+  const firstName = (p: LineupPlayer) => p.name.trim().split(/\s+/)[0] ?? "";
+  const crowdedBelow = (p: LineupPlayer, x: number, y: number) => {
+    const [sx, sy] = onScreen(x, y);
+    return ice.some(q => {
+      if (q.id === p.id) return false;
+      const [qx, qy] = onScreen(q.x!, q.y!);
+      return qy > sy && qy - sy < 10 && Math.abs(qx - sx) < 7;
+    });
+  };
+  // a substitute without a position of his own ("A") shows his initials
+  const shown = (p: LineupPlayer) => {
+    if (onIce(p) || p.pos !== "A" || !p.name.trim()) return p.pos;
+    return p.name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  };
+
   const piece = (p: LineupPlayer, x: number, y: number) => (
-    <g key={p.id} transform={`translate(${x} ${y})`} className={"lu-p" + (canEdit ? " drag" : "") + (drag?.id === p.id ? " dragging" : "")}
+    <g key={p.id} transform={`translate(${x} ${y})`} className={"lu-p" + (canEdit ? " drag" : "") + (drag?.id === p.id ? " dragging" : "") + (target?.id === p.id ? " target" : "")}
       onPointerDown={e => {
         setSel(p.id);
         if (!canEdit) return;
@@ -149,71 +220,157 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
         setDrag({ id: p.id, x: wx, y: wy });
         try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* stale pointer */ }
       }}>
-      <circle className={"p-us" + (sel === p.id ? " selected" : "")} r={R} />
-      <text className="lu-pos-t" y={0.1} style={p.pos.length > 1 ? { fontSize: "2.3px" } : undefined}>{p.pos}</text>
-      {p.name && <text className="lu-tag" y={R + 2.8}>{p.name}</text>}
+      {/* upright on the standing rink too: turned back against the rink's own turn */}
+      <g transform={portrait ? "rotate(90)" : undefined}>
+        <circle className={"p-us" + (sel === p.id ? " selected" : "")} r={R} />
+        <text className="lu-pos-t" dy="0.335em" style={shown(p).length > 1 ? { fontSize: "2.3px" } : undefined}>{shown(p)}</text>
+        {/* a standing rink's bench is a column: no room for names there (they are in the list) */}
+        {p.name && (onIce(p) || !portrait) && (onIce(p) && crowdedBelow(p, x, y)
+          ? <text className="lu-tag" y={-R - 0.9}>{firstName(p)}</text>
+          : <text className="lu-tag" y={R + 2.8}>{firstName(p)}</text>)}
+      </g>
     </g>
   );
 
-  const row = (p: LineupPlayer, isIce: boolean) => (
-    <li key={p.id} className={"lu-row" + (sel === p.id ? " sel" : "")} onClick={() => setSel(p.id)}>
-      <input className={"lu-pos" + (POS_RE.test(p.pos) ? "" : " bad")} value={p.pos} maxLength={2} disabled={!canEdit}
-        onChange={e => update(p.id, { pos: e.target.value.toUpperCase().replace(/[^A-ZÅÄÖ]/g, "") })}
-        aria-label={t.lineup.posAria(p.name)} />
-      <input className="lu-name" value={p.name} maxLength={30} placeholder={t.lineup.name} disabled={!canEdit}
-        onChange={e => update(p.id, { name: e.target.value })} aria-label={`Namn, ${p.pos}`} />
-      {canEdit && (isIce
-        ? <button type="button" className="tg" onClick={e => { e.stopPropagation(); toBench(p.id); }}>{t.lineup.toBench}</button>
-        : <>
-          <button type="button" className="tg" onClick={e => { e.stopPropagation(); toIce(p.id); }} disabled={ice.length >= ON_ICE} title={ice.length >= ON_ICE ? t.lineup.iceFull(ON_ICE) : undefined}>{t.lineup.toIce}</button>
-          <button type="button" className="lu-x" aria-label={t.lineup.remove(p.name || p.pos)} onClick={e => { e.stopPropagation(); remove(p.id); }}>✕</button>
-        </>)}
-    </li>
-  );
+  /** A line from a substitute's seat to whom he replaces, stopping at the circle's edge. */
+  const subLine = (key: string, from: [number, number], to: [number, number], live = false) => {
+    const [x1, y1] = from, [x2, y2] = to;
+    const d = Math.hypot(x2 - x1, y2 - y1);
+    if (d < R * 2.2) return null;
+    const ux = (x2 - x1) / d, uy = (y2 - y1) / d;
+    return <line key={key} className={"lu-sub" + (live ? " live" : "")} markerEnd="url(#lu-arrow)"
+      x1={x1 + ux * R} y1={y1 + uy * R} x2={x2 - ux * (R + 0.9)} y2={y2 - uy * (R + 0.9)} />;
+  };
+
+  const row = (p: LineupPlayer, isIce: boolean) => {
+    const replaces = !isIce && p.replaces ? byId.get(p.replaces) : undefined;
+    return (
+      <li key={p.id} className={"lu-row" + (sel === p.id ? " sel" : "")} onClick={() => setSel(p.id)}>
+        <input className={"lu-pos" + (POS_RE.test(p.pos) ? "" : " bad")} value={p.pos} maxLength={2} disabled={!canEdit}
+          onChange={e => update(p.id, { pos: e.target.value.toUpperCase().replace(/[^A-ZÅÄÖ]/g, "") })}
+          aria-label={t.lineup.posAria(p.name)} />
+        <div className="lu-row-body">
+          <div className="lu-row-main">
+            <input className="field lu-name" value={p.name} maxLength={30} placeholder={canEdit ? t.lineup.name : ""} disabled={!canEdit}
+              onChange={e => update(p.id, { name: e.target.value })} aria-label={`${t.lineup.name}, ${p.pos}`} />
+            {canEdit && (isIce
+              ? <button type="button" className="tg" onClick={e => { e.stopPropagation(); toBench(p.id); }}>{t.lineup.toBench}</button>
+              : <>
+                <button type="button" className="tg" onClick={e => { e.stopPropagation(); toIce(p.id); }} disabled={ice.length >= ON_ICE} title={ice.length >= ON_ICE ? t.lineup.iceFull(ON_ICE) : undefined}>{t.lineup.toIce}</button>
+                <button type="button" className="icon-btn lu-x" aria-label={t.lineup.remove(p.name || p.pos)} onClick={e => { e.stopPropagation(); remove(p.id); }}><Icon name="close" /></button>
+              </>)}
+          </div>
+          {/* whom a substitute replaces: picked here, or by dragging him onto the player */}
+          {!isIce && canEdit && (
+            <label className="lu-repl">
+              <span>{t.board.lineupReplaces}</span>
+              <select className="field" value={p.replaces ?? ""} onChange={e => setReplaces(p.id, e.target.value || null)}>
+                <option value="">{t.board.lineupReplacesNone}</option>
+                {ice.map(q => <option key={q.id} value={q.id}>{q.name ? `${q.pos} – ${q.name}` : q.pos}</option>)}
+              </select>
+            </label>
+          )}
+          {replaces && !canEdit && <p className="lu-subfor">{t.lineup.subFor(label(replaces))}</p>}
+        </div>
+      </li>
+    );
+  };
 
   const benchW = Math.min(PER_ROW, Math.max(1, bench.length)) * BENCH_GAP + 2;
+  const seat = (id: string): [number, number] => benchSpot(bench.findIndex(p => p.id === id), bench.length);
+  // the bench's label: left of the row, or under the column on a standing rink
+  const benchLabel = portrait
+    ? { at: onScreen(benchSpot(0, bench.length)[0], BENCH_Y), dy: R + 4, anchor: "middle" as const }
+    : { at: [L / 2 - benchW / 2 - 1.2, BENCH_Y] as [number, number], dy: 0, anchor: "end" as const };
+  const tabs: Tab[] = ["ice", "bench"];
+  const onTabKey = (e: React.KeyboardEvent<HTMLButtonElement>) => {
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const next = tab === "ice" ? "bench" : "ice";
+    setTab(next);
+    document.getElementById("lu-tab-" + next)?.focus();
+  };
 
   return (
     <>
     <header className="top">
       <div className="title">
-        <Link className="back" href="/" onClick={leave}>{t.lineup.back}</Link>
+        <Link className="back" href="/" onClick={leave}><Icon name="left" size={18} />{team ? t.board.back.team : t.board.back.mine}</Link>
+        <span className="kicker">{teamName}</span>
         <h1>{t.lineup.title}</h1>
       </div>
-    </header>
-    <div className="lineup">
-      <div className="lu-bar">
-        {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
+      <div className="bar">
         {canEdit && (
           <span className={"save " + (status.busy ? "saving" : status.error ? "error" : dirty ? "dirty" : "saved")} role="status">
             {status.busy ? t.editor.saveState.saving : status.error ? status.error : bad ? t.lineup.badPos : dirty ? t.editor.saveState.dirty : t.editor.saveState.saved}
           </span>
         )}
+        {/* hide the lists so the rink fills the screen (a TV); this device remembers it */}
+        <button type="button" className="btn ghost lu-toggle" aria-expanded={panel} aria-controls="lu-panel" onClick={togglePanel}>
+          <Icon name="panel" />{panel ? t.board.lineupHidePanel : t.board.lineupShowPanel}
+        </button>
       </div>
-
+    </header>
+    {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
+    <div className={"lineup" + (panel ? "" : " full") + (portrait ? " standing" : "")}>
       <figure className="lu-rink">
-        <svg ref={svgRef} viewBox={`-4 -3 113 ${viewH}`} role="img" aria-label={t.lineup.rinkAria}
+        <svg ref={svgRef} viewBox={portrait ? `-3 -4 ${viewH} ${L + 12}` :`-4 -3 ${L + 8} ${viewH}`} role="img" aria-label={t.lineup.rinkAria}
           onPointerMove={e => { if (drag) { const [x, y] = toWorld(e); setDrag({ ...drag, x, y }); } }}
           onPointerUp={drop} onPointerCancel={() => setDrag(null)}>
-          <Rink portrait={false} sport={SPORT} zone={null} />
-          {/* the bench by the middle line */}
-          <text className="lu-bench-t" x={L / 2 - benchW / 2 - 1.2} y={W + 2 + BENCH_ROW / 2}>{t.lineup.bench}</text>
-          <g className="players">
-            {bench.map((p, i) => { const [x, y] = drag?.id === p.id ? [drag.x, drag.y] : benchSpot(i, bench.length); return piece(p, x, y); })}
-            {ice.map(p => (drag?.id === p.id ? piece(p, drag.x, drag.y) : piece(p, p.x!, p.y!)))}
+          <defs>
+            <marker id="lu-arrow" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+              <path d="M0 0 L10 5 L0 10 z" className="lu-arrow" />
+            </marker>
+          </defs>
+          <g ref={worldRef} transform={portrait ? `matrix(0 -1 1 0 0 ${L})` : undefined}>
+            <Rink portrait={portrait} sport={SPORT} zone={null} />
+            <g className="lu-subs">
+              {bench.map(p => {
+                const to = p.replaces ? byId.get(p.replaces) : undefined;
+                if (!to || !onIce(to) || drag?.id === p.id || drag?.id === to.id) return null;
+                return subLine(p.id, seat(p.id), [to.x!, to.y!]);
+              })}
+              {/* while a substitute is dragged: from his seat to the pointer */}
+              {drag && dragged && !onIce(dragged) && subLine("live", seat(dragged.id), target ? [target.x!, target.y!] : [drag.x, drag.y], true)}
+            </g>
+            <g className="players">
+              {bench.map((p, i) => { const [x, y] = drag?.id === p.id ? [drag.x, drag.y] : benchSpot(i, bench.length); return piece(p, x, y); })}
+              {ice.map(p => (drag?.id === p.id ? piece(p, drag.x, drag.y) : piece(p, p.x!, p.y!)))}
+            </g>
           </g>
+          {bench.length > 0 && (
+            <text className="lu-bench-t" x={benchLabel.at[0]} y={benchLabel.at[1] + benchLabel.dy} dy="0.35em" textAnchor={benchLabel.anchor}>{t.lineup.bench}</text>
+          )}
         </svg>
       </figure>
 
-      <section className="lu-list lu-ice">
-        <h2 className="sec-h">{t.lineup.onIce(ice.length, ON_ICE)}</h2>
-        <ul>{ice.map(p => row(p, true))}</ul>
-      </section>
-      <section className="lu-list lu-bench">
-        <h2 className="sec-h">{t.lineup.subs(bench.length)}</h2>
-        {bench.length ? <ul>{bench.map(p => row(p, false))}</ul> : <p className="lu-note">{t.lineup.noSubs}</p>}
-        {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
-      </section>
+      {panel && (
+        <aside id="lu-panel" className="lu-panel" aria-label={t.board.lineupTabs}>
+          <div className="seg lu-tabs" role="tablist" aria-label={t.board.lineupTabs}>
+            {tabs.map(k => (
+              <button key={k} id={"lu-tab-" + k} type="button" role="tab" aria-selected={tab === k} aria-controls="lu-tabpanel" tabIndex={tab === k ? 0 : -1}
+                onClick={() => setTab(k)} onKeyDown={onTabKey}>
+                {k === "ice" ? t.lineup.start11 : t.lineup.subs(bench.length)}
+              </button>
+            ))}
+          </div>
+          <div id="lu-tabpanel" className="lu-panel-body" role="tabpanel" aria-labelledby={"lu-tab-" + tab}>
+            {tab === "ice" ? (
+              <ul>{ice.map(p => row(p, true))}</ul>
+            ) : <>
+              {canEdit && <p className="lu-note">{t.lineup.dragHint}</p>}
+              {bench.length ? <>
+                <ul>{bench.map(p => row(p, false))}</ul>
+                {canEdit && <button type="button" className="btn ghost lu-add" onClick={addSub} disabled={players.length >= MAX_PLAYERS}><Icon name="plus" />{t.board.lineupAddSub}</button>}
+              </> : (
+                <EmptyState small title={t.lineup.noSubs}>
+                  {canEdit && <button type="button" className="btn ghost lu-add" onClick={addSub} disabled={players.length >= MAX_PLAYERS}><Icon name="plus" />{t.board.lineupAddSub}</button>}
+                </EmptyState>
+              )}
+            </>}
+          </div>
+        </aside>
+      )}
     </div>
     </>
   );

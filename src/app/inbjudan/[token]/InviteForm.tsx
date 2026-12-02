@@ -1,0 +1,24 @@
+"use client";
+import { useActionState } from "react";
+import { acceptInvite } from "@/app/login/actions";
+import { MIN_PASSWORD } from "@/lib/password";
+import { useT } from "@/lib/i18n/client";
+
+export default function InviteForm({ token }: { token: string }) {
+  const t = useT();
+  const [msg, action, pending] = useActionState(acceptInvite, null);
+  return (
+    <form action={action} className="gate-form">
+      <input type="hidden" name="token" value={token} />
+      <label htmlFor="name">{t.invite.name}</label>
+      <input id="name" name="name" className="field field-name" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+        pattern="[A-Za-zÅÄÖåäö]{2,20}" title={t.errors.nameRule} autoFocus required />
+      <label htmlFor="pass">{t.invite.passwordMin(MIN_PASSWORD)}</label>
+      <input id="pass" name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+      <label htmlFor="pass2">{t.invite.passwordAgain}</label>
+      <input id="pass2" name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
+      <button className="btn big" type="submit" disabled={pending}>{t.invite.create}</button>
+      <p className="msg" role="status" aria-live="polite">{msg}</p>
+    </form>
+  );
+}
