@@ -606,6 +606,28 @@ export const sv = {
       ],
     },
   },
+  /* the board pages (play, edit, presentation, remote, lineup): the redesign's own words */
+  board: {
+    back: { mine: "Alla spel", team: "Lagets spel", demo: "Demospel" },
+    hintPlay: "Tryck på en spelare för att se vad hen ser. Dubbeltryck, eller välj 3D, för att stå i spelarens skor.",
+    shareButton: "Dela länk",
+    shareIntro: "En länk till spelet som vem som helst kan öppna utan att logga in. De kan titta, köra quiz och se 3D, men inte ändra något. Du kan stänga av länken när du vill.",
+    shareCreate: "Skapa länk",
+    threeD: "3D",
+    view: "Visning",
+    legendRun: "Fyrkantigt steg slutar med en åkning",
+    legendPass: "Runt steg slutar med en passning",
+    stepButton: "Steg",
+    stepTextLabel: (k: number, n: number) => `Text för steg ${k} av ${n}`,
+    coach: "Tränare",
+    remoteMiniAria: (k: number) => `Planen i steg ${k}`,
+    lineupHidePanel: "Dölj listan",
+    lineupShowPanel: "Visa listan",
+    lineupTabs: "Spelarlistor",
+    lineupReplaces: "Byter mot",
+    lineupReplacesNone: "Ingen",
+    lineupAddSub: "Lägg till avbytare",
+  },
 };
 
 export type Dict = typeof sv;
