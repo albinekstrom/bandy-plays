@@ -6,6 +6,7 @@ import { startTransition, useActionState, useEffect, useState } from "react";
 import { useT } from "@/lib/i18n/client";
 import { shareWithTeam } from "@/app/konton/actions";
 import { TeamLoginForm } from "@/app/konton/forms";
+import Icon from "./Icon";
 
 export default function ShareTeam({ plays, shared, url, qr }: {
   plays: { id: string; name: string }[];
@@ -36,7 +37,7 @@ export default function ShareTeam({ plays, shared, url, qr }: {
         <div className="pop-card share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
           <header className="share-head">
             <h2 id="share-title">{t.share.title}</h2>
-            <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>{t.common.close}</button>
+            <button className="icon-btn" type="button" aria-label={t.common.close} onClick={() => setOpen(false)}><Icon name="close" /></button>
           </header>
           <p className="pop-k">{t.share.note}</p>
           {/* submitted by hand: a form action would reset the ticked boxes to unticked */}

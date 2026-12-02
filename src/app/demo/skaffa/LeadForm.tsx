@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useActionState } from "react";
 import { requestTrial, type LeadState } from "./actions";
 import { LEAD_MAX } from "@/lib/leads-limits";
@@ -9,16 +10,26 @@ const idle: LeadState = { status: "idle" };
 export default function LeadForm() {
   const t = useT();
   const [s, action, pending] = useActionState(requestTrial, idle);
-  if (s.status === "ok") return <p className="msg lead-thanks" role="status">{t.leads.thanks}</p>;
+  if (s.status === "ok") return <>
+    <p className="msg lead-thanks" role="status">{t.leads.thanks}</p>
+    <Link className="btn ghost" href="/demo">{t.demo.back}</Link>
+  </>;
   const bad = (f: string) => (s.field === f ? true : undefined);
   return (
     <form action={action} className="gate-form lead-form">
       <label htmlFor="l-name">{t.leads.name}</label>
       <input id="l-name" name="name" className="field" autoComplete="name" maxLength={LEAD_MAX.name} required aria-invalid={bad("name")} />
-      <label htmlFor="l-club">{t.leads.club}</label>
-      <input id="l-club" name="club" className="field" autoComplete="organization" maxLength={LEAD_MAX.club} required aria-invalid={bad("club")} />
-      <label htmlFor="l-team">{t.leads.team}</label>
-      <input id="l-team" name="team" className="field" placeholder={t.leads.teamHint} maxLength={LEAD_MAX.team} required aria-invalid={bad("team")} />
+      {/* club and team side by side where there is room */}
+      <div className="lead-pair">
+        <div>
+          <label htmlFor="l-club">{t.leads.club}</label>
+          <input id="l-club" name="club" className="field" autoComplete="organization" maxLength={LEAD_MAX.club} required aria-invalid={bad("club")} />
+        </div>
+        <div>
+          <label htmlFor="l-team">{t.leads.team}</label>
+          <input id="l-team" name="team" className="field" placeholder={t.leads.teamHint} maxLength={LEAD_MAX.team} required aria-invalid={bad("team")} />
+        </div>
+      </div>
       <label htmlFor="l-email">{t.leads.email}</label>
       <input id="l-email" name="email" type="email" className="field" autoComplete="email" maxLength={LEAD_MAX.email} required aria-invalid={bad("email")} />
       <label htmlFor="l-phone">{t.leads.phone}</label>

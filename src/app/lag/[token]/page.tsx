@@ -25,7 +25,7 @@ export default async function JoinTeam({ params }: PageProps<"/lag/[token]">) {
     <main className="gate">
       <div className="title"><span className="kicker">{teamName}</span><h1>{t.team.title}</h1></div>
       <p className="gate-alt">{t.team.intro}</p>
-      {me && me.role !== "team" && <p className="gate-alt"><Rich text={t.team.switchNote(me.name.toUpperCase())} /></p>}
+      {me && me.role !== "team" && <p className="notice" role="note"><Rich text={t.team.switchNote(me.name.toUpperCase())} /></p>}
       <JoinTeamForm token={token} />
       <LangSwitch />
       <LegalFooter />

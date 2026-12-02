@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { getT } from "@/lib/i18n/server";
 import Rich from "@/components/Rich";
 import LangSwitch from "@/components/LangSwitch";
@@ -14,7 +15,7 @@ export default async function TrialPage() {
   const t = await getT();
   return (
     <main className="gate">
-      <div className="title"><span className="kicker">{t.app.name}</span><h1>{t.leads.title}</h1></div>
+      <div className="title"><Link className="back" href="/demo">{t.leads.back}</Link><h1>{t.leads.title}</h1></div>
       <p className="gate-alt lead-intro">{t.leads.intro}</p>
       <LeadForm />
       <p className="gate-alt"><Rich text={t.leads.consent} /></p>

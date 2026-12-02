@@ -1,4 +1,6 @@
 import { Fragment } from "react";
+import Link from "next/link";
+import { currentUser } from "@/lib/auth";
 import Rich from "./Rich";
 import LegalFooter from "./LegalFooter";
 import { getT } from "@/lib/i18n/server";
@@ -9,9 +11,14 @@ import { getT } from "@/lib/i18n/server";
 export default async function LegalPage({ doc }: { doc: "privacy" | "terms" }) {
   const t = await getT();
   const page = t.legal[doc];
+  const me = await currentUser(); // back to the plays, or to the login for a visitor
   return (
     <main className="legal">
-      <div className="title"><span className="kicker">{t.app.name}</span><h1>{page.title}</h1></div>
+      <div className="title">
+        {me ? <Link className="back" href="/">{me.role === "team" ? t.editor.teamPlays : t.editor.myPlays}</Link>
+          : <Link className="back" href="/login">{t.legal.toLogin}</Link>}
+        <h1>{page.title}</h1>
+      </div>
       {page.sections.map(s => (
         <Fragment key={s.h}>
           <h2>{s.h}</h2>

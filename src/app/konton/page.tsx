@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
+import { isSuperAdmin } from "@/lib/superadmin";
 import { usersReady, TEAM_NAME } from "@/lib/users";
 import { invites } from "@/lib/invites";
 import { getT, locale } from "@/lib/i18n/server";
@@ -31,14 +32,16 @@ export default async function Settings() {
   const players = all.filter(x => x.role === "player"); // from before everyone was a trainer
   const pending = admin ? await invites().pending() : [];
   const teamName = (await u.teamName()) ?? t.app.club;
+  const superAdmin = await isSuperAdmin();
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
       <header className="top">
         <div className="title">
-          <Link className="back" href="/">{t.accounts.back}</Link>
+          <Link className="back" href="/">{team ? t.editor.teamPlays : t.accounts.back}</Link>
           <h1>{t.accounts.title}</h1>
         </div>
+        {superAdmin && <div className="bar"><Link className="btn ghost" href="/admin">{t.admin.title}</Link></div>}
       </header>
       <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), t.roles[me.role])} /></p>
       {admin && <>

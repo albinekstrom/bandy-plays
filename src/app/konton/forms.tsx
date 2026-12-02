@@ -54,8 +54,9 @@ export function InviteForm() {
   };
   return (
     <form action={action} className="acc-form" onSubmit={() => setCopied(false)}>
-      <button className={"btn" + (url ? " ghost" : "")} type="submit" disabled={pending}>{url ? t.invite.another : t.invite.make}</button>
+      {!url && <button className="btn" type="submit" disabled={pending}>{t.invite.make}</button>}
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+      {/* once made: the link first, then the QR code, and a quiet way to make another */}
       {url && <>
         <span className="share-row">
           <input readOnly value={url} onFocus={e => e.currentTarget.select()} aria-label={t.invite.link} />
@@ -63,6 +64,7 @@ export function InviteForm() {
         </span>
         <button className="btn ghost" type="button" onClick={share}>{t.invite.share}</button>
         {res?.qr && <div className="team-qr" role="img" aria-label={t.invite.qrAlt} dangerouslySetInnerHTML={{ __html: res.qr }} />}
+        <button className="btn ghost sm" type="submit" disabled={pending}>{t.invite.another}</button>
       </>}
     </form>
   );
@@ -100,12 +102,13 @@ export function TeamLoginForm({ url, qr }: { url: string | null; qr: string | nu
     if (!navigator.share) return copy();
     try { await navigator.share({ title: t.app.name, url }); } catch { /* cancelled */ }
   };
+  // turning the link off is destructive, so its button is red even before it is armed
   const confirm = (what: "renew" | "close", ask: string, sure: string) => armed === what
     ? <span className="code-row">
         <button className="btn danger" type="submit" name="do" value={what} disabled={pending}>{sure}</button>
         <button className="btn ghost" type="button" onClick={() => setArmed(null)}>{t.common.cancel}</button>
       </span>
-    : <button className="btn ghost" type="button" onClick={() => setArmed(what)}>{ask}</button>;
+    : <button className={"btn ghost" + (what === "close" ? " danger" : "")} type="button" onClick={() => setArmed(what)}>{ask}</button>;
   return (
     <form action={action} className="acc-form" onSubmit={() => { setArmed(null); setCopied(false); }}>
       <label>{t.accounts.teamLink}
