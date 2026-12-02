@@ -70,6 +70,20 @@ test("a short AUTH_SECRET is refused", async () => {
   finally { process.env.AUTH_SECRET = SECRET; }
 });
 
+test("only an account name passes as a session's name (a pending 2FA cookie never does)", async () => {
+  const exp = String(Math.floor(Date.now() / 1000) + 3600);
+  // the pending cookie's MAC is over "2fa-pending:<name>.<exp>.<ver>" with the same secret:
+  // moved into the name it must not pass as a session
+  const body = "2fa-pending:daniel." + exp + ".3";
+  assert.equal(await checkToken(body + "." + sign(body)), null);
+  for (const name of ["Daniel", "d", "daniel1", "a".repeat(21), "da niel"]) {
+    const b = name + "." + exp + ".0";
+    assert.equal(await checkToken(b + "." + sign(b)), null, name);
+  }
+  const ok = "åsa." + exp + ".0";
+  assert.deepEqual(await checkToken(ok + "." + sign(ok)), { name: "åsa", version: 0 });
+});
+
 test("same compares strings exactly", () => {
   assert.ok(same("abc", "abc"));
   assert.ok(!same("abc", "abd"));

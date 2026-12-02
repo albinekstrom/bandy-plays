@@ -8,13 +8,12 @@ import { invites } from "@/lib/invites";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
-import Rich from "@/components/Rich";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
-import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm } from "./forms";
+import { ChangePasswordForm, InviteForm, RemovePlayer, TeamNameForm, TwoFactorForm } from "./forms";
 
 /* Inställningar: the team's trainers (all admins) and invites, the team's name, language,
-   password and logging out. Sharing plays with the team is under "Dela" on the home page. */
+   password, two-factor and logging out. Sharing plays with the team is under "Dela" on the home page. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.accounts.title} · ${t.app.name}` };
@@ -33,6 +32,7 @@ export default async function Settings() {
   const pending = admin ? await invites().pending() : [];
   const teamName = (await u.teamName()) ?? t.app.club;
   const superAdmin = await isSuperAdmin();
+  const tf = team ? null : await u.twoFactor(me.name);
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
@@ -43,7 +43,8 @@ export default async function Settings() {
         </div>
         {superAdmin && <div className="bar"><Link className="btn ghost" href="/admin">{t.admin.title}</Link></div>}
       </header>
-      <p className="acc-note"><Rich text={t.accounts.signedInAs(team ? teamName : me.name.toUpperCase(), t.roles[me.role])} /></p>
+      {/* the team name is stored text: always plain, never through <Rich> */}
+      <p className="acc-note">{t.accounts.signedInAs} <b>{team ? teamName : me.name.toUpperCase()}</b> · {t.roles[me.role]}</p>
       {admin && <>
         <section className="acc">
           <h2>{t.accounts.trainers}</h2>
@@ -100,6 +101,13 @@ export default async function Settings() {
         <section className="acc">
           <h2>{t.accounts.changeTitle}</h2>
           <ChangePasswordForm />
+        </section>
+      )}
+      {/* trainers turn it on; an account that has it on (whatever its role now) can turn it off */}
+      {(admin || tf?.on) && (
+        <section className="acc">
+          <h2>{t.twoFactor.title}</h2>
+          <TwoFactorForm on={!!tf?.on} left={tf?.backups ?? 0} />
         </section>
       )}
       <section className="acc">

@@ -23,16 +23,23 @@ export default function RemoteControl({ code }: { code: string }) {
   const [busy, setBusy] = useState(false);
 
   const [error, setError] = useState(false);
+  const [tooMany, setTooMany] = useState(false);
 
-  useEffect(() => pollWhileVisible(async signal => {
-    const res = await fetch(`/api/fjarr/${code}`, { cache: "no-store", signal });
-    if (res.status === 404 || res.status === 401) { setLost(true); return; }
-    if (!res.ok) return;
-    const r = await res.json();
-    if (signal.aborted) return;
-    setLost(false);
-    if (r.state) setState(r.state as ScreenState);
-  }, 800), [code]);
+  useEffect(() => {
+    // a wrong code counts as a guess on the server: once it is gone, stop asking
+    let gone = false;
+    return pollWhileVisible(async signal => {
+      if (gone) return;
+      const res = await fetch(`/api/fjarr/${code}`, { cache: "no-store", signal });
+      if (res.status === 429) { gone = true; setTooMany(true); return; }
+      if (res.status === 404 || res.status === 401 || res.status === 403) { gone = true; setLost(true); return; }
+      if (!res.ok) return;
+      const r = await res.json();
+      if (signal.aborted) return;
+      setLost(false);
+      if (r.state) setState(r.state as ScreenState);
+    }, 800);
+  }, [code]);
 
   async function send(cmd: string) {
     setBusy(true);
@@ -50,10 +57,10 @@ export default function RemoteControl({ code }: { code: string }) {
     }
   }
 
-  if (lost) return (
+  if (lost || tooMany) return (
     <main className="gate">
       <div className="title"><h1>{t.remote.lostTitle}</h1></div>
-      <p>{t.remote.lostText(code)}</p>
+      <p>{tooMany ? t.remote.tooMany : t.remote.lostText(code)}</p>
       <Link className="btn" href="/fjarr">{t.remote.enterNew}</Link>
     </main>
   );

@@ -2,7 +2,7 @@
 import { useActionState, useState } from "react";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { changePassword, removeUser, setTeamName, teamLogin, createInvite } from "./actions";
+import { changePassword, removeUser, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
 
 const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
@@ -16,6 +16,74 @@ export function ChangePasswordForm() {
       <label>{t.accounts.newPasswordAgain}<input name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
       <button className="btn" type="submit" disabled={pending}>{t.accounts.change}</button>
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+    </form>
+  );
+}
+
+/* Two-factor for my own account. Off: "Slå på" → QR code and key → code + password → the
+   backup codes, shown once. On: code (or backup code) + password turns it off. The codes stay
+   here when the page re-renders as "on", until "Jag har sparat dem". */
+export function TwoFactorForm({ on, left }: { on: boolean; left: number }) {
+  const t = useT();
+  const [codes, setCodes] = useState<string[] | null>(null);
+  const [note, setNote] = useState<string | null>(null);
+  if (codes) return (
+    <div className="acc-form">
+      <p className="msg ok" role="status">{t.twoFactor.enabled}</p>
+      <h3 className="acc-h3">{t.twoFactor.codesTitle}</h3>
+      <p className="acc-note">{t.twoFactor.codesNote}</p>
+      <ul className="backup-codes">{codes.map(c => <li key={c}><code>{c}</code></li>)}</ul>
+      <button className="btn" type="button" onClick={() => setCodes(null)}>{t.twoFactor.codesDone}</button>
+    </div>
+  );
+  return on
+    ? <TwoFactorOff left={left} onOff={setNote} />
+    : <TwoFactorSetup onCodes={setCodes} note={note} />;
+}
+
+function TwoFactorSetup({ onCodes, note }: { onCodes: (c: string[]) => void; note: string | null }) {
+  const t = useT();
+  const [setup, start, starting] = useActionState(startTwoFactor, null);
+  const [res, enable, enabling] = useActionState(async (prev: TwoFactorResult, form: FormData) => {
+    const r = await enableTwoFactor(prev, form);
+    if (r?.codes) onCodes(r.codes);
+    return r;
+  }, null);
+  if (!setup?.key) return (
+    <form action={start} className="acc-form">
+      <p className="acc-note">{t.twoFactor.offNote}</p>
+      <button className="btn" type="submit" disabled={starting}>{t.twoFactor.start}</button>
+      {(setup?.msg || note) && <p className={"msg" + (setup ? "" : " ok")} role="status">{setup?.msg || note}</p>}
+    </form>
+  );
+  return (
+    <form action={enable} className="acc-form">
+      <p className="acc-note">{t.twoFactor.scan}</p>
+      {/* our own SVG, drawn on the server from the otpauth link */}
+      {setup.qr && <div className="team-qr" role="img" aria-label={t.twoFactor.qrAlt} dangerouslySetInnerHTML={{ __html: setup.qr }} />}
+      <label>{t.twoFactor.key}<input readOnly value={setup.key} className="field" onFocus={e => e.currentTarget.select()} /></label>
+      <label>{t.twoFactor.code}<input name="code" className="field" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,7}" maxLength={7} required /></label>
+      <label>{t.twoFactor.password}<input name="pass" type="password" className="field" autoComplete="current-password" required /></label>
+      <button className="btn" type="submit" disabled={enabling}>{t.twoFactor.enable}</button>
+      {res && !res.ok && <p className="msg" role="status">{res.msg}</p>}
+    </form>
+  );
+}
+
+function TwoFactorOff({ left, onOff }: { left: number; onOff: (msg: string) => void }) {
+  const t = useT();
+  const [res, action, pending] = useActionState(async (prev: TwoFactorResult, form: FormData) => {
+    const r = await disableTwoFactor(prev, form);
+    if (r?.ok) onOff(r.msg);
+    return r;
+  }, null);
+  return (
+    <form action={action} className="acc-form">
+      <p className="acc-note">{t.twoFactor.onNote(left)}</p>
+      <label>{t.twoFactor.codeOrBackup}<input name="code" className="field" autoComplete="one-time-code" autoCapitalize="none" spellCheck={false} maxLength={20} required /></label>
+      <label>{t.twoFactor.password}<input name="pass" type="password" className="field" autoComplete="current-password" required /></label>
+      <button className="btn ghost" type="submit" disabled={pending}>{t.twoFactor.disable}</button>
+      {res && !res.ok && <p className="msg" role="status">{res.msg}</p>}
     </form>
   );
 }

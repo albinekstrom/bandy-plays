@@ -46,12 +46,45 @@ test("an unchanged player is reset and removed; a missing one is missing", async
   assert.deepEqual(await u.remove("lisa", { version: v + 1 }), { ok: false, why: "missing" });
 });
 
-test("new passwords are at most 32 characters", async () => {
+test("new passwords are at most 128 characters", async () => {
   const { passwordProblem, MAX_PASSWORD } = await import("../src/lib/password");
   const { sv: t } = await import("../src/lib/i18n/sv");
-  assert.equal(MAX_PASSWORD, 32);
-  assert.equal(passwordProblem("k7m4qx9p".repeat(4), "erik", t), null);
-  assert.equal(passwordProblem("k7m4qx9p".repeat(4) + "z", "erik", t), t.errors.passwordLong(32));
+  assert.equal(MAX_PASSWORD, 128);
+  assert.equal(passwordProblem("k7m4qx9p".repeat(16), "erik", t), null);
+  assert.equal(passwordProblem("k7m4qx9p".repeat(16) + "z", "erik", t), t.errors.passwordLong(128));
+});
+
+test("scrypt: new hashes carry their cost; old-format hashes still verify and ask for a rehash", async () => {
+  const { hashPassword, checkPassword, needsRehash, SCRYPT } = await import("../src/lib/users");
+  const fresh = await hashPassword("rätt lösen");
+  const [kind, N, r, p, salt, hash] = fresh.split("$");
+  assert.deepEqual([kind, Number(N), Number(r), Number(p)], ["scrypt", SCRYPT.N, SCRYPT.r, SCRYPT.p]);
+  assert.equal(SCRYPT.N, 2 ** 17);
+  assert.equal(Buffer.from(salt, "base64").length, 16);
+  assert.equal(Buffer.from(hash, "base64").length, 64);
+  assert.equal(await checkPassword("rätt lösen", fresh), true);
+  assert.equal(await checkPassword("fel lösen", fresh), false);
+  assert.equal(needsRehash(fresh), false);
+  // a hash in the old format (Node's default cost, no parameters stored), as accounts have today
+  const { scryptSync, randomBytes } = await import("node:crypto");
+  const s = randomBytes(16);
+  const old = ["scrypt", s.toString("base64"), scryptSync("gammalt lösen", s, 64).toString("base64")].join("$");
+  assert.equal(await checkPassword("gammalt lösen", old), true);
+  assert.equal(await checkPassword("annat", old), false);
+  assert.equal(needsRehash(old), true);
+  // a stored cost out of bounds is refused, never run
+  assert.equal(await checkPassword("x", ["scrypt", 2 ** 24, 8, 1, salt, hash].join("$")), false);
+  assert.equal(await checkPassword("x", "scrypt$3$8$1$AAAA$AAAA"), false);
+  assert.equal(await checkPassword("x", "bcrypt$x$y"), false);
+});
+
+test("rehash replaces only the hash that was checked and logs nobody out", async () => {
+  const u = await usersReady();
+  const v = (await u.add("rolf", "gammal", "admin"))!;
+  assert.equal(await u.rehash("rolf", "annan", "ny"), false); // changed meanwhile: left alone
+  assert.equal(await u.rehash("rolf", "gammal", "ny"), true);
+  assert.deepEqual(await u.credentials("rolf"), { hash: "ny", version: v, twoFactor: false });
+  assert.equal(await u.rehash("saknas", "gammal", "ny"), false);
 });
 
 test("the team link is stored, replaced and closed", async () => {

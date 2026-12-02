@@ -7,7 +7,7 @@ import { PENDING_COOKIE, checkPending } from "@/lib/twofactor";
 import { getT } from "@/lib/i18n/server";
 import LangSwitch from "@/components/LangSwitch";
 
-/* The super-admin's second step after the password: a TOTP code. */
+/* The second step after the password: a TOTP code or a backup code. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.auth.codeTitle} · ${t.app.name}`, robots: { index: false, follow: false } };

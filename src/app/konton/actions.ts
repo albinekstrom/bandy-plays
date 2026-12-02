@@ -9,7 +9,9 @@ import { store } from "@/lib/store";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
 import { passwordProblem } from "@/lib/password";
-import { gate, forgetName, LIMITS } from "@/lib/ratelimit";
+import { gate, forgetName, ownerGuards } from "@/lib/ratelimit";
+import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
+import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
 import type { Dict } from "@/lib/i18n/sv";
 
@@ -32,8 +34,8 @@ function newPassword(form: FormData, name: string, t: Dict): { pass: string } | 
     nothing (a reset, "log out everywhere") happened in between. Any length is checked:
     older passwords may be longer than today's limit. */
 async function currentPassword(me: string, given: string, t: Dict): Promise<{ version: number } | { msg: string }> {
-  const key = "pw:name:" + me;
-  const g = await gate([{ key, limit: LIMITS.name }]);
+  const { guards, forget } = ownerGuards("pw", me);
+  const g = await gate(guards);
   if (g.wait) return { msg: t.errors.tooMany };
   const cred = await (await usersReady()).credentials(me);
   if (!cred || !(await checkPassword(given, cred.hash))) {
@@ -41,7 +43,7 @@ async function currentPassword(me: string, given: string, t: Dict): Promise<{ ve
     await new Promise(r => setTimeout(r, 600));
     return { msg: t.errors.wrongCurrentPassword };
   }
-  await g.passed([key]);
+  await g.passed(forget);
   return { version: cred.version };
 }
 
@@ -193,4 +195,72 @@ export async function withdrawInvite(form: FormData) {
   if (!(await isAdmin())) return;
   await invites().withdraw(String(form.get("id") ?? ""));
   revalidatePath("/konton");
+}
+
+/* ---------- two-factor: optional, for a trainer's own account (lib/mfa.ts) ---------- */
+
+export type TwoFactorResult = { ok: boolean; msg: string; qr?: string; key?: string; codes?: string[] } | null;
+const slowly = () => new Promise(r => setTimeout(r, 600));
+
+/* Step 1: a new secret, kept (sealed) as a setup until a code from it confirms it. */
+export async function startTwoFactor(): Promise<TwoFactorResult> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me) return notLoggedIn(t);
+  if (me.role !== "admin") return { ok: false, msg: t.errors.twoFactorOnlyTrainers };
+  const key = newTotpSecret();
+  if (!(await (await usersReady()).setupTwoFactor(me.name, sealSecret(key, me.name)))) return { ok: false, msg: t.errors.accountChanged };
+  const secret = base32Encode(key);
+  const qr = await QRCode.toString(otpauthUri(secret, me.name.toUpperCase(), t.app.name), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  return { ok: true, msg: "", qr, key: secret.match(/.{1,4}/g)!.join(" ") };
+}
+
+/* Step 2: password and a code from the app switch it on. Ends other sessions; this browser
+   gets a new one. The backup codes are returned once, only their hashes are kept. */
+export async function enableTwoFactor(_prev: TwoFactorResult, form: FormData): Promise<TwoFactorResult> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me) return notLoggedIn(t);
+  if (me.role !== "admin") return { ok: false, msg: t.errors.twoFactorOnlyTrainers };
+  const cur = await currentPassword(me.name, String(form.get("pass") ?? ""), t);
+  if ("msg" in cur) return { ok: false, msg: cur.msg };
+  const u = await usersReady();
+  const tf = await u.twoFactor(me.name);
+  const key = tf && !tf.on ? openSecret(tf.secret, me.name) : null;
+  if (!tf?.secret || !key) return { ok: false, msg: t.errors.twoFactorRestart };
+  const { guards, forget } = ownerGuards("totp", me.name);
+  const g = await gate(guards);
+  if (g.wait) return { ok: false, msg: t.errors.tooMany };
+  const step = verifyTotp(key, String(form.get("code") ?? "").replace(/\s/g, ""), Date.now());
+  if (step == null) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
+  await g.passed(forget);
+  const codes = newBackupCodes();
+  const r = await u.enableTwoFactor(me.name, tf.secret, step, codes.map(c => backupHash(me.name, c)!), { version: cur.version });
+  if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
+  await startSession(me.name, r.version, { secondFactor: "keep" });
+  revalidatePath("/konton");
+  return { ok: true, msg: t.twoFactor.enabled, codes };
+}
+
+/* Off: password and a code (from the app or a backup code). Ends other sessions. */
+export async function disableTwoFactor(_prev: TwoFactorResult, form: FormData): Promise<TwoFactorResult> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me) return notLoggedIn(t);
+  if (me.role === "team") return { ok: false, msg: t.errors.twoFactorOnlyTrainers };
+  const cur = await currentPassword(me.name, String(form.get("pass") ?? ""), t);
+  if ("msg" in cur) return { ok: false, msg: cur.msg };
+  const u = await usersReady();
+  if (!(await u.twoFactor(me.name))?.on) return { ok: false, msg: t.errors.accountChanged };
+  const { guards, forget } = ownerGuards("totp", me.name);
+  const g = await gate(guards);
+  if (g.wait) return { ok: false, msg: t.errors.tooMany };
+  // only his own secret and backup codes (not the super-admin's env secret)
+  if (!(await checkSecondFactor(u, me.name, String(form.get("code") ?? ""), null))) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
+  await g.passed(forget);
+  const r = await u.disableTwoFactor(me.name, { version: cur.version });
+  if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
+  await startSession(me.name, r.version, { secondFactor: "keep" });
+  revalidatePath("/konton");
+  return { ok: true, msg: t.twoFactor.disabled };
 }

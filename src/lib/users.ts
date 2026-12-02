@@ -2,26 +2,62 @@
    Neon when DATABASE_URL is set, otherwise .data/users.json (dev only). */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
-import { randomBytes, scrypt as scryptCb, timingSafeEqual } from "node:crypto";
+import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
 import { promisify } from "node:util";
+import { NAME_RE } from "./session";
 
-const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
+const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number, opts: ScryptOptions) => Promise<Buffer>;
 
-export const NAME_RE = /^[a-zåäö]{2,20}$/;
+export { NAME_RE };
 
-export async function hashPassword(pw: string) {
+/* Password hashes: "scrypt$<N>$<r>$<p>$<salt>$<hash>" (salt and hash in base64). Hashes
+   from before the cost was stored are "scrypt$<salt>$<hash>" at Node's defaults (N=2^14,
+   r=8, p=1): they keep working and are rewritten at today's cost after the next good login
+   (needsRehash + rehash). N=2^17, r=8, p=1 is OWASP's minimum for scrypt (128 MiB). */
+export const SCRYPT = { N: 2 ** 17, r: 8, p: 1 } as const;
+const OLD_SCRYPT = { N: 2 ** 14, r: 8, p: 1 } as const;
+type Cost = { N: number; r: number; p: number };
+// scrypt needs about 128 * N * r bytes; Node refuses anything above maxmem (default 32 MiB)
+const scryptOpts = ({ N, r, p }: Cost): ScryptOptions => ({ N, r, p, maxmem: 256 * N * r });
+
+/** The parts of a stored hash, or null if it isn't one we can check. The cost is bounded,
+    so a damaged row can't make a login allocate gigabytes. */
+function parseHash(stored: string): { cost: Cost; salt: Buffer; hash: Buffer } | null {
+  const parts = stored.split("$");
+  if (parts[0] !== "scrypt") return null;
+  let cost: Cost = OLD_SCRYPT, salt: string, hash: string;
+  if (parts.length === 3) [, salt, hash] = parts;
+  else if (parts.length === 6) {
+    const [N, r, p] = parts.slice(1, 4).map(Number);
+    if (!Number.isInteger(N) || N < 2 || N > 2 ** 20 || (N & (N - 1)) !== 0) return null;
+    if (!Number.isInteger(r) || r < 1 || r > 32 || !Number.isInteger(p) || p < 1 || p > 16) return null;
+    cost = { N, r, p };
+    [salt, hash] = parts.slice(4);
+  } else return null;
+  if (!salt || !hash) return null;
+  return { cost, salt: Buffer.from(salt, "base64"), hash: Buffer.from(hash, "base64") };
+}
+
+export async function hashPassword(pw: string, cost: Cost = SCRYPT) {
   const salt = randomBytes(16);
-  return `scrypt$${salt.toString("base64")}$${(await scrypt(pw, salt, 64)).toString("base64")}`;
+  const hash = await scrypt(pw, salt, 64, scryptOpts(cost));
+  return `scrypt$${cost.N}$${cost.r}$${cost.p}$${salt.toString("base64")}$${hash.toString("base64")}`;
 }
 export async function checkPassword(pw: string, stored: string) {
-  const [kind, salt, hash] = stored.split("$");
-  if (kind !== "scrypt" || !salt || !hash) return false;
-  const want = Buffer.from(hash, "base64");
-  const got = await scrypt(pw, Buffer.from(salt, "base64"), want.length);
-  return timingSafeEqual(got, want);
+  const h = parseHash(stored);
+  if (!h || !h.hash.length) return false;
+  const got = await scrypt(pw, h.salt, h.hash.length, scryptOpts(h.cost));
+  return timingSafeEqual(got, h.hash);
 }
+/** Made at a lower cost than today's (the old format included): rewrite it after a good login. */
+export function needsRehash(stored: string) {
+  const h = parseHash(stored);
+  return !h || h.cost.N < SCRYPT.N || h.cost.r < SCRYPT.r || h.cost.p < SCRYPT.p;
+}
+/** Checked when the name is unknown, so both cases take about as long (at today's cost). */
+export const DUMMY_HASH = `scrypt$${SCRYPT.N}$${SCRYPT.r}$${SCRYPT.p}$${"A".repeat(22)}==$${"A".repeat(86)}==`;
 
 export const SEED_NAME = "daniel";
 /** The team's shared account: logged in through the team link, never with a password. */
@@ -48,12 +84,17 @@ const fits = (u: { role?: Role; ver?: number }, e?: Expect) =>
 // serialises role changes and removals in Postgres, so two of them can't each see "2 admins"
 const ADMIN_LOCK = 7_331_001;
 
-interface UserStore {
+/** A trainer's own two-factor state (see mfa.ts). `secret` is sealed (encrypted); while
+    `on` is false it is a setup that waits for its first code. `step`: the last accepted
+    time step. `backups`: how many unused backup codes are left. */
+export type TwoFactor = { secret: string | null; on: boolean; step: number | null; backups: number };
+
+export interface UserStore {
   count(): Promise<number>;
   list(): Promise<{ name: string; role: Role }[]>;
   /** Password hash and session version from one read, so a cookie is issued for
       exactly the version whose password was checked. */
-  credentials(name: string): Promise<{ hash: string; version: number } | null>;
+  credentials(name: string): Promise<{ hash: string; version: number; twoFactor: boolean } | null>;
   /** Role and session version, or null if there is no such account. */
   account(name: string): Promise<{ role: Role; version: number } | null>;
   /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
@@ -62,6 +103,9 @@ interface UserStore {
   add(name: string, hash: string, role: Role): Promise<number | null>;
   /** New password; also ends all sessions. Refused ("changed") if `expect` no longer fits. */
   setHash(name: string, hash: string, expect?: Expect): Promise<Guarded>;
+  /** The same password at a higher cost: replaces the hash only while it is still `old`,
+      and keeps the session version (nobody is logged out). */
+  rehash(name: string, old: string, hash: string): Promise<boolean>;
   /** Ends all sessions of `name`. The new session version, or null. */
   bump(name: string): Promise<number | null>;
   /** Deletes the account (name, password hash, role: all we store about a person).
@@ -84,6 +128,19 @@ interface UserStore {
   /** Record `step` as used, atomically and only if it is later than the stored one:
       false means the code (or an older one) was already used. */
   takeTotpStep(name: string, step: number): Promise<boolean>;
+  /** The account's own two-factor state, or null if there is no such account. */
+  twoFactor(name: string): Promise<TwoFactor | null>;
+  /** A new sealed secret for setup. Only for an admin whose two-factor is off. */
+  setupTwoFactor(name: string, sealed: string): Promise<boolean>;
+  /** Switch it on: only if the setup secret is still `sealed`, it is off and `expect` fits.
+      Records the first code's step and the backup code hashes; ends all sessions. */
+  enableTwoFactor(name: string, sealed: string, step: number, backups: string[], expect: Expect): Promise<Guarded>;
+  /** Switch it off and forget secret and backup codes; ends all sessions. */
+  disableTwoFactor(name: string, expect: Expect): Promise<Guarded>;
+  /** Like takeTotpStep, for the account's own secret (only while it is on). */
+  takeTwoFactorStep(name: string, step: number): Promise<boolean>;
+  /** Use up a backup code (by hash), atomically: false if it isn't one or was used. */
+  useBackupCode(name: string, hash: string): Promise<boolean>;
 }
 
 /** A stored list of play ids; anything else reads as none. */
@@ -96,7 +153,7 @@ function idList(json: string | undefined): string[] {
 
 const FILE = join(process.cwd(), ".data", "users.json");
 const SETTINGS = join(process.cwd(), ".data", "settings.json");
-type Rec = { name: string; hash: string; role?: Role; ver?: number };
+type Rec = { name: string; hash: string; role?: Role; ver?: number; totp?: string; totpOn?: string; totpStep?: number; backup?: string[] };
 const readAll = () => readJson<Rec[]>(FILE, []);
 const writeAll = (u: Rec[]) => writeJson(FILE, u);
 const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
@@ -104,7 +161,7 @@ const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
 const fileStore: UserStore = {
   async count() { return (await readAll()).length; },
   async list() { return (await readAll()).map(u => ({ name: u.name, role: u.role ?? "player" as Role })).sort((a, b) => a.name.localeCompare(b.name)); },
-  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0 } : null; },
+  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0, twoFactor: !!u.totpOn } : null; },
   async account(name) { const u = (await readAll()).find(x => x.name === name); return u ? { role: u.role ?? "player", version: u.ver ?? 0 } : null; },
   async setRole(name, role) {
     return locked(FILE, async () => {
@@ -137,6 +194,16 @@ const fileStore: UserStore = {
       u.hash = hash; u.ver = (u.ver ?? 0) + 1;
       await writeAll(all);
       return { ok: true, version: u.ver };
+    });
+  },
+  async rehash(name, old, hash) {
+    return locked(FILE, async () => {
+      const all = await readAll();
+      const u = all.find(x => x.name === name && x.hash === old);
+      if (!u) return false;
+      u.hash = hash;
+      await writeAll(all);
+      return true;
     });
   },
   async bump(name) {
@@ -202,7 +269,69 @@ const fileStore: UserStore = {
       return true;
     });
   },
+  async twoFactor(name) {
+    const u = (await readAll()).find(x => x.name === name);
+    return u ? { secret: u.totp ?? null, on: !!u.totpOn, step: u.totpStep ?? null, backups: u.backup?.length ?? 0 } : null;
+  },
+  async setupTwoFactor(name, sealed) {
+    return changeOne(name, u => {
+      if (u.totpOn || u.role !== "admin") return false;
+      u.totp = sealed;
+      return true;
+    });
+  },
+  async enableTwoFactor(name, sealed, step, backups, expect) {
+    return guarded(name, expect, u => {
+      if (u.totpOn || u.totp !== sealed || u.role !== "admin") return false;
+      u.totpOn = new Date().toISOString(); u.totpStep = step; u.backup = backups;
+      return true;
+    });
+  },
+  async disableTwoFactor(name, expect) {
+    return guarded(name, expect, u => {
+      if (!u.totpOn) return false;
+      delete u.totp; delete u.totpOn; delete u.totpStep; delete u.backup;
+      return true;
+    });
+  },
+  async takeTwoFactorStep(name, step) {
+    return changeOne(name, u => {
+      if (!u.totpOn || (u.totpStep ?? -1) >= step) return false;
+      u.totpStep = step;
+      return true;
+    });
+  },
+  async useBackupCode(name, hash) {
+    return changeOne(name, u => {
+      if (!u.totpOn || !u.backup?.includes(hash)) return false;
+      u.backup = u.backup.filter(h => h !== hash);
+      return true;
+    });
+  },
 };
+
+/** File store: change one account under the lock; `change` returns false to write nothing. */
+function changeOne(name: string, change: (u: Rec) => boolean) {
+  return locked(FILE, async () => {
+    const all = await readAll();
+    const u = all.find(x => x.name === name);
+    if (!u || !change(u)) return false;
+    await writeAll(all);
+    return true;
+  });
+}
+/** File store: a change that also ends all sessions, made only if `expect` fits. */
+function guarded(name: string, expect: Expect, change: (u: Rec) => boolean): Promise<Guarded> {
+  return locked(FILE, async () => {
+    const all = await readAll();
+    const u = all.find(x => x.name === name);
+    if (!u) return { ok: false, why: "missing" };
+    if (!fits(u, expect) || !change(u)) return { ok: false, why: "changed" };
+    u.ver = (u.ver ?? 0) + 1;
+    await writeAll(all);
+    return { ok: true, version: u.ver };
+  });
+}
 
 function neonStore(url: string): UserStore {
   const sql = neon(url);
@@ -216,6 +345,11 @@ function neonStore(url: string): UserStore {
       )`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS role text NOT NULL DEFAULT 'player'`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS session_version integer NOT NULL DEFAULT 0`;
+    // a trainer's own two-factor (mfa.ts): sealed secret, on since, last step, hashed backup codes
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_secret text`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_enabled_at timestamptz`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_step integer`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS totp_backup text[]`;
     await sql`CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL)`;
   })().catch(e => { ready = null; throw e; }));
   return {
@@ -223,8 +357,8 @@ function neonStore(url: string): UserStore {
     async list() { await init(); return (await sql`SELECT name, role FROM users ORDER BY name`) as { name: string; role: Role }[]; },
     async credentials(name) {
       await init();
-      const r = ((await sql`SELECT hash, session_version FROM users WHERE name = ${name}`) as { hash: string; session_version: number }[])[0];
-      return r ? { hash: r.hash, version: r.session_version } : null;
+      const r = ((await sql`SELECT hash, session_version, totp_enabled_at IS NOT NULL AS tf FROM users WHERE name = ${name}`) as { hash: string; session_version: number; tf: boolean }[])[0];
+      return r ? { hash: r.hash, version: r.session_version, twoFactor: r.tf } : null;
     },
     async account(name) {
       await init();
@@ -260,6 +394,10 @@ function neonStore(url: string): UserStore {
         RETURNING session_version`) as { session_version: number }[];
       if (rows[0]) return { ok: true, version: rows[0].session_version };
       return (await this.account(name)) ? { ok: false, why: "changed" } : { ok: false, why: "missing" };
+    },
+    async rehash(name, old, hash) {
+      await init();
+      return ((await sql`UPDATE users SET hash = ${hash} WHERE name = ${name} AND hash = ${old} RETURNING name`) as unknown[]).length > 0;
     },
     async bump(name) {
       await init();
@@ -314,6 +452,49 @@ function neonStore(url: string): UserStore {
         WHERE settings.value::bigint < EXCLUDED.value::bigint
         RETURNING key`;
       return rows.length > 0;
+    },
+    async twoFactor(name) {
+      await init();
+      const r = ((await sql`SELECT totp_secret, totp_enabled_at IS NOT NULL AS enabled, totp_step, coalesce(cardinality(totp_backup), 0)::int AS backups
+        FROM users WHERE name = ${name}`) as { totp_secret: string | null; enabled: boolean; totp_step: number | null; backups: number }[])[0];
+      return r ? { secret: r.totp_secret, on: r.enabled, step: r.totp_step, backups: r.backups } : null;
+    },
+    async setupTwoFactor(name, sealed) {
+      await init();
+      return ((await sql`UPDATE users SET totp_secret = ${sealed}
+        WHERE name = ${name} AND role = 'admin' AND totp_enabled_at IS NULL RETURNING name`) as unknown[]).length > 0;
+    },
+    async enableTwoFactor(name, sealed, step, backups, expect) {
+      await init();
+      const rows = (await sql`UPDATE users SET totp_enabled_at = now(), totp_step = ${step}, totp_backup = ${backups}::text[],
+          session_version = session_version + 1
+        WHERE name = ${name} AND role = 'admin' AND totp_enabled_at IS NULL AND totp_secret = ${sealed}
+          AND session_version = ${expect.version}
+        RETURNING session_version`) as { session_version: number }[];
+      if (rows[0]) return { ok: true, version: rows[0].session_version };
+      return (await this.account(name)) ? { ok: false, why: "changed" } : { ok: false, why: "missing" };
+    },
+    async disableTwoFactor(name, expect) {
+      await init();
+      const rows = (await sql`UPDATE users SET totp_secret = NULL, totp_enabled_at = NULL, totp_step = NULL, totp_backup = NULL,
+          session_version = session_version + 1
+        WHERE name = ${name} AND totp_enabled_at IS NOT NULL AND session_version = ${expect.version}
+        RETURNING session_version`) as { session_version: number }[];
+      if (rows[0]) return { ok: true, version: rows[0].session_version };
+      return (await this.account(name)) ? { ok: false, why: "changed" } : { ok: false, why: "missing" };
+    },
+    async takeTwoFactorStep(name, step) {
+      await init();
+      // one statement: two requests with the same code can't both get a row back
+      return ((await sql`UPDATE users SET totp_step = ${step}
+        WHERE name = ${name} AND totp_enabled_at IS NOT NULL AND (totp_step IS NULL OR totp_step < ${step})
+        RETURNING name`) as unknown[]).length > 0;
+    },
+    async useBackupCode(name, hash) {
+      await init();
+      return ((await sql`UPDATE users SET totp_backup = array_remove(totp_backup, ${hash})
+        WHERE name = ${name} AND totp_enabled_at IS NOT NULL AND ${hash} = ANY(totp_backup)
+        RETURNING name`) as unknown[]).length > 0;
     },
   };
 }
