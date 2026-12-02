@@ -5,6 +5,7 @@ import { store } from "@/lib/store";
 import { comments, view, MAX_AUTHOR, MAX_COMMENT } from "@/lib/comments";
 import { gate, clientKey } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
+import { usersReady } from "@/lib/users";
 
 /* The play's comments (GET) and a new one (POST). Everyone logged in reads and writes;
    shared links (/dela) never reach this. */
@@ -20,7 +21,9 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/plays/[id]/comm
   if (!(await canSee(me, id))) return NextResponse.json({ error: "not found" }, { status: 404 });
   const list = await comments().list(id);
   const t = await getT();
-  return NextResponse.json(list.map(c => view(c, me, t.comments.teamAuthor)));
+  // the trainers (admins) among the writers, for the "Tränare" tag
+  const coaches = new Set((await (await usersReady()).list()).filter(u => u.role === "admin").map(u => u.name));
+  return NextResponse.json(list.map(c => view(c, me, t.comments.teamAuthor, coaches)));
 }
 
 export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/comments">) {
@@ -44,5 +47,5 @@ export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/comm
   const g = await gate([{ key: "comment:ip:" + await clientKey(), limit: COMMENT_LIMIT }]);
   if (g.wait) return NextResponse.json({ error: "too many", wait: g.wait }, { status: 429 });
   const made = await comments().add({ playId: id, step, line, author, account: me.name, body });
-  return NextResponse.json(view(made, me, (await getT()).comments.teamAuthor), { status: 201 });
+  return NextResponse.json(view(made, me, (await getT()).comments.teamAuthor, new Set(me.role === "admin" ? [me.name] : [])), { status: 201 });
 }

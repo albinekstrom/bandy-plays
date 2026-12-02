@@ -358,7 +358,9 @@ select.field{appearance:auto}
 /* ---------- share link (editor) ---------- */
 .editor .top{position:relative}
 .share{position:absolute;right:0;top:100%;z-index:15;width:min(460px, calc(100vw - 32px));margin-top:8px;padding:16px;
-  background:var(--is);border-top:4px solid var(--rod);box-shadow:0 16px 48px rgba(15,27,42,.25);display:flex;flex-direction:column;gap:10px}
+  background:#fff;border:2px solid var(--natt);border-top:4px solid var(--rod);box-shadow:6px 6px 0 var(--natt);display:flex;flex-direction:column;gap:10px}
+.share-h{font-size:var(--fs-lg)}
+.share > .btn{align-self:flex-start}
 .share p{margin:0;font-size:var(--fs-sm);color:var(--skiffer)}
 .share-row{display:flex}
 .share-row input{flex:1;min-width:0;border-right:0}
@@ -409,7 +411,6 @@ select.field{appearance:auto}
 .more-row input[type=range]{flex:1;min-width:120px;accent-color:var(--rosa)}
 .more-lbl{font:800 var(--fs-label) var(--head);letter-spacing:.06em;text-transform:uppercase;color:var(--natt);min-width:110px}
 .more-note{margin:0;font-size:var(--fs-xs);color:var(--skiffer)}
-.more-head{display:flex;justify-content:space-between;align-items:center;margin:-8px -8px 0 0;font:800 var(--fs-label) var(--head);letter-spacing:.06em;text-transform:uppercase;color:var(--skiffer)}
 details.adv summary{cursor:pointer;font:700 var(--fs-label) var(--head);letter-spacing:.05em;text-transform:uppercase;color:var(--skiffer)}
 details.adv[open] summary{margin-bottom:6px}
 .role-links{display:flex;flex-wrap:wrap;gap:6px}
@@ -545,17 +546,6 @@ details.adv[open] summary{margin-bottom:6px}
 .steps-bar .play-bar .btn[disabled]{background:rgba(255,255,255,.12);border-color:transparent;color:rgba(255,255,255,.5)}
 .steps-bar .play-bar .btn.ghost[disabled]{background:transparent;border-color:rgba(255,255,255,.25);color:rgba(255,255,255,.4)}
 .steps-bar .play-bar .btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.analysis-wrap{position:relative;flex:none}
-.analysis-btn{display:inline-flex;align-items:center;gap:6px;min-height:var(--h-md);padding:0 14px;border:2px solid rgba(255,255,255,.5);border-radius:0;background:transparent;color:#fff;
-  font:800 var(--fs-label) var(--head);letter-spacing:.1em;text-transform:uppercase;cursor:pointer;padding-bottom:.1em}
-.analysis-btn:hover:not(:disabled),.analysis-btn[aria-expanded="true"]{border-color:#fff}
-.analysis-btn.on{border-color:var(--rosa);box-shadow:inset 0 -4px 0 var(--rosa)}
-.analysis-btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
-.analysis-btn:disabled{opacity:.35;cursor:default}
-.analysis-pop{position:absolute;right:0;bottom:calc(100% + 14px);z-index:20;width:min(360px, calc(100vw - 32px));
-  max-height:calc(100dvh - 120px);overflow-y:auto;
-  background:var(--is);border-top:4px solid var(--rod);padding:14px;display:flex;flex-direction:column;gap:8px;
-  box-shadow:0 16px 48px rgba(15,27,42,.35);animation:popin .2s ease-out}
 .an-opt{display:flex;flex-direction:column;align-items:flex-start;gap:2px;padding:10px 12px;border:2px solid var(--natt);border-radius:0;
   background:#fff;color:var(--natt);text-align:left;cursor:pointer}
 .an-opt b{font:800 var(--fs-label-md)/1.1 var(--head);letter-spacing:.04em;text-transform:uppercase}
@@ -567,10 +557,6 @@ details.adv[open] summary{margin-bottom:6px}
 .an-opt.go:hover:not(:disabled) span{color:#fff}
 .an-opt:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
 .an-opt:disabled{opacity:.4;cursor:default}
-.pop-sub{margin:6px 0 0;font:800 var(--fs-sm) var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--skiffer)}
-.analysis-pop .more-row .more-lbl{min-width:100px}
-.analysis-pop .btn{min-height:var(--h-sm);padding:0 14px;font-size:var(--fs-label)}
-@media (prefers-reduced-motion:reduce){.analysis-pop{animation:none}}
 
 /* the caption line between the rink and the step bar */
 .play-caption{grid-area:caption;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;min-height:28px;padding:0 2px}
@@ -605,15 +591,14 @@ details.adv[open] summary{margin-bottom:6px}
   .steps-bar .play-bar #playstep{flex:1;min-width:0}
 }
 
-/* edit mode is clearly marked: pink frame and a striped band with a tag over the rink, pink edge on the step bar */
+/* edit mode is marked once: a striped band with a tag over the rink (no frame, no pink step bar) */
 .editor .rink{position:relative}
-.editor.editing .rink{box-shadow:inset 0 0 0 3px var(--rosa)}
 .editor.editing .rink::before{content:"";position:absolute;inset:0 0 auto 0;height:6px;pointer-events:none;
   background:repeating-linear-gradient(-45deg, var(--rosa) 0 8px, #fff 8px 16px)}
 .edit-flag{position:absolute;top:0;left:0;z-index:5;display:flex;align-items:center;gap:8px;padding:6px 14px 6px 12px;pointer-events:none;
   background:var(--rosa);color:#fff;font:800 var(--fs-label)/1 var(--head);letter-spacing:.14em;text-transform:uppercase}
 .edit-flag::before{content:"";width:10px;height:10px;background:#fff;transform:rotate(45deg)}
-.editor.editing .steps-bar{box-shadow:inset 0 4px 0 var(--rosa)}
+.editor.editing .edit-flag{top:6px}
 
 /* wide landscape screens: the rink as large as possible, steps along the bottom */
 @media (min-width:820px) and (orientation:landscape){
@@ -633,6 +618,155 @@ details.adv[open] summary{margin-bottom:6px}
 .notice{margin:0;padding:6px 10px;border-left:4px solid var(--rosa);background:var(--frost);color:var(--natt)}
 .sport-unknown{margin:0 0 10px;padding:8px 12px;border:2px solid var(--gul);background:var(--gul-bg);font-size:var(--fs-sm)}
 
+/* ========== board redesign (#31): play and edit mode, Visning, presentation, remote ==========
+   Pink: "Spela steg" (play), "+ Steg" (edit), the ball. Navy: pressed. Pop-ups: a hard sign-board
+   shadow under a red top rule. */
+
+/* header: the way back with an arrow, comments with a count badge, Spela/Redigera with icons */
+.editor .top .back{display:inline-flex;align-items:center;gap:4px;min-height:var(--h-sm)}
+.editor .top .back-sq{display:none}
+.modes button{display:inline-flex;align-items:center;gap:8px;padding-bottom:.1em}
+.count-badge{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:22px;padding:0 6px;
+  background:var(--natt);color:#fff;font:700 13px/1 var(--body);letter-spacing:0;text-indent:0}
+.btn.ghost:hover .count-badge{background:var(--natt)}
+
+/* buttons on the navy step bar: white outline; pressed or open is white */
+.btn.light{background:transparent;color:#fff;border:2px solid rgba(255,255,255,.62)}
+.btn.light:hover:not(:disabled):not([aria-pressed="true"]):not([aria-expanded="true"]){background:rgba(255,255,255,.08);border-color:#fff}
+.btn.light[disabled],.steps-bar .play-bar .btn.light[disabled]{background:transparent;border-color:rgba(255,255,255,.25);color:rgba(255,255,255,.4)}
+.btn.light[aria-pressed="true"],.btn.light[aria-expanded="true"]{background:#fff;color:var(--natt);border-color:#fff}
+.btn.light:focus-visible{outline:2px solid #fff;outline-offset:2px}
+.steps-bar{padding:10px 24px}
+.steps-bar .btn{padding:0 16px;font-size:var(--fs-label-md)}
+.steps-bar .btn.icon-only{padding:0}
+.steps-bar .play-bar{gap:8px}
+.steps-bar .play-bar #playstep{min-width:150px}
+.steps-bar .bar-right{gap:8px}
+.steps-bar .btn.locked{color:#fff;border-color:rgba(255,255,255,.5)}
+.steps-bar .btn.locked:hover{background:rgba(255,255,255,.08);color:#fff}
+/* "Ta bort sista steget" is a bin only until there is room for its words */
+@media (max-width:1279px){
+  .step-rm{min-width:var(--h-md);padding:0 !important}
+  .step-rm .btn-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+}
+
+/* the Visning menu above the bar */
+.view-wrap{position:relative;flex:none}
+.view-btn.on{box-shadow:inset 0 -4px 0 var(--rosa)}
+.view-menu{position:absolute;right:0;bottom:calc(100% + 16px);z-index:20;width:min(360px, calc(100vw - 32px));max-height:calc(100dvh - 120px);overflow-y:auto;
+  display:flex;flex-direction:column;gap:14px;padding:16px 18px 8px;background:#fff;color:var(--natt);
+  border:2px solid var(--natt);border-top:4px solid var(--rod);box-shadow:6px 6px 0 var(--natt);animation:popin .2s ease-out}
+.vm-h{font-size:22px}
+.vm-group{display:flex;flex-direction:column;gap:6px}
+.vm-lbl{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.vm-group .seg{width:100%}
+.vm-group .seg button{flex:1;padding:0 6px}
+.vm-checks{display:flex;flex-direction:column}
+.vm-check{display:flex;align-items:center;gap:12px;min-height:var(--h-md);cursor:pointer;font:600 var(--fs-md)/1.2 var(--body)}
+.vm-check input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--natt)}
+.vm-check input:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
+.vm-check small{display:block;font:400 13px/1.3 var(--body);color:var(--skiffer)}
+.vm-legend{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm);line-height:1.3;color:var(--skiffer)}
+.vm-legend span{display:flex;align-items:center;gap:10px}
+.vm-sq,.vm-rd{flex:none;width:18px;height:18px;border:2px solid var(--natt)}
+.vm-rd{border-radius:50%}
+.vm-sep{margin:0 -18px;border:0;border-top:2px solid var(--frost)}
+.vm-items{display:flex;flex-direction:column;margin:-6px -18px 0}
+.vm-item{display:flex;align-items:center;gap:12px;width:100%;min-height:var(--h-md);padding:0 18px;border:0;background:transparent;cursor:pointer;
+  text-align:left;text-decoration:none;font:600 var(--fs-md)/1 var(--body);color:var(--natt)}
+.vm-item:hover{background:var(--frost)}
+.vm-item:focus-visible{outline:2px solid var(--rosa);outline-offset:-2px}
+.view-menu .an-opt.locked{border:0;padding:10px 18px;background:transparent}
+.view-menu .tg,.view-menu > .btn{align-self:flex-start}
+.view-menu > .btn{min-height:var(--h-sm);padding:0 14px;font-size:var(--fs-label)}
+@media (prefers-reduced-motion:reduce){.view-menu{animation:none}}
+
+/* the caption: step and text, then a hint with an icon; in edit mode the tool's hint and labelled fields */
+.play-caption{align-items:center}
+.cap-line{margin:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px}
+.play-caption .cap-text{font-size:var(--fs-xl);line-height:1.15}
+.play-caption .tg{display:inline-flex;align-items:center;gap:6px}
+.play-caption .tg .icon{margin:0}
+.play-caption .cap-hint{flex:1 1 100%;display:flex;align-items:flex-start;gap:8px;font-size:15px;line-height:1.35}
+.play-caption .cap-hint .icon{margin-top:1px}
+.play-caption .tool-hint{color:var(--natt)}
+.play-caption .tool-hint .icon{color:var(--bla)}
+.tool-hint b{font-weight:600}
+.cap-fields{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:12px}
+.cap-field{flex:2 1 320px;min-width:0;display:flex;flex-direction:column;gap:6px}
+.cap-field.cap-task{flex:1.4 1 240px}
+.cap-lbl{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.cap-field .field{width:100%}
+.cap-field .step-text{padding:0 12px;border:2px solid var(--natt);background:#fff;font:600 var(--fs-md)/1.3 var(--body);text-transform:none;letter-spacing:0}
+.cap-field .step-text:focus{outline:2px solid var(--rosa);outline-offset:-2px;border-color:var(--natt)}
+
+/* edit mode: the tools with icons; Ångra and Sparat at their end */
+.tools-h{display:none;font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.tools-list{flex:1;display:flex;gap:4px;min-width:0}
+.tool{display:inline-flex;align-items:center;justify-content:center;gap:8px;padding-bottom:.1em}
+.tools-end .save{display:inline-flex;align-items:center;gap:6px}
+.save.saved{color:var(--gron)}
+
+/* wide landscape: the tools in a rail left of the rink, so the rink keeps its height */
+@media (min-width:820px) and (orientation:landscape){
+  .editor.bare.editing{grid-template-columns:200px minmax(0, 1fr);grid-template-rows:auto minmax(0, 1fr) auto auto;
+    grid-template-areas:"top top" "tools rink" "tools caption" "steps steps";column-gap:28px}
+  .editor.bare.demo.editing{grid-template-rows:auto auto minmax(0, 1fr) auto auto;
+    grid-template-areas:"banner banner" "top top" "tools rink" "tools caption" "steps steps"}
+  .editor.editing .tools-bar{flex-direction:column;align-items:stretch;gap:10px;overflow:visible}
+  .editor.editing .tools-h{display:block}
+  .editor.editing .tools-list{flex:none;flex-direction:column;gap:0}
+  .editor.editing .tools-bar .tool{flex:none;min-width:0;min-height:48px;justify-content:flex-start;gap:12px;padding:0 14px;font-size:17px;margin-top:-2px}
+  .editor.editing .tools-end{margin:auto 0 0;flex-direction:column;align-items:stretch;gap:8px}
+  .editor.editing .tools-end .btn{justify-content:flex-start}
+  .editor.editing .tools-end .save{min-width:0;min-height:32px;text-align:left}
+}
+
+/* phone: the back square and the icon buttons on one row, the play's name under them; the step bar
+   in three rows (playback, steps, Quiz/3D/Visning) */
+@media (max-width:700px){
+  .editor .top{display:grid;grid-template-columns:auto minmax(0, 1fr) auto;align-items:center;gap:8px}
+  .editor .top .back-sq{display:inline-flex;grid-column:1;grid-row:1;border-color:transparent;color:var(--morkrosa)}
+  .editor .top > .bar{grid-column:3;grid-row:1;flex:none;flex-wrap:nowrap}
+  .editor .top .title{grid-column:1 / -1;grid-row:2}
+  .editor .top .title .back{display:none}
+  .editor .top .bar .btn{min-width:var(--h-md);padding:0}
+  .editor .top .btn-text,.steps-bar .play-all .btn-text{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+  .comments-btn{position:relative}
+  .comments-btn .count-badge,.btn.ghost:hover .count-badge{position:absolute;top:-9px;right:-9px;background:var(--rosa)}
+  .steps-bar{grid-template-columns:minmax(0, 1fr);grid-template-areas:"pb" "dots" "set";padding:10px 16px 14px}
+  .steps-bar .play-bar #playstep{min-width:0}
+  .steps-bar .btn{white-space:nowrap;font-size:var(--fs-label)}
+  /* the standing rink leaves room for the caption and the bar on one screen */
+  .editor #field{max-height:52dvh}
+  .steps-bar .play-all{min-width:var(--h-md);padding:0}
+  .steps-bar .dots{justify-self:stretch;flex-wrap:wrap}
+  .steps-bar .bar-right{display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));align-self:stretch}
+  .steps-bar .bar-right .btn{padding:0 4px}
+  .view-wrap{position:static}
+  .view-wrap .view-btn{width:100%}
+  .view-menu{left:12px;right:12px;width:auto;bottom:calc(100% + 8px)}
+  .play-caption .cap-text{font-size:var(--fs-lg)}
+  .play-caption .cap-hint{font-size:var(--fs-sm)}
+}
+
+/* presentation on a TV: the rink edge to edge; after 3 s still the header is a 48 px strip
+   (name and remote code), back in full when the mouse moves */
+.editor.present{max-width:none;padding-left:max(12px, env(safe-area-inset-left));padding-right:max(12px, env(safe-area-inset-right))}
+.present .top{transition:max-height .25s ease-out}
+.present .top.strip{max-height:48px;min-height:48px;overflow:hidden;align-items:center;padding-bottom:4px}
+.present .top.strip .name{font-size:var(--fs-xl)}
+.present .top.strip .present-qr,.present .top.strip .present-code > span,.present .top.strip .btn{display:none}
+.present .top.strip .present-code b{font-size:var(--fs-xl)}
+@media (prefers-reduced-motion:reduce){.present .top{transition:none}}
+
+/* the phone remote: the screen's step as a small rink */
+.remote-rink{margin:0;background:#fff;border:2px solid var(--natt)}
+.remote-rink svg{display:block;width:100%;height:auto}
+
+/* comments: a trainer's are tagged */
+.coach-tag{border-color:var(--natt);color:var(--natt)}
+
 /* legal pages (/integritet, /villkor): public, plain reading column */
 .legal{max-width:640px;margin:0 auto;padding:24px 16px 48px;display:flex;flex-direction:column;gap:12px;line-height:1.55}
 .legal h2{margin:12px 0 0;font-size:22px}
@@ -646,54 +780,62 @@ details.adv[open] summary{margin-bottom:6px}
 .legal-foot a{color:inherit;font-weight:400;text-decoration:underline;text-underline-offset:2px}
 .legal-foot a:hover{color:var(--morkrosa)}
 
-/* ---------- lineup (uppställning): the rink on the whole screen, the player lists in a panel ---------- */
-/* only the panel scrolls, never the page */
-:root:has(.lineup-page){overflow:hidden;overscroll-behavior:none}
-.page.lineup-page{max-width:none;height:100vh;height:100dvh;overflow:hidden;gap:10px;
-  padding:calc(12px + env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) calc(12px + env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left))}
-.lineup-page > .top{flex:none}
+/* ---------- lineup (uppställning): the rink as large as it gets, the player lists in a panel beside it ---------- */
+/* only the panel scrolls, never the page (on a phone the page scrolls: rink, then the lists) */
+@media (min-width:701px){
+  :root:has(.lineup-page){overflow:hidden;overscroll-behavior:none}
+}
+.page.lineup-page{max-width:none;height:100vh;height:100dvh;overflow:hidden;gap:12px;
+  padding:calc(12px + env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) calc(16px + env(safe-area-inset-bottom)) max(24px, env(safe-area-inset-left))}
+.lineup-page > .top{flex:none;align-items:flex-end;padding-bottom:12px;border-bottom:2px solid var(--isgra)}
+.lineup-page > .top .back{display:inline-flex;align-items:center;gap:4px;min-height:var(--h-sm)}
 .lineup-page > .lu-note{flex:none}
-.lineup{flex:1;min-height:0;display:flex;gap:16px}
-.lu-note{margin:0;font-size:var(--fs-sm);color:var(--skiffer)}
+.lineup{flex:1;min-height:0;display:flex;gap:28px}
+.lu-note{margin:0;font-size:var(--fs-sm);line-height:1.4;color:var(--skiffer)}
 .lu-rink{flex:1;min-width:0;min-height:0;margin:0}
 .lu-rink svg{display:block;width:100%;height:100%;touch-action:none;user-select:none}
 .lu-p.drag{cursor:grab}
 .lu-p.drag:active{cursor:grabbing}
-.lu-tag{font:700 2.2px var(--body);fill:var(--natt);text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:.6px;pointer-events:none}
+.lu-tag{font:600 2.6px var(--body);fill:var(--natt);text-anchor:middle;paint-order:stroke;stroke:#fff;stroke-width:.8px;stroke-linejoin:round;pointer-events:none}
 .lu-pos-t{font:800 2.9px var(--head);fill:#fff;text-anchor:middle;dominant-baseline:alphabetic;letter-spacing:.02em;pointer-events:none}
 .lu-p.dragging{opacity:.85}
 .lu-p.target circle{stroke:var(--rosa);stroke-width:1.2px}
-.lu-bench-t{font:800 2.4px var(--head);letter-spacing:.14em;fill:var(--skiffer);text-anchor:end;dominant-baseline:alphabetic}
+.lu-bench-t{font:800 2.4px var(--head);letter-spacing:.14em;fill:var(--skiffer);dominant-baseline:alphabetic}
 .lu-sub{stroke:var(--rosa);stroke-width:.7px;stroke-dasharray:1.6 1.1;stroke-linecap:round;pointer-events:none}
 .lu-sub.live{opacity:.7}
 .lu-arrow{fill:var(--rosa)}
-/* the panel: a column at the right; on a phone over the whole screen */
-.lu-panel{flex:0 0 min(380px, 42vw);min-height:0;display:flex;flex-direction:column;border-top:4px solid var(--rod);background:var(--is)}
-.lu-panel-head{flex:none;display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0;border-bottom:2px solid var(--natt)}
-.lu-panel-head h2{line-height:1}
-.lu-panel-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:10px;padding:10px 2px 16px}
-.lu-panel-body .tg{align-self:flex-start}
-.lu-panel ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:4px}
-.lu-row{display:flex;flex-direction:column;gap:2px;padding:4px;border:2px solid transparent}
-.lu-row.sel{border-color:var(--natt)}
+/* the panel: tabs "Start 11" / "Avbytare", then the rows; hidden, the rink takes the room */
+.lu-panel{flex:0 0 min(400px, 38vw);min-height:0;display:flex;flex-direction:column;gap:14px;padding-top:14px;border-top:4px solid var(--rod);background:var(--is)}
+.lu-tabs{flex:none;width:100%}
+.lu-tabs button{flex:1;min-height:var(--h-md)}
+.lu-tabs button[aria-selected="true"]{background:var(--natt);color:#fff}
+.lu-panel-body{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;display:flex;flex-direction:column;gap:12px;padding:0 2px 16px}
+.lu-panel ul{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.lu-row{display:grid;grid-template-columns:44px minmax(0, 1fr);gap:12px;align-items:start;padding:12px 0;border-bottom:2px solid var(--frost)}
+.lu-row-body{min-width:0;display:flex;flex-direction:column;gap:6px}
 .lu-row-main{display:flex;align-items:center;gap:6px}
 .lu-row .tg{flex:none;padding:0 10px}
-.lu-subfor{margin:0 0 0 50px;display:flex;align-items:center;gap:4px;font-size:var(--fs-sm);font-weight:600;color:var(--morkrosa)}
-.lu-subfor .lu-x{width:var(--h-sm);height:var(--h-sm)}
-.lu-pos{flex:0 0 44px;width:44px;height:var(--h-sm);text-align:center;border:0;border-radius:50%;background:var(--bla);color:#fff;
-  box-shadow:inset 0 0 0 3px var(--gul);font:800 var(--fs-label) var(--head);letter-spacing:.04em;text-transform:uppercase}
+.lu-row.sel .lu-pos{box-shadow:inset 0 0 0 3px var(--gul),0 0 0 3px var(--natt)}
+.lu-subfor{margin:0;font-size:var(--fs-sm);font-weight:600;color:var(--morkrosa)}
+.lu-repl{display:flex;align-items:center;gap:10px;font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.lu-repl select{flex:1;min-width:0;font-weight:600}
+.lu-pos{width:44px;height:44px;padding:0;text-align:center;border:0;border-radius:50%;background:var(--bla);color:#fff;
+  box-shadow:inset 0 0 0 3px var(--gul);font:800 var(--fs-label-md) var(--head);letter-spacing:.04em;text-transform:uppercase}
 .lu-pos.bad{box-shadow:inset 0 0 0 3px var(--rod)}
 .lu-pos:focus{outline:2px solid var(--rosa);outline-offset:2px}
-.lu-name{flex:1;min-width:0;min-height:var(--h-md);padding:0 8px;border:2px solid var(--borta);border-radius:0;background:#fff;font:400 var(--fs-md) var(--body);color:var(--natt)}
-.lu-name:focus{outline:none;border-color:var(--rosa)}
-.lu-name:disabled{background:transparent;border-color:transparent;color:var(--natt)}
+.lu-name{flex:1;min-width:0}
+.lu-name:disabled{background:transparent;border-color:transparent;color:var(--natt);padding-left:0}
 .lu-pos:disabled{opacity:1;color:#fff}
 .lu-x:hover{color:var(--rod)}
+.lu-add{align-self:flex-start}
 @media (max-width:700px){
+  .page.lineup-page{height:auto;overflow:visible;padding-left:max(16px, env(safe-area-inset-left));padding-right:max(16px, env(safe-area-inset-right))}
   .lineup-page > .top{flex-wrap:wrap}
-  .lineup-page > .top .bar{flex:1 1 100%;flex-wrap:wrap}
-  .lu-panel{position:fixed;inset:0;z-index:25;border-top:0;
-    padding:calc(12px + env(safe-area-inset-top)) 16px calc(12px + env(safe-area-inset-bottom))}
+  .lineup{flex-direction:column;flex:none;gap:12px}
+  .lu-rink{flex:none}
+  .lu-rink svg{height:auto}
+  .lu-panel{flex:none}
+  .lu-panel-body{overflow:visible}
 }
 
 /* ---------- comments ---------- */

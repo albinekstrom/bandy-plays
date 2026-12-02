@@ -7,6 +7,7 @@ import { useT, useIntlTag } from "@/lib/i18n/client";
 import type { CommentView } from "@/lib/comments";
 import type { Line } from "@/lib/lines";
 import EmptyState from "./EmptyState";
+import Icon from "./Icon";
 
 const MAX_COMMENT = 1000; // as in lib/comments (server-only)
 const MAX_AUTHOR = 30;
@@ -117,7 +118,10 @@ export default function Comments({ playId, team, at, lineLabel, onJump }: {
   const n = list?.length ?? 0;
 
   return <>
-    <button className="btn ghost" type="button" aria-expanded={open} onClick={() => setOpen(o => !o)}>{t.comments.button(n)}</button>
+    {/* the count as a badge; on a phone only the icon and the badge show (the label stays for screen readers) */}
+    <button className="btn ghost comments-btn" type="button" aria-expanded={open} aria-label={t.comments.button(n)} onClick={() => setOpen(o => !o)}>
+      <Icon name="comment" /><span className="btn-text">{t.comments.title}</span>{n > 0 && <span className="count-badge" aria-hidden="true">{n}</span>}
+    </button>
     {open && (
       <aside className="comments" role="dialog" aria-label={t.comments.title}>
         <header className="comments-head">
@@ -132,6 +136,7 @@ export default function Comments({ playId, team, at, lineLabel, onJump }: {
               <li key={c.id} className="comment">
                 <p className="comment-meta">
                   <b>{c.author}</b>
+                  {c.coach && <span className="role-tag coach-tag">{t.board.coach}</span>}
                   <time dateTime={c.createdAt}>{when.format(new Date(c.createdAt))}</time>
                   {c.step !== null && (
                     <button type="button" className="comment-step" aria-label={t.comments.goToStep(c.step + 1)}
