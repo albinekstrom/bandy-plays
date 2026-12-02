@@ -14,6 +14,7 @@ import { clamp, lerp } from "@/lib/geom";
 import { ballPoint, frameAt, plan as planMove, type Plan } from "@/lib/play";
 import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments";
 import { buildSkater, KIT_THEM, KIT_US } from "./three/skater";
+import Icon from "./Icon";
 
 const EYE = 1.55; // eye height in a skating stance
 const C = { line: 0xd32f2f, ball: 0xe6007e };
@@ -607,7 +608,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       ))}
       <header className="v3d-top">
         <div className="title">
-          <span className="kicker">{t.view3d.kicker(k + 1, count, step.text)}</span>
+          <span className="kicker"><b>{t.view3d.kicker(k + 1, count)}</b>{step.text}</span>
           <h1>{eyes ? t.view3d.sees : t.view3d.follows} {myName}</h1>
           {onViewer && (
             <label className="v3d-who">
@@ -626,8 +627,8 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
           )}
         </div>
         <div className="v3d-side">
-          <button className="btn" type="button" onClick={onClose}>{t.common.close}</button>
-          <div className="v3d-env" role="group" aria-label={t.view3d.environment}>
+          <button className="btn ghost" type="button" onClick={onClose}>{t.common.close}</button>
+          <div className="seg v3d-env" role="group" aria-label={t.view3d.environment}>
             {ENVIRONMENTS.map(e => (
               <button key={e.id} type="button" aria-pressed={envId === e.id} title={t.view3d.envs[e.id].name} onClick={() => pickEnv(e.id)}>{t.view3d.envs[e.id].label}</button>
             ))}
@@ -635,18 +636,18 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         </div>
       </header>
       <footer className="v3d-foot">
-        <div className="v3d-env v3d-cam" role="group" aria-label={t.view3d.camera}>
+        <div className="seg v3d-cam" role="group" aria-label={t.view3d.camera}>
           {CAMS.map(c => (
             <button key={c} type="button" aria-pressed={cam === c} onClick={() => pickCam(c)}>{t.view3d.cams[c].label}</button>
           ))}
         </div>
         <div className="v3d-play">
-          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k - 1)} disabled={k === 0} aria-label={t.common.prevStep}>←</button>
+          <button className="btn ghost icon-only v3d-arr" type="button" onClick={() => go(k - 1)} disabled={k === 0} aria-label={t.common.prevStep}><Icon name="left" /></button>
           <button className="btn" type="button" onClick={() => (playing ? pause() : begin(false))} disabled={!playing && !canStep}>
             {playing ? t.common.pause : t.common.playStep}
           </button>
           <button className="btn ghost" type="button" onClick={() => begin(true)} disabled={playing || line.length < 2}>{t.common.playAll}</button>
-          <button className="btn ghost v3d-arr" type="button" onClick={() => go(k + 1)} disabled={k >= count - 1} aria-label={t.common.nextStep}>→</button>
+          <button className="btn ghost icon-only v3d-arr" type="button" onClick={() => go(k + 1)} disabled={k >= count - 1} aria-label={t.common.nextStep}><Icon name="right" /></button>
         </div>
         <p className="v3d-info">
           {t.view3d.cams[cam].hint}

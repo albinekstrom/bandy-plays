@@ -9,14 +9,15 @@ import { store } from "@/lib/store";
 import { usersReady } from "@/lib/users";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
-import Rich from "@/components/Rich";
+import EmptyState from "@/components/EmptyState";
+import { shortWhen } from "@/lib/when";
 import NewPlayButton from "@/components/NewPlayButton";
 import PlayList from "@/components/PlayList";
 
 export default async function Home() {
   await connection(); // always read fresh from the store
   const t = await getT();
-  const fmt = new Intl.DateTimeFormat(intlTag(await locale()), { dateStyle: "medium", timeStyle: "short", timeZone: "Europe/Stockholm" });
+  const tag = intlTag(await locale());
   const me = await currentUser();
   if (!me) redirect("/login"); // e.g. a session ended on another device
   const plays = await visible(me, await store().list()); // the team login: only what is shared
@@ -26,13 +27,18 @@ export default async function Home() {
   const url = admin ? await teamUrl() : null;
   const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
   const shared = admin ? await u.teamPlays() : [];
-  // the shared team account is the team: its name once is enough
-  const who = me.role === "team" ? "" : ` · ${me.name.toUpperCase()}${admin ? ` ${t.home.adminTag}` : ""}`;
+  const team = me.role === "team";
+  const now = new Date();
   return (
     <main className="page">
       <header className="top">
         <div className="title">
-          <span className="kicker">{teamName}{who}</span>
+          {/* the shared team account is the team: its name once is enough */}
+          <span className="kicker who">
+            <span>{teamName}</span>
+            {!team && <span>{me.name.toUpperCase()}</span>}
+            {admin && <span className="role-tag">{t.roles.admin}</span>}
+          </span>
           <h1>{t.home.title}</h1>
         </div>
         <div className="bar">
@@ -43,9 +49,9 @@ export default async function Home() {
         </div>
       </header>
       {plays.length === 0 ? (
-        <p className="empty">{admin ? <Rich text={t.home.noPlaysAdmin} /> : t.home.noPlays}</p>
+        admin ? <EmptyState title={t.home.firstPlay}><NewPlayButton /></EmptyState> : <EmptyState title={t.home.noPlays} />
       ) : (
-        <PlayList canEdit={admin} plays={plays.map(p => ({ ...p, date: fmt.format(new Date(p.updatedAt)) }))} />
+        <PlayList canEdit={admin} plays={plays.map(p => ({ ...p, date: team ? "" : shortWhen(p.updatedAt, tag, t.common, now, "Europe/Stockholm") }))} />
       )}
     </main>
   );

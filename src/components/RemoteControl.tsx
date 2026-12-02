@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { pollWhileVisible } from "@/lib/poll";
 import { useT } from "@/lib/i18n/client";
+import Icon from "./Icon";
 import { useEffect, useState } from "react";
 
 export interface ScreenState {
@@ -77,10 +78,11 @@ export default function RemoteControl({ code }: { code: string }) {
           </div>
         ) : (
           <div className="remote-pad">
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("prev")} aria-label={t.common.prevStep}>←</button>
-            <button type="button" className="btn big" disabled={busy} onClick={() => send(state.playing ? "stop" : "next")}>{state.playing ? t.common.pause : t.common.playStep}</button>
+            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("prev")} aria-label={t.common.prevStep}><Icon name="left" size={24} />{t.remote.prev}</button>
             <button type="button" className="btn ghost" disabled={busy} onClick={() => send("first")}>{t.remote.toStart}</button>
-            <button type="button" className="btn ghost" disabled={busy} onClick={() => send("all")}>{t.common.playAll}</button>
+            <button type="button" className="btn ghost wide" disabled={busy} onClick={() => send("all")}>{t.common.playAll}</button>
+            {/* the big one last: nearest the thumb */}
+            <button type="button" className="btn big" disabled={busy} onClick={() => send(state.playing ? "stop" : "next")}>{state.playing ? t.common.pause : t.common.playStep}</button>
           </div>
         )}
       </>}

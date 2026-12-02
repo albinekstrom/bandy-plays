@@ -2,11 +2,13 @@
 /* The open demo's play list (/demo): the visitor's plays from this browser only. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import type { Play } from "@/lib/types";
 import { DEMO_MAX, loadPlays, newDemoPlay, savePlays, seedPlay } from "@/lib/demo";
 import { useIntlTag, useT } from "@/lib/i18n/client";
-import Rich from "./Rich";
+import { shortWhen } from "@/lib/when";
+import EmptyState from "./EmptyState";
+import PlayMenu from "./PlayMenu";
 import { DemoBanner, Locked } from "./Demo";
 import LegalFooter from "./LegalFooter";
 
@@ -14,9 +16,8 @@ export default function DemoList() {
   const t = useT();
   const router = useRouter();
   const tag = useIntlTag();
-  const fmt = useMemo(() => new Intl.DateTimeFormat(tag, { dateStyle: "medium", timeStyle: "short" }), [tag]);
   const [plays, setPlays] = useState<Play[] | null>(null); // null until read from this browser
-  const [armed, setArmed] = useState<string | null>(null); // "reset" or a play id: tap again to confirm
+  const [armed, setArmed] = useState<"reset" | null>(null); // tap again to confirm
   const seed = () => seedPlay(t.demo.seed.name, t.demo.seed.steps);
 
   useEffect(() => {
@@ -39,8 +40,6 @@ export default function DemoList() {
     router.push(`/demo/${play.id}`);
   }
   function remove(id: string) {
-    if (armed !== id) { setArmed(id); return; }
-    setArmed(null);
     setPlays(savePlays((plays ?? []).filter(p => p.id !== id)));
   }
   function reset() {
@@ -70,7 +69,9 @@ export default function DemoList() {
       {!plays ? (
         <p className="empty">{t.demo.loading}</p>
       ) : plays.length === 0 ? (
-        <p className="empty"><Rich text={t.demo.empty} /></p>
+        <EmptyState title={t.home.firstPlay} note={t.demo.empty}>
+          <button className="btn" type="button" onClick={create}>{t.home.newPlay}</button>
+        </EmptyState>
       ) : (
         <ul className="plays">
           {sorted.map(p => (
@@ -78,13 +79,10 @@ export default function DemoList() {
               <Link href={`/demo/${p.id}`} className="play-main">
                 <span className="play-top">
                   <span className="play-name">{p.name || t.common.unnamedPlay}</span>
-                  <span className="play-date">{fmt.format(new Date(p.updatedAt))}</span>
+                  <span className="play-date">{shortWhen(p.updatedAt, tag, t.common)}</span>
                 </span>
               </Link>
-              <button className={"btn ghost sm" + (armed === p.id ? " on" : "")} type="button" onClick={() => remove(p.id)}
-                aria-label={armed === p.id ? t.list.sure : t.demo.removeAria(p.name)}>
-                {armed === p.id ? t.list.sure : t.list.remove}
-              </button>
+              <PlayMenu id={p.id} name={p.name || t.common.unnamedPlay} onRemove={() => remove(p.id)} />
             </li>
           ))}
         </ul>

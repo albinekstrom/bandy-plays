@@ -6,6 +6,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useT, useIntlTag } from "@/lib/i18n/client";
 import type { CommentView } from "@/lib/comments";
 import type { Line } from "@/lib/lines";
+import EmptyState from "./EmptyState";
 
 const MAX_COMMENT = 1000; // as in lib/comments (server-only)
 const MAX_AUTHOR = 30;
@@ -124,7 +125,7 @@ export default function Comments({ playId, team, at, lineLabel, onJump }: {
           <button className="btn ghost sm" type="button" onClick={() => setOpen(false)}>{t.common.close}</button>
         </header>
         <ol className="comments-list">
-          {list && !list.length && <li className="comments-empty">{t.comments.empty}</li>}
+          {list && !list.length && <li className="empty-state-wrap"><EmptyState small title={t.comments.empty} /></li>}
           {list?.map(c => {
             const variant = c.line ? lineLabel(c.line) : null;
             return (
@@ -150,12 +151,14 @@ export default function Comments({ playId, team, at, lineLabel, onJump }: {
         </ol>
         <form className="comments-form" onSubmit={send}>
           {team && (
-            <input className="field" value={name} onChange={e => setName(e.target.value)} placeholder={t.comments.yourName}
-              aria-label={t.comments.yourName} maxLength={MAX_AUTHOR} autoComplete="given-name" />
+            <label>{t.comments.yourName}
+              <input className="field" value={name} onChange={e => setName(e.target.value)} maxLength={MAX_AUTHOR} autoComplete="given-name" />
+            </label>
           )}
-          <textarea className="field" value={text} onChange={e => setText(e.target.value)} rows={3}
-            placeholder={t.comments.placeholder} aria-label={t.comments.commentAria} maxLength={MAX_COMMENT}
-            onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit(); }} />
+          <label>{t.comments.commentAria}
+            <textarea className="field" value={text} onChange={e => setText(e.target.value)} rows={3} maxLength={MAX_COMMENT}
+              onKeyDown={e => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) e.currentTarget.form?.requestSubmit(); }} />
+          </label>
           <div className="comments-row">
             {at.count > 1 && (
               <label className="comments-about">

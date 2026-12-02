@@ -12,6 +12,8 @@ import { DEFAULT_SPORT } from "@/lib/sports";
 import { useT } from "@/lib/i18n/client";
 import { ON_ICE, MAX_PLAYERS, POS_RE, onIce, tidySubs, type Lineup, type LineupPlayer } from "@/lib/lineup";
 import { saveLineup } from "@/app/uppstallning/actions";
+import Icon from "./Icon";
+import EmptyState from "./EmptyState";
 
 // the lineup is for the team's one sport; per-team sports come with multiple teams (#11)
 const SPORT = DEFAULT_SPORT;
@@ -36,7 +38,7 @@ function benchSpot(i: number, n: number): [number, number] {
 
 type Panel = "ice" | "bench";
 
-export default function LineupEditor({ initial, canEdit }: { initial: Lineup; canEdit: boolean }) {
+export default function LineupEditor({ initial, canEdit, team = false }: { initial: Lineup; canEdit: boolean; team?: boolean }) {
   const t = useT();
   const [players, setRaw] = useState<LineupPlayer[]>(initial.players);
   const [saved, setSaved] = useState(JSON.stringify(initial.players));
@@ -177,6 +179,15 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
   };
 
   const label = (p: LineupPlayer) => (p.name ? `${p.pos} ${p.name}` : p.pos);
+  // on the rink: first names only, and the name above the piece when another piece sits just under it
+  const firstName = (p: LineupPlayer) => p.name.trim().split(/\s+/)[0] ?? "";
+  const crowdedBelow = (p: LineupPlayer, x: number, y: number) =>
+    ice.some(q => q.id !== p.id && q.y! > y && q.y! - y < 10 && Math.abs(q.x! - x) < 7);
+  // a substitute without a position of his own ("A") shows his initials
+  const shown = (p: LineupPlayer) => {
+    if (onIce(p) || p.pos !== "A" || !p.name.trim()) return p.pos;
+    return p.name.trim().split(/\s+/).slice(0, 2).map(w => w[0]).join("").toUpperCase();
+  };
 
   const piece = (p: LineupPlayer, x: number, y: number) => (
     <g key={p.id} transform={`translate(${x} ${y})`} className={"lu-p" + (canEdit ? " drag" : "") + (drag?.id === p.id ? " dragging" : "") + (target?.id === p.id ? " target" : "")}
@@ -188,8 +199,10 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
         try { svgRef.current?.setPointerCapture(e.pointerId); } catch { /* stale pointer */ }
       }}>
       <circle className={"p-us" + (sel === p.id ? " selected" : "")} r={R} />
-      <text className="lu-pos-t" y={0.1} style={p.pos.length > 1 ? { fontSize: "2.3px" } : undefined}>{p.pos}</text>
-      {p.name && <text className="lu-tag" y={R + 2.8}>{p.name}</text>}
+      <text className="lu-pos-t" dy="0.335em" style={shown(p).length > 1 ? { fontSize: "2.3px" } : undefined}>{shown(p)}</text>
+      {p.name && (onIce(p) && crowdedBelow(p, x, y)
+        ? <text className="lu-tag" y={-R - 0.9}>{firstName(p)}</text>
+        : <text className="lu-tag" y={R + 2.6}>{firstName(p)}</text>)}
     </g>
   );
 
@@ -211,19 +224,19 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
           <input className={"lu-pos" + (POS_RE.test(p.pos) ? "" : " bad")} value={p.pos} maxLength={2} disabled={!canEdit}
             onChange={e => update(p.id, { pos: e.target.value.toUpperCase().replace(/[^A-ZÅÄÖ]/g, "") })}
             aria-label={t.lineup.posAria(p.name)} />
-          <input className="lu-name" value={p.name} maxLength={30} placeholder={t.lineup.name} disabled={!canEdit}
+          <input className="lu-name" value={p.name} maxLength={30} placeholder={canEdit ? t.lineup.name : ""} disabled={!canEdit}
             onChange={e => update(p.id, { name: e.target.value })} aria-label={`${t.lineup.name}, ${p.pos}`} />
           {canEdit && (isIce
             ? <button type="button" className="tg" onClick={e => { e.stopPropagation(); toBench(p.id); }}>{t.lineup.toBench}</button>
             : <>
               <button type="button" className="tg" onClick={e => { e.stopPropagation(); toIce(p.id); }} disabled={ice.length >= ON_ICE} title={ice.length >= ON_ICE ? t.lineup.iceFull(ON_ICE) : undefined}>{t.lineup.toIce}</button>
-              <button type="button" className="lu-x" aria-label={t.lineup.remove(p.name || p.pos)} onClick={e => { e.stopPropagation(); remove(p.id); }}>✕</button>
+              <button type="button" className="icon-btn lu-x" aria-label={t.lineup.remove(p.name || p.pos)} onClick={e => { e.stopPropagation(); remove(p.id); }}><Icon name="close" /></button>
             </>)}
         </div>
         {replaces && (
           <p className="lu-subfor">
             <span>{t.lineup.subFor(label(replaces))}</span>
-            {canEdit && <button type="button" className="lu-x" aria-label={t.lineup.clearSub(p.name || p.pos)} onClick={e => { e.stopPropagation(); setReplaces(p.id, null); }}>✕</button>}
+            {canEdit && <button type="button" className="icon-btn lu-x" aria-label={t.lineup.clearSub(p.name || p.pos)} onClick={e => { e.stopPropagation(); setReplaces(p.id, null); }}><Icon name="close" size={16} /></button>}
           </p>
         )}
       </li>
@@ -239,7 +252,7 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
     <>
     <header className="top">
       <div className="title">
-        <Link className="back" href="/" onClick={leave}>{t.lineup.back}</Link>
+        <Link className="back" href="/" onClick={leave}>{team ? t.editor.teamPlays : t.lineup.back}</Link>
         <h1>{t.lineup.title}</h1>
       </div>
       <div className="bar">
@@ -248,8 +261,8 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
             {status.busy ? t.editor.saveState.saving : status.error ? status.error : bad ? t.lineup.badPos : dirty ? t.editor.saveState.dirty : t.editor.saveState.saved}
           </span>
         )}
-        <button type="button" className={"btn" + (panel === "ice" ? "" : " ghost")} aria-pressed={panel === "ice"} aria-controls="lu-panel" onClick={() => open("ice")}>{t.lineup.start11}</button>
-        <button type="button" className={"btn" + (panel === "bench" ? "" : " ghost")} aria-pressed={panel === "bench"} aria-controls="lu-panel" onClick={() => open("bench")}>{t.lineup.subsButton}</button>
+        <button type="button" className="btn ghost" aria-pressed={panel === "ice"} aria-controls="lu-panel" onClick={() => open("ice")}>{t.lineup.start11}</button>
+        <button type="button" className="btn ghost" aria-pressed={panel === "bench"} aria-controls="lu-panel" onClick={() => open("bench")}>{t.lineup.subsButton}</button>
       </div>
     </header>
     {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
@@ -265,7 +278,7 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
           </defs>
           <Rink portrait={false} sport={SPORT} zone={null} />
           {/* the bench by the middle line */}
-          <text className="lu-bench-t" x={L / 2 - benchW / 2 - 1.2} y={W + 2 + BENCH_ROW / 2}>{t.lineup.bench}</text>
+          <text className="lu-bench-t" x={L / 2 - benchW / 2 - 1.2} y={BENCH_Y} dy="0.35em">{t.lineup.bench}</text>
           <g className="lu-subs">
             {bench.map(p => {
               const to = p.replaces ? byId.get(p.replaces) : undefined;
@@ -293,8 +306,14 @@ export default function LineupEditor({ initial, canEdit }: { initial: Lineup; ca
               <ul>{ice.map(p => row(p, true))}</ul>
             ) : <>
               {canEdit && <p className="lu-note">{t.lineup.dragHint}</p>}
-              {bench.length ? <ul>{bench.map(p => row(p, false))}</ul> : <p className="lu-note">{t.lineup.noSubs}</p>}
-              {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
+              {bench.length ? <>
+                <ul>{bench.map(p => row(p, false))}</ul>
+                {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
+              </> : (
+                <EmptyState small title={t.lineup.noSubs}>
+                  {canEdit && <button type="button" className="tg" onClick={addSub} disabled={players.length >= MAX_PLAYERS}>{t.lineup.addSub}</button>}
+                </EmptyState>
+              )}
             </>}
           </div>
         </aside>

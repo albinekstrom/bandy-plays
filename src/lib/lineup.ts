@@ -26,7 +26,8 @@ export const POS_RE = /^[A-ZÅÄÖ]{1,2}$/;
 export const onIce = (p: LineupPlayer) => typeof p.x === "number" && typeof p.y === "number";
 
 export function defaultLineup(): Lineup {
-  return { players: US_START.map(([pos, x, y], i) => ({ id: "p" + (i + 1), name: "", pos, x, y })) };
+  // the lineup's pieces are bigger than a play's: the libero steps 3 m out of the goalkeeper's circle
+  return { players: US_START.map(([pos, x, y], i) => ({ id: "p" + (i + 1), name: "", pos, x: pos === "L" ? x + 3 : x, y })) };
 }
 
 /** Validate a lineup from the outside (the save action, the store). Returns null if it is not one. */

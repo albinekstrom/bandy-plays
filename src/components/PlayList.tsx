@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 import PlayMenu from "./PlayMenu";
 import { MAX_TAGS, MAX_TAG_LEN, cleanTags } from "@/lib/tags";
 import { useT } from "@/lib/i18n/client";
+import Icon from "./Icon";
 
-interface Item { id: string; name: string; date: string; tags?: string[] }
+interface Item { id: string; name: string; date: string; tags?: string[] } // date "" = not shown (the team login)
 const lc = (s: string) => s.toLocaleLowerCase("sv");
 
 export default function PlayList({ plays, canEdit = false }: { plays: Item[]; canEdit?: boolean }) {
@@ -90,7 +91,7 @@ export default function PlayList({ plays, canEdit = false }: { plays: Item[]; ca
                 <Link href={`/spel/${p.id}`} className="play-main">
                   <span className="play-top">
                     <span className="play-name">{p.name}</span>
-                    <span className="play-date">{p.date}</span>
+                    {p.date && <span className="play-date">{p.date}</span>}
                   </span>
                   {tags.length > 0 && <span className="tagrow">{tags.map(t => <span key={t} className="tagpill">{t}</span>)}</span>}
                 </Link>
@@ -106,7 +107,7 @@ export default function PlayList({ plays, canEdit = false }: { plays: Item[]; ca
                         <button key={tag} className="tg sm" type="button" aria-pressed={tags.some(x => lc(x) === lc(tag))} onClick={() => toggle(p, tag)}>{tag}</button>
                       ))}
                       {tags.filter(tag => !SUGGESTED_TAGS.some(s => lc(s) === lc(tag))).map(tag => (
-                        <button key={tag} className="tg sm" type="button" aria-label={t.list.removeTag(tag)} onClick={() => toggle(p, tag)}>{tag} ×</button>
+                        <button key={tag} className="tg sm" type="button" aria-label={t.list.removeTag(tag)} onClick={() => toggle(p, tag)}>{tag}<Icon name="close" size={14} /></button>
                       ))}
                     </div>
                     <form className="tagadd" onSubmit={e => { e.preventDefault(); add(p); }}>

@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n/client";
 
 /* The ⋯ menu on a play in the list (button and menu sit straight in the row, so the button
-   is sized like the Taggar button next to it): duplicate it, or delete it (two taps, no confirm() dialog). */
-export default function PlayMenu({ id, name }: { id: string; name: string }) {
+   is sized like the Taggar button next to it): duplicate it, or delete it (two taps, no confirm() dialog).
+   The open demo passes onRemove: its plays live in the browser, and it has no duplicate. */
+export default function PlayMenu({ id, name, onRemove }: { id: string; name: string; onRemove?: () => void }) {
   const router = useRouter();
   const t = useT();
   const [open, setOpen] = useState(false);
@@ -46,6 +47,7 @@ export default function PlayMenu({ id, name }: { id: string; name: string }) {
 
   async function remove() {
     if (!armed) { setArmed(true); return; }
+    if (onRemove) { close(); onRemove(); return; }
     setBusy(true); setErr("");
     try {
       const res = await fetch(`/api/plays/${id}`, { method: "DELETE" });
@@ -64,9 +66,11 @@ export default function PlayMenu({ id, name }: { id: string; name: string }) {
       </button>
       {open && (
         <div className="pmenu-list" role="menu" ref={menu}>
-          <button type="button" role="menuitem" disabled={busy} onClick={duplicate}>
-            <b>{t.list.duplicate}</b>
-          </button>
+          {!onRemove && (
+            <button type="button" role="menuitem" disabled={busy} onClick={duplicate}>
+              <b>{t.list.duplicate}</b>
+            </button>
+          )}
           <button type="button" role="menuitem" disabled={busy} className={"danger" + (armed ? " armed" : "")} onClick={remove}>
             <b>{armed ? t.list.sure : t.list.remove}</b>
           </button>

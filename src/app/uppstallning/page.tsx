@@ -19,7 +19,7 @@ export default async function LineupPage() {
   const lineup = (await readLineup()) ?? defaultLineup();
   return (
     <main className="page lineup-page">
-      <LineupEditor initial={lineup} canEdit={me.role === "admin"} />
+      <LineupEditor initial={lineup} canEdit={me.role === "admin"} team={me.role === "team"} />
     </main>
   );
 }
