@@ -13,7 +13,8 @@ export interface Position {
 
 /** One painted marking, drawn the same way on the 2D board, in the video and in 3D. */
 export type Marking =
-  | { kind: "line"; from: Pt; to: Pt }
+  /** A straight line; `dash: [on, off]` in metres draws it dashed, starting with a dash at `from`. */
+  | { kind: "line"; from: Pt; to: Pt; dash?: [number, number] }
   /** A circle, or an arc from `from` to `to` (radians, from < to). `flat: true` keeps it
       off the 3D view (too fine to paint there). */
   | { kind: "arc"; at: Pt; r: number; from?: number; to?: number; flat?: boolean }
@@ -26,6 +27,15 @@ export interface SubZone {
   default: number;
   min: number;
   max: number;
+}
+
+/** A low border along the two long sides only (none behind the goals). */
+export interface Sarg {
+  /** It stops this many metres short of each corner. */
+  gap: number;
+  /** Metres of it, centred on the middle line on the y = 0 side (the benches), painted red:
+      the players' entrance. */
+  entrance: number;
 }
 
 export interface Sport {
@@ -41,8 +51,8 @@ export interface Sport {
   goal: { width: number; height: number; depth: number; net: number };
   /** Markings besides the outline (the outline is always the surface's edge). */
   markings: Marking[];
-  /** The 3D surface: ice, and bandy's low sarg along the long sides and corner flags. */
-  surface: { kind: "ice"; sarg: boolean; cornerFlags: boolean };
+  /** The 3D surface: ice, bandy's low sarg along the long sides, and corner flags. */
+  surface: { kind: "ice"; sarg: Sarg | null; cornerFlags: boolean };
   /** Optional sport-specific features. */
   zone?: SubZone;
 }

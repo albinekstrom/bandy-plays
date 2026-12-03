@@ -63,7 +63,7 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   // in between wins. Ends every other session; this browser gets the version written here.
   const r = await (await usersReady()).setHash(me, await hashPassword(pw.pass), { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
-  await startSession(me, r.version, { secondFactor: "keep" });
+  await startSession(me, r.version);
   return { ok: true, msg: t.accounts.changed };
 }
 
@@ -267,7 +267,7 @@ export async function enableTwoFactor(_prev: TwoFactorResult, form: FormData): P
   const codes = newBackupCodes();
   const r = await u.enableTwoFactor(me.name, tf.secret, step, codes.map(c => backupHash(me.name, c)!), { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
-  await startSession(me.name, r.version, { secondFactor: "keep" });
+  await startSession(me.name, r.version);
   revalidatePath("/konton");
   return { ok: true, msg: t.twoFactor.enabled, codes };
 }
@@ -286,11 +286,11 @@ export async function disableTwoFactor(_prev: TwoFactorResult, form: FormData): 
   const g = await gate(guards);
   if (g.wait) return { ok: false, msg: t.errors.tooMany };
   // only his own secret and backup codes (not the super-admin's env secret)
-  if (!(await checkSecondFactor(u, me.name, String(form.get("code") ?? ""), null))) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
+  if (!(await checkSecondFactor(u, me.name, String(form.get("code") ?? "")))) { await slowly(); return { ok: false, msg: t.errors.wrongCode }; } // gate() already counted it
   await g.passed(forget);
   const r = await u.disableTwoFactor(me.name, { version: cur.version });
   if (!r.ok) return r.why === "changed" ? { ok: false, msg: t.errors.accountChanged } : notLoggedIn(t);
-  await startSession(me.name, r.version, { secondFactor: "keep" });
+  await startSession(me.name, r.version);
   revalidatePath("/konton");
   return { ok: true, msg: t.twoFactor.disabled };
 }

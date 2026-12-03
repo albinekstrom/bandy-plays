@@ -1,5 +1,5 @@
-/* A trainer's own two-factor (TOTP), optional, switched on in Inställningar. The super-admin's
-   env secret (twofactor.ts) is separate and still decides who is super-admin.
+/* A trainer's own two-factor (TOTP), optional, switched on in Inställningar. The operator's
+   env secret (SUPER_ADMIN_TOTP, platform.ts) is separate and only signs in to /platform.
 
    - Secret: 160 random bits, stored sealed: AES-256-GCM, key from AUTH_SECRET by HKDF-SHA256,
      the account name as associated data (a sealed secret can't be moved to another row),
@@ -9,7 +9,6 @@
 import "server-only";
 import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, randomInt } from "node:crypto";
 import { verifyTotp } from "./totp";
-import { needsSecondFactor, type SuperAdminConfig } from "./twofactor";
 import type { UserStore } from "./users";
 
 export const SECRET_BYTES = 20; // 160 bits, as RFC 4226 recommends
@@ -67,27 +66,24 @@ export function backupHash(name: string, code: string, authSecret?: string) {
   return createHmac("sha256", derive("backup-code:" + SEAL, authSecret)).update(`${name}:${c}`).digest("hex");
 }
 
-/** Does this password login need the code step? The super-admin (env secret) or an account
-    with its own two-factor on. */
-export const loginNeedsCode = (name: string, twoFactor: boolean, cfg: SuperAdminConfig) => twoFactor || needsSecondFactor(name, cfg);
-
-/** Check a code for `name`: a 6-digit TOTP code (the super-admin's env secret when `cfg`
-    names him, then his own) or one of his backup codes. Each step and each backup code works
-    once. superAdmin: it was the env secret's code. null: wrong, used, or nothing to check. */
-export async function checkSecondFactor(u: UserStore, name: string, given: string, cfg: SuperAdminConfig, ms = Date.now()): Promise<{ superAdmin: boolean } | null> {
+/** Check a code for `name`: a 6-digit TOTP code (from `envKey`, the SUPER_ADMIN_TOTP secret of
+    a coaches' account SUPER_ADMIN names (platform.ts coachEnvKey), then his own secret) or one
+    of his backup codes. Each step and each backup code works once. false: wrong, used, or
+    nothing to check. Switching his own two-factor off passes no envKey: only his own code. */
+export async function checkSecondFactor(u: UserStore, name: string, given: string, ms = Date.now(), envKey: Buffer | null = null): Promise<boolean> {
   const code = given.replace(/\s/g, "");
   const own = await u.twoFactor(name);
   const on = own?.on ? own : null;
   if (/^\d{6}$/.test(code)) {
-    if (cfg?.key && needsSecondFactor(name, cfg)) {
-      const step = verifyTotp(cfg.key, code, ms, (await u.totpStep(name)) ?? -1);
-      if (step != null && (await u.takeTotpStep(name, step))) return { superAdmin: true };
+    if (envKey) {
+      const step = verifyTotp(envKey, code, ms, (await u.totpStep(name)) ?? -1);
+      if (step != null && (await u.takeTotpStep(name, step))) return true;
     }
     const key = on ? openSecret(on.secret, name) : null;
-    if (!key) return null;
+    if (!key) return false;
     const step = verifyTotp(key, code, ms, on?.step ?? -1);
-    return step != null && (await u.takeTwoFactorStep(name, step)) ? { superAdmin: false } : null;
+    return step != null && (await u.takeTwoFactorStep(name, step));
   }
   const h = on ? backupHash(name, code) : null;
-  return h && (await u.useBackupCode(name, h)) ? { superAdmin: false } : null;
+  return !!h && (await u.useBackupCode(name, h));
 }

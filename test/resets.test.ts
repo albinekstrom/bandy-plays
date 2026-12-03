@@ -235,7 +235,10 @@ test("completing: new password, every session ended, token used up", async () =>
   assert.deepEqual(await lib.completeReset({ ...form(token), pass2: "other-pass-9" }, ip(), sv), { ok: false, msg: sv.errors.passwordsDiffer });
   assert.equal(await lib.resets().valid(token), "lisa"); // a wrong form doesn't use the link
   const r = await lib.completeReset(form(token), ip(), sv);
-  assert.deepEqual(r, { ok: true, name: "lisa", version: v + 1, codeStep: false });
+  assert.deepEqual(r, { ok: true, name: "lisa", version: v + 1, codeChecked: false });
+  // then signed in as /login would: a session at the new version, no code step
+  assert.deepEqual(await lib.signInAfterReset("lisa", "rinkside-42", false), { version: v + 1, codeStep: false });
+  assert.equal(await lib.signInAfterReset("lisa", "old-password-1", false), null);
   assert.equal((await u.account("lisa"))?.version, v + 1);
   const cred = (await u.credentials("lisa"))!;
   assert.ok(await users.checkPassword("rinkside-42", cred.hash));
@@ -264,25 +267,60 @@ test("with his own two-factor on, a code is required; the link is claimed before
   // a code from the app works
   const t1 = await lib.resets().create("måns");
   const r = await lib.completeReset(form(t1, "rinkside-42", hotp(key, stepAt(Date.now()))), ip(), sv);
-  assert.ok(r.ok);
+  assert.ok(r.ok && r.codeChecked);
   assert.equal((await u.account("måns"))?.version, on.version + 1);
+  // the code given on the form is the code step; without it /login/kod would ask for one
+  assert.deepEqual(await lib.signInAfterReset("måns", "rinkside-42", true), { version: on.version + 1, codeStep: false });
+  assert.equal((await lib.signInAfterReset("måns", "rinkside-42", false))?.codeStep, true);
   // and a backup code, used up by it
   const t2 = await lib.resets().create("måns");
   assert.ok((await lib.completeReset(form(t2, "rinkside-43", codes[0]), ip(), sv)).ok);
   assert.equal((await u.twoFactor("måns"))?.backups, 7);
 });
 
-test("the super-admin still gives the env code after a reset", async () => {
+test("a coach SUPER_ADMIN names still gives the env code after a reset", async () => {
   await trainer("sigge");
   process.env.SUPER_ADMIN = "sigge";
   process.env.SUPER_ADMIN_TOTP = base32Encode(mfa.newTotpSecret());
   try {
     const r = await lib.completeReset(form(await lib.resets().create("sigge")), ip(), sv);
-    assert.ok(r.ok && r.codeStep);
+    assert.ok(r.ok && !r.codeChecked);
+    assert.equal((await lib.signInAfterReset("sigge", "rinkside-42", false))?.codeStep, true);
   } finally {
     delete process.env.SUPER_ADMIN;
     delete process.env.SUPER_ADMIN_TOTP;
   }
+});
+
+test("the operator (/platform) never gets an address, a link or a coaches' session", async () => {
+  const u = await users.usersReady();
+  const v = (await u.add("olof", await users.hashPassword("old-password-1"), users.OPERATOR))!;
+  const box = mailbox();
+  assert.equal(await emails.changeEmail("olof", "olof@example.se", { version: v }, box.mails), "missing");
+  assert.equal(box.confirms.length + box.notices.length, 0);
+  assert.equal(await u.setConfirmedEmail("olof", "olof@example.se"), "missing");
+  // a confirmation token made for him anyway confirms nothing
+  const ct = await emails.confirmations().create("olof", "olof@example.se");
+  assert.equal((await emails.confirmEmail(ct, ip())).ok, false);
+  assert.equal(await u.email("olof"), null);
+  // even with a confirmed address on his row (written by hand): no link, by name or by address
+  const all = JSON.parse(readFileSync(USERS(), "utf8")) as { name: string; email?: string; emailOk?: string }[];
+  Object.assign(all.find(x => x.name === "olof")!, { email: "olof@example.se", emailOk: new Date().toISOString() });
+  writeFileSync(USERS(), JSON.stringify(all));
+  assert.equal(await u.nameByEmail("olof@example.se"), null);
+  const sent: string[] = [];
+  for (const who of ["olof", "olof@example.se"]) {
+    assert.equal(await lib.resetTarget(who), null, who);
+    assert.equal(await lib.sendReset(who, async (_to, token) => { sent.push(token); }), false, who);
+  }
+  assert.equal(sent.length, 0);
+  // a token for him (never made by the app) completes nothing: password and sessions untouched
+  const before = (await u.credentials("olof"))!;
+  const r = await lib.completeReset(form(await lib.resets().create("olof")), ip(), sv);
+  assert.ok(!r.ok && r.invalid);
+  assert.deepEqual(await u.credentials("olof"), before);
+  // and the sign-in step after a reset refuses him like /login does
+  assert.equal(await lib.signInAfterReset("olof", "old-password-1", false), null);
 });
 
 test("the mails: escaped HTML, the link in both parts; without a key nothing is sent and production never logs the text", async () => {

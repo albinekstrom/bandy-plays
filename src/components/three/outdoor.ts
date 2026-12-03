@@ -5,7 +5,7 @@
 import * as THREE from "three";
 import {
   addCornerFlags, addIce, addSarg, addSky, addSnowGround, addTrees, at, Beams, canvasTex, forestBand, merge, paint, rng, type Surface,
-  sunDir, v3, type Env, clubWord, fitText,
+  sunDir, v3, type BoardWords, type Env, clubWord, fitText,
 } from "./common";
 
 const ICE = 7; // natural ice reaches this far past the lines before the snow banks
@@ -115,16 +115,14 @@ export function cottageGeo() {
   return merge(parts);
 }
 
-export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
+export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null, words: BoardWords): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const sun = sunDir(62, 15);
-  const disposeSky = addSky(scene, sun, surf);
+  const disposeSky = addSky(scene, renderer, sun, surf);
   scene.fog = new THREE.Fog(0xdce8f2, 140, 560);
 
   /* ---------- natural ice with sun glare, snow around ---------- */
-  const mirror = addIce(scene, renderer, -ICE, L + ICE, -ICE, W + ICE, {
-    mirrorColor: 0x93a3b3, iceColor: 0xdfe8ef, opacity: 0.72, roughness: 0.12,
-  });
+  const ice = addIce(scene, renderer, -ICE, L + ICE, -ICE, W + ICE, { color: 0xd3dfea, reflect: 0.95, streak: 0.8, roughness: 0.2 });
   addSnowGround(scene, surf);
   if (surf.surface.sarg) addSarg(scene, surf);
   if (surf.surface.cornerFlags) addCornerFlags(scene, surf);
@@ -190,11 +188,11 @@ export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
       g.fillStyle = "#14181c"; g.fillRect(0, 0, 512, 200);
       g.fillStyle = "#f4f1ea"; g.font = "bold 40px 'Barlow Condensed', 'Arial Narrow', sans-serif";
       g.textAlign = "center"; g.textBaseline = "middle";
-      fitText(g, clubWord(club) ?? "HEMMA", 110, 42, 40, 190); g.font = "bold 40px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("BORTA", 402, 42);
+      fitText(g, clubWord(club) ?? words.home, 110, 42, 40, 190); fitText(g, words.away, 402, 42, 40, 190);
       g.fillStyle = "#FFC20E"; g.font = "bold 96px 'Courier New', monospace";
       g.fillText("2", 110, 128); g.fillText("1", 402, 128);
       g.fillStyle = "#ff5a3c"; g.font = "bold 54px 'Courier New', monospace"; g.fillText("34:12", 256, 120);
-      g.fillStyle = "#f4f1ea"; g.font = "bold 28px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText("HALVLEK 1", 256, 172);
+      g.fillStyle = "#f4f1ea"; g.font = "bold 28px 'Barlow Condensed', 'Arial Narrow', sans-serif"; g.fillText(words.half(1), 256, 172);
     });
     const wood = new THREE.MeshLambertMaterial({ color: 0x6e4a2e });
     const face = new THREE.MeshBasicMaterial({ map: tex });
@@ -234,5 +232,5 @@ export function buildOutdoor(scene: THREE.Scene, renderer: THREE.WebGLRenderer, 
   const far = forestBand(0, L, 0, W, 70, 170, 520, 6, clear).map(([x, z, s]) => [x, z, s * 1.25] as [number, number, number]);
   addTrees(scene, [...near, ...far], 9);
 
-  return { mirror, dispose: disposeSky };
+  return { ...ice, dispose: disposeSky };
 }

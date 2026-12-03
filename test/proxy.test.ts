@@ -34,7 +34,7 @@ test("the start page is open to visitors (the page itself shows them the landing
 });
 
 test("only / itself is open: every other app page still needs a session", async () => {
-  for (const path of ["/konton", "/uppstallning", "/spel/abc", "/presentera/abc", "/fjarr", "/admin", "/index"]) {
+  for (const path of ["/konton", "/uppstallning", "/spel/abc", "/presentera/abc", "/fjarr", "/index"]) {
     assert.ok(matched(path), path);
     assert.equal(await outcome(path), "login", path);
     assert.equal(await outcome(path, "junk"), "login", path);
@@ -73,12 +73,9 @@ test("rolling sign-in: a session older than a day is re-issued for a year, same 
   }
 });
 
-test("rolling sign-in: no new cookie for a fresh session, a bad one, a redirect or the super-admin", async () => {
+test("rolling sign-in: no new cookie for a fresh session, a bad one or a redirect", async () => {
   assert.equal(setCookie(await proxy(req("/konton", await makeToken("daniel", 0)))), "");
   assert.equal(setCookie(await proxy(req("/konton", "junk"))), "");
-  const old = await makeToken("daniel", 0, Date.now() - 2 * 24 * 3600 * 1000);
-  const withFlag = new NextRequest(new URL("/konton", "https://lovtac.se"), { headers: { cookie: `${COOKIE}=${old}; bp_2fa=x` } });
-  assert.equal(setCookie(await proxy(withFlag)), "");
   // an expired cookie is not revived
   const expired = await makeToken("daniel", 0, Date.now() - 400 * 24 * 3600 * 1000);
   assert.equal(await outcome("/konton", expired), "login");

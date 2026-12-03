@@ -86,8 +86,12 @@ export const TEAM_NAME = "laget";
 export const MAX_TEAM_NAME = 60;
 /** admin: edits plays and accounts. player: watches, quizzes, changes his own password.
     team: the shared account (TEAM_NAME); watches and comments like a player, but has no
-    password of its own and can't change or remove itself. */
-export type Role = "admin" | "player" | "team";
+    password of its own and can't change or remove itself.
+    operator: the service owner, for /platform only (platform.ts). Made by
+    `npm run operator:new`, never through the app; the coaches' app treats him as signed
+    out (auth.ts), never counts him as an admin and never lists him. */
+export type Role = "admin" | "player" | "team" | "operator";
+export const OPERATOR = "operator" as const; // non-widening: { role: OPERATOR } stays a Role
 /* A new account starts at a random session version, so a cookie from a removed
    account with the same name can never fit the new one. Existing accounts are 0,
    like cookies from before versions. */
@@ -126,7 +130,7 @@ export interface UserStore {
   list(): Promise<{ name: string; role: Role }[]>;
   /** Password hash and session version from one read, so a cookie is issued for
       exactly the version whose password was checked. */
-  credentials(name: string): Promise<{ hash: string; version: number; twoFactor: boolean } | null>;
+  credentials(name: string): Promise<{ hash: string; version: number; twoFactor: boolean; role: Role } | null>;
   /** Role and session version, or null if there is no such account. */
   account(name: string): Promise<{ role: Role; version: number } | null>;
   /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
@@ -135,11 +139,11 @@ export interface UserStore {
   add(name: string, hash: string, role: Role): Promise<number | null>;
   /** The account's e-mail address, or null. */
   email(name: string): Promise<AccountEmail | null>;
-  /** The account (not the team account) whose CONFIRMED address this is (from normalEmail()). */
+  /** The account (not the team account, not the operator) whose CONFIRMED address this is (from normalEmail()). */
   nameByEmail(email: string): Promise<string | null>;
   /** A confirmed address (the link in the mail was used). An unconfirmed old copy of it on
       another account is cleared; "taken": another account has it confirmed. Never for the
-      team account ("missing"). Sessions are not ended. */
+      team account or the operator ("missing"). Sessions are not ended. */
   setConfirmedEmail(name: string, email: string): Promise<"ok" | "taken" | "missing">;
   /** Remove the address; only if `expect` still fits ("changed"). */
   removeEmail(name: string, expect: Expect): Promise<{ ok: true } | { ok: false; why: "missing" | "changed" }>;
@@ -165,7 +169,7 @@ export interface UserStore {
   /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
   teamLink(): Promise<string | null>;
   setTeamLink(token: string | null): Promise<void>;
-  /** The last TOTP time step accepted for `name` (super-admin code step), or null. */
+  /** The last TOTP time step accepted for `name` (the operator's code, platform.ts), or null. */
   totpStep(name: string): Promise<number | null>;
   /** Record `step` as used, atomically and only if it is later than the stored one:
       false means the code (or an older one) was already used. */
@@ -203,7 +207,7 @@ const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
 const fileStore: UserStore = {
   async count() { return (await readAll()).length; },
   async list() { return (await readAll()).map(u => ({ name: u.name, role: u.role ?? "player" as Role })).sort((a, b) => a.name.localeCompare(b.name)); },
-  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0, twoFactor: !!u.totpOn } : null; },
+  async credentials(name) { const u = (await readAll()).find(x => x.name === name); return u ? { hash: u.hash, version: u.ver ?? 0, twoFactor: !!u.totpOn, role: u.role ?? "player" } : null; },
   async account(name) { const u = (await readAll()).find(x => x.name === name); return u ? { role: u.role ?? "player", version: u.ver ?? 0 } : null; },
   async setRole(name, role) {
     return locked(FILE, async () => {
@@ -231,12 +235,12 @@ const fileStore: UserStore = {
     const u = (await readAll()).find(x => x.name === name);
     return u?.email ? { email: u.email, confirmed: !!u.emailOk } : null;
   },
-  async nameByEmail(email) { return (await readAll()).find(x => x.email === email && x.emailOk && x.role !== "team")?.name ?? null; },
+  async nameByEmail(email) { return (await readAll()).find(x => x.email === email && x.emailOk && x.role !== "team" && x.role !== OPERATOR)?.name ?? null; },
   async setConfirmedEmail(name, email) {
     return locked(FILE, async () => {
       const all = await readAll();
       const u = all.find(x => x.name === name);
-      if (!u || u.role === "team") return "missing" as const;
+      if (!u || u.role === "team" || u.role === OPERATOR) return "missing" as const;
       if (all.some(x => x.email === email && x.emailOk && x.name !== name)) return "taken" as const;
       for (const x of all) if (x.email === email && x.name !== name) { delete x.email; delete x.emailOk; }
       u.email = email; u.emailOk = new Date().toISOString();
@@ -432,8 +436,8 @@ function neonStore(url: string): UserStore {
     async list() { await init(); return (await sql`SELECT name, role FROM users ORDER BY name`) as { name: string; role: Role }[]; },
     async credentials(name) {
       await init();
-      const r = ((await sql`SELECT hash, session_version, totp_enabled_at IS NOT NULL AS tf FROM users WHERE name = ${name}`) as { hash: string; session_version: number; tf: boolean }[])[0];
-      return r ? { hash: r.hash, version: r.session_version, twoFactor: r.tf } : null;
+      const r = ((await sql`SELECT hash, session_version, totp_enabled_at IS NOT NULL AS tf, role FROM users WHERE name = ${name}`) as { hash: string; session_version: number; tf: boolean; role: Role }[])[0];
+      return r ? { hash: r.hash, version: r.session_version, twoFactor: r.tf, role: r.role } : null;
     },
     async account(name) {
       await init();
@@ -466,7 +470,7 @@ function neonStore(url: string): UserStore {
     },
     async nameByEmail(email) {
       await init();
-      return ((await sql`SELECT name FROM users WHERE email = ${email} AND email_confirmed_at IS NOT NULL AND role <> 'team'`) as { name: string }[])[0]?.name ?? null;
+      return ((await sql`SELECT name FROM users WHERE email = ${email} AND email_confirmed_at IS NOT NULL AND role NOT IN ('team', 'operator')`) as { name: string }[])[0]?.name ?? null;
     },
     async setConfirmedEmail(name, email) {
       await init();
@@ -474,7 +478,7 @@ function neonStore(url: string): UserStore {
         // one transaction: an unconfirmed old copy elsewhere gives way; a confirmed one wins (unique index)
         const [, rows] = await sql.transaction([
           sql`UPDATE users SET email = NULL, email_confirmed_at = NULL WHERE email = ${email} AND email_confirmed_at IS NULL AND name <> ${name}`,
-          sql`UPDATE users SET email = ${email}, email_confirmed_at = now() WHERE name = ${name} AND role <> 'team' RETURNING name`,
+          sql`UPDATE users SET email = ${email}, email_confirmed_at = now() WHERE name = ${name} AND role NOT IN ('team', 'operator') RETURNING name`,
         ]) as [unknown, unknown[]];
         return rows.length ? "ok" : "missing";
       } catch (e) {
@@ -610,17 +614,15 @@ let chosen: UserStore | null = null;
 let seeded: Promise<void> | null = null;
 
 /* The first time, the old shared password becomes daniel's password, so nobody has
-   to type a password anywhere new. (The old team code row in settings is left alone.) */
+   to type a password anywhere new. (The old team code row in settings is left alone.)
+   An operator account (/platform) is not part of the team: it doesn't count as an account
+   here and is never made an admin. */
 async function seed(s: UserStore) {
   const pw = process.env.APP_PASSWORD;
-  if (!pw) {
-    const all = await s.list();
-    if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");
-    return;
-  }
-  if ((await s.count()) === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin");
+  const team = async () => (await s.list()).filter(u => u.role !== OPERATOR);
+  if (pw && (await team()).length === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin");
   // there is always an admin: daniel, if nobody else is
-  const all = await s.list();
+  const all = await team();
   if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");
 }
 

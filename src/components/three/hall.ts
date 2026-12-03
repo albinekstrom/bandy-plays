@@ -3,20 +3,21 @@
    long side, corner flags, and shiny ice. Units are metres; x along the rink,
    z across it (the 2D y), y up. Built from code: no photos or downloaded models. */
 import * as THREE from "three";
-import { addBoardRing, addCornerFlags, addIce, addSarg, Beams, boardTexts, canvasTex, type Env, type Surface } from "./common";
+import { netTex } from "./rink";
+import { addBoardRing, addCornerFlags, addIce, addKeyLight, addSarg, Beams, boardTexts, canvasTex, clubWord, fitText, type BoardWords, type Env, type Surface, v3 } from "./common";
 
 const WALL = 8, PEAK = 17;            // eaves and ridge height
 
 /** Corrugated sheet metal: soft vertical ridges. */
-const corrugated = (repeat: [number, number], base = 150) => canvasTex(64, 8, g => {
+const corrugated = (repeat: [number, number], base = 198, depth = 9) => canvasTex(64, 8, g => {
   for (let x = 0; x < 64; x++) {
-    const v = base + 28 * Math.sin((x / 64) * Math.PI * 8);
+    const v = base + depth * Math.sin((x / 64) * Math.PI * 8);
     g.fillStyle = `rgb(${v},${v + 3},${v + 8})`;
     g.fillRect(x, 0, 1, 8);
   }
 }, repeat);
 
-export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null = null): Env {
+export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, surf: Surface, club: string | null, words: BoardWords): Env {
   const L = surf.length, W = surf.width, MIDY = W / 2;
   const X0 = -14, X1 = L + 14;          // hall ends
   const Z0 = -13, Z1 = W + 17;          // hall sides (stands on the far side)
@@ -25,12 +26,17 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
   const steel = new THREE.MeshStandardMaterial({ color: 0xb7bec6, metalness: 0.6, roughness: 0.45 });
   const wood = new THREE.MeshStandardMaterial({ color: 0xd9b77e, roughness: 0.7 });
 
-  /* ---------- ice: a faint mirror under a slightly see-through sheet ---------- */
-  const mirror = addIce(scene, renderer, X0, X1, Z0, Z1);
+  /* ---------- ice inside the barrier, concrete floor around it ---------- */
+  const BX0 = -5, BX1 = L + 5, BZ0 = -5, BZ1 = W + 5, BH = 1.1;
+  const ice = addIce(scene, renderer, BX0, BX1, BZ0, BZ1, { color: 0xf1f6fa, reflect: 0.85, roughness: 0.3 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0, Z1 - Z0), new THREE.MeshLambertMaterial({ color: 0x7f868d }));
+  floor.rotation.x = -Math.PI / 2;
+  floor.position.set((X0 + X1) / 2, -0.02, (Z0 + Z1) / 2);
+  scene.add(floor);
 
   /* ---------- walls ---------- */
   const wallMat = (len: number) =>
-    new THREE.MeshStandardMaterial({ map: corrugated([len / 1.2, 1]), roughness: 0.8, metalness: 0.2, side: THREE.DoubleSide });
+    new THREE.MeshStandardMaterial({ map: corrugated([len / 1.2, 1]), roughness: 0.8, side: THREE.DoubleSide });
   for (const z of [Z0, Z1]) {
     const w = new THREE.Mesh(new THREE.PlaneGeometry(X1 - X0, WALL), wallMat(X1 - X0));
     w.position.set((X0 + X1) / 2, WALL / 2, z);
@@ -45,7 +51,7 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
     const geo = new THREE.ShapeGeometry(shape);
     const uv = geo.attributes.uv;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, (uv.getX(i) - Z0) / 1.2, uv.getY(i) / PEAK);
-    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: corrugated([1, 1]), roughness: 0.8, metalness: 0.2, side: THREE.DoubleSide }));
+    const m = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: corrugated([1, 1]), roughness: 0.8, side: THREE.DoubleSide }));
     m.rotation.y = -Math.PI / 2;
     m.position.x = x;
     scene.add(m);
@@ -59,7 +65,7 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
     pos.setXYZ(i, x, roofAt(z) + 0.9, z);
   }
   roofGeo.computeVertexNormals();
-  scene.add(new THREE.Mesh(roofGeo, new THREE.MeshStandardMaterial({ map: corrugated([1, (Z1 - Z0) / 0.6], 175), roughness: 0.7, metalness: 0.3, side: THREE.DoubleSide })));
+  scene.add(new THREE.Mesh(roofGeo, new THREE.MeshStandardMaterial({ map: corrugated([1, (Z1 - Z0) / 0.6], 150, 14), roughness: 0.7, side: THREE.DoubleSide })));
 
   /* ---------- trusses: arches across the hall, purlins along it ---------- */
   const beams = new Beams();
@@ -88,7 +94,7 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
   scene.add(beams.mesh(steel));
 
   // light strips under the trusses, in rows along the hall
-  const lamp = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(3.2, 3.2, 3.05), fog: false }); // brighter than white: they glare in the ice
   const lampGeo = new THREE.BoxGeometry(2.4, 0.08, 0.25);
   const lamps: THREE.Matrix4[] = [];
   for (let j = 3; j < N - 1; j += 3) {
@@ -102,7 +108,6 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
   scene.add(lampMesh);
 
   /* ---------- barrier with boards around the ice ---------- */
-  const BX0 = -5, BX1 = L + 5, BZ0 = -5, BZ1 = W + 5, BH = 1.1;
   addBoardRing(scene, BX0, BX1, BZ0, BZ1, { height: BH, frame: wood, texts: boardTexts(club) });
 
   /* ---------- wooden stands on the far long side ---------- */
@@ -112,19 +117,52 @@ export function buildHall(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sur
     scene.add(step);
   }
 
+  /* ---------- a painted plinth round the walls, catch nets behind the goals, the clock ---------- */
+  {
+    const plinth = new THREE.MeshLambertMaterial({ color: 0x33475c });
+    for (const [x, z, w, ry] of [[(X0 + X1) / 2, Z0 + 0.06, X1 - X0, 0], [(X0 + X1) / 2, Z1 - 0.06, X1 - X0, Math.PI], [X0 + 0.06, (Z0 + Z1) / 2, Z1 - Z0, Math.PI / 2], [X1 - 0.06, (Z0 + Z1) / 2, Z1 - Z0, -Math.PI / 2]]) {
+      const m = new THREE.Mesh(new THREE.PlaneGeometry(w, 2.4), plinth);
+      m.position.set(x, 1.2, z);
+      m.rotation.y = ry;
+      scene.add(m);
+    }
+    const NET_W = Math.min(W - 6, 30), NET_H = 5.5, posts = new Beams();
+    const mesh = netTex();
+    mesh.repeat.set(NET_W / 0.2, NET_H / 0.2);
+    // seen from the ice only: the camera behind the goal stands outside it and looks straight through
+    const netMat = new THREE.MeshBasicMaterial({ map: mesh, transparent: true, opacity: 0.5, depthWrite: false });
+    for (const x of [BX0 - 0.4, BX1 + 0.4]) {
+      const n = new THREE.Mesh(new THREE.PlaneGeometry(NET_W, NET_H), netMat);
+      n.position.set(x, BH + NET_H / 2, MIDY);
+      n.rotation.y = x < 0 ? Math.PI / 2 : -Math.PI / 2;
+      scene.add(n);
+      for (const k of [-0.5, 0.5]) posts.add(v(x, 0, MIDY + k * NET_W), v(x, BH + NET_H, MIDY + k * NET_W), 0.05);
+    }
+    scene.add(posts.mesh(steel));
+    const clock = new THREE.Mesh(new THREE.PlaneGeometry(7, 2.2), new THREE.MeshBasicMaterial({ fog: false, map: canvasTex(512, 160, g => {
+      g.fillStyle = "#0d1116"; g.fillRect(0, 0, 512, 160);
+      g.textAlign = "center"; g.textBaseline = "middle";
+      g.fillStyle = "#f4f1ea";
+      fitText(g, clubWord(club) ?? words.home, 100, 36, 34, 180); fitText(g, words.away, 412, 36, 34, 180);
+      g.fillStyle = "#FFC20E"; g.font = "bold 84px 'Courier New', monospace";
+      g.fillText("1", 100, 104); g.fillText("1", 412, 104);
+      g.fillStyle = "#ff5a3c"; g.font = "bold 58px 'Courier New', monospace"; g.fillText("38:47", 256, 86);
+    }) }));
+    clock.position.set(X1 - 0.3, 8.6, MIDY);
+    clock.rotation.y = -Math.PI / 2;
+    scene.add(clock);
+  }
+
   if (surf.surface.sarg) addSarg(scene, surf);
   if (surf.surface.cornerFlags) addCornerFlags(scene, surf);
 
-  /* ---------- light: bright, even hall light from above ---------- */
-  scene.background = new THREE.Color(0x8d969f);
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x9aa4ae, 1.8));
-  for (const [x, z] of [[L * 0.25, MIDY], [L * 0.75, MIDY]]) {
-    const d = new THREE.DirectionalLight(0xffffff, 1.1);
-    d.position.set(x, 30, z + 10);
-    d.target.position.set(x, 0, z);
-    scene.add(d, d.target);
-  }
-  scene.add(new THREE.AmbientLight(0xffffff, 0.35));
+  /* ---------- light: rows of lamps under the roof, a little haze in the cold air ---------- */
+  scene.background = new THREE.Color(0x8f98a1);
+  scene.fog = new THREE.Fog(0xa9b3bd, 110, 420);
+  scene.add(new THREE.HemisphereLight(0xf4f7fa, 0xbfcbd6, 1.0)); // the ice throws light back up
+  // rows of lamps: a wide, soft-edged shadow that never goes fully dark
+  addKeyLight(scene, renderer, v3(0.3, 1, 0.38), surf, 0xfffaf2, 2.8, { soft: 3.5, depth: 0.65 });
+  scene.add(new THREE.AmbientLight(0xffffff, 0.2));
 
-  return { mirror };
+  return ice;
 }

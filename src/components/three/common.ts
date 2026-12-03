@@ -1,12 +1,22 @@
 /* Pieces every environment shares: canvas textures, instanced beams, the ice with
-   its mirror, the bandy sarg, corner flags, board rings, a painted sky and
+   its mirror, the light that throws shadows, the bandy sarg, corner flags, board rings, a painted sky and
    low-poly trees. Units are metres; x along the rink, z across it, y up. */
 import * as THREE from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Sport } from "@/lib/sports";
 
-export interface Env { mirror: Reflector; dispose?: () => void }
+/** The words on the scoreboards, in the viewer's language. */
+export interface BoardWords { home: string; away: string; half: (n: number) => string }
+
+export interface Env {
+  mirror: Reflector;
+  /** Turn the ice's mirror picture on or off (off from straight above). */
+  reflect: (on: boolean) => void;
+  /** The canvas changed size (window, rotation): fit the mirror picture to it. */
+  resize: () => void;
+  dispose?: () => void;
+}
 
 /** The surface the environment is built around (x 0–length, z 0–width). */
 export type Surface = Pick<Sport, "length" | "width" | "surface">;
@@ -104,35 +114,167 @@ export function merge(list: THREE.BufferGeometry[]) {
 export const at = (x: number, y: number, z: number, ry = 0, rx = 0, rz = 0) =>
   new THREE.Matrix4().compose(v3(x, y, z), new THREE.Quaternion().setFromEuler(new THREE.Euler(rx, ry, rz)), v3(1, 1, 1));
 
-/* ---------- ice: a mirror under a slightly see-through sheet ---------- */
+/* ---------- ice ----------
+   One lit sheet with skate marks. What it mirrors comes from a planar reflection that is
+   drawn small and smeared towards the viewer, and it follows the angle like real ice:
+   almost nothing straight down at your own skates, a lot far away along the surface. */
+function iceTex() {
+  const S = 1024;
+  return canvasTex(S, S, g => {
+    g.fillStyle = "#f3f6f8"; g.fillRect(0, 0, S, S);
+    const r = rng(31);
+    // every mark is drawn again one tile over, so the texture repeats without a seam
+    const wrap = (draw: () => void) => {
+      for (const [ox, oy] of [[0, 0], [-S, 0], [0, -S], [-S, -S]]) { g.save(); g.translate(ox, oy); draw(); g.restore(); }
+    };
+    // cloudy patches: where the ice was flooded thicker or the snow dust lies
+    for (let i = 0; i < 46; i++) {
+      const x = r() * S, y = r() * S, rad = 90 + r() * 260, dark = r() < 0.5, a = 0.05 + r() * 0.07;
+      wrap(() => {
+        const grd = g.createRadialGradient(x, y, 0, x, y, rad);
+        grd.addColorStop(0, dark ? `rgba(196,210,222,${a})` : `rgba(255,255,255,${a * 1.6})`);
+        grd.addColorStop(1, dark ? "rgba(196,210,222,0)" : "rgba(255,255,255,0)");
+        g.fillStyle = grd; g.fillRect(x - rad, y - rad, rad * 2, rad * 2);
+      });
+    }
+    // skate marks: long shallow arcs, mostly pale, a few cut deeper
+    g.lineCap = "round";
+    for (let i = 0; i < 900; i++) {
+      const x = r() * S, y = r() * S, rad = 150 + r() * 1200, a0 = r() * Math.PI * 2, len = (50 + r() * 300) / rad;
+      const deep = r() < 0.16, alpha = r(), wide = r();
+      wrap(() => {
+        g.strokeStyle = deep ? `rgba(160,178,194,${0.06 + alpha * 0.08})` : `rgba(255,255,255,${0.12 + alpha * 0.3})`;
+        g.lineWidth = deep ? 1 : 0.7 + wide * 0.9;
+        g.beginPath(); g.arc(x - Math.cos(a0) * rad, y - Math.sin(a0) * rad, rad, a0, a0 + len); g.stroke();
+      });
+    }
+  }, [1, 1]);
+}
+
+/** Phones and tablets: no shadow maps, a smaller mirror, fewer pixels. Set once by the view. */
+export const isLite = (renderer: THREE.WebGLRenderer) => !renderer.shadowMap.enabled;
+
 export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: number, x1: number, z0: number, z1: number,
-  { mirrorColor = 0x8a96a2, iceColor = 0xf2f6f9, opacity = 0.8, roughness = 0.18 } = {}) {
-  const size = renderer.getDrawingBufferSize(new THREE.Vector2());
-  const mirror = new Reflector(new THREE.PlaneGeometry(x1 - x0, z1 - z0), {
-    textureWidth: Math.max(256, Math.round(size.x / 2)), textureHeight: Math.max(256, Math.round(size.y / 2)), color: mirrorColor,
+  { color = 0xf4f8fb, reflect = 0.8, streak = 1, roughness = 0.32, tile = 9 } = {}) {
+  const k = isLite(renderer) ? 0.34 : 0.5; // the mirror is smeared anyway, so it can be small
+  const size = new THREE.Vector2();
+  const fit = () => renderer.getDrawingBufferSize(size).set(Math.max(192, Math.round(size.x * k)), Math.max(192, Math.round(size.y * k)));
+  fit();
+  const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
+  const mirror = new Reflector(geo, {
+    textureWidth: size.x, textureHeight: size.y, multisample: 0,
   });
+  // the Reflector itself draws nothing: it only keeps its picture fresh for the sheet below
+  const own = mirror.material as THREE.ShaderMaterial;
+  own.colorWrite = false; own.depthWrite = false;
+  mirror.renderOrder = -2;
+  const target = mirror.getRenderTarget();
+  target.texture.generateMipmaps = true;
+  target.texture.minFilter = THREE.LinearMipmapLinearFilter;
   mirror.rotation.x = -Math.PI / 2;
   mirror.position.set((x0 + x1) / 2, 0, (z0 + z1) / 2);
   scene.add(mirror);
-  const ice = new THREE.Mesh(
-    new THREE.PlaneGeometry(x1 - x0, z1 - z0),
-    new THREE.MeshStandardMaterial({ color: iceColor, roughness, metalness: 0, transparent: true, opacity }),
-  );
+
+  const map = iceTex();
+  map.repeat.set((x1 - x0) / tile, (z1 - z0) / tile);
+  map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+  const on = { value: 1 };
+  const mat = new THREE.MeshStandardMaterial({ color, map, roughness, metalness: 0 });
+  const taps = isLite(renderer) ? 3 : 6; // samples along the smear
+  mat.onBeforeCompile = sh => {
+    sh.uniforms.tMirror = { value: target.texture };
+    sh.uniforms.mirrorMatrix = own.uniforms.textureMatrix; // the Reflector updates it in place
+    sh.uniforms.uMirror = on;
+    sh.uniforms.uReflect = { value: reflect };
+    sh.uniforms.uStreak = { value: 0.054 * streak };
+    sh.vertexShader = sh.vertexShader
+      .replace("#include <common>", "#include <common>\nuniform mat4 mirrorMatrix;\nvarying vec4 vMirror;\nvarying vec3 vIceWorld;")
+      .replace("#include <begin_vertex>", "#include <begin_vertex>\nvMirror = mirrorMatrix * vec4(position, 1.0);\nvIceWorld = (modelMatrix * vec4(position, 1.0)).xyz;");
+    sh.fragmentShader = sh.fragmentShader
+      .replace("#include <common>", `#include <common>\n#define ICE_TAPS ${taps}\nuniform sampler2D tMirror;\nuniform float uMirror;\nuniform float uReflect;\nuniform float uStreak;\nvarying vec4 vMirror;\nvarying vec3 vIceWorld;`)
+      // a second, much larger copy of the marks hides the tiling
+      .replace("#include <map_fragment>", "#include <map_fragment>\nfloat iceWide = texture2D(map, vMapUv.yx * 0.173 + 0.31).g;\ndiffuseColor.rgb *= 0.9 + 0.1 * iceWide;")
+      .replace("#include <opaque_fragment>", `{
+        vec3 iceV = normalize(cameraPosition - vIceWorld);
+        float fres = 0.025 + 0.975 * pow(1.0 - clamp(iceV.y, 0.0, 1.0), 5.0);
+        vec2 muv = vMirror.xy / vMirror.w;
+        float mark = texture2D(map, vMapUv).g - 0.92;
+        muv.x += mark * 0.05;
+        vec3 refl = vec3(0.0);
+        // smeared towards the viewer; each pixel starts at its own offset, so thin lamps do not turn into rows of copies
+        float jit = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233))) * 43758.5453);
+        for (int i = 0; i < ICE_TAPS; i++) refl += texture2D(tMirror, muv + vec2(0.0, (float(i) + jit) / float(ICE_TAPS) - 0.35) * uStreak, 2.2).rgb;
+        outgoingLight = mix(outgoingLight, refl / float(ICE_TAPS), clamp(fres * uReflect * (1.0 - mark * 2.0), 0.0, 0.92) * uMirror);
+      }
+      #include <opaque_fragment>`);
+  };
+  const ice = new THREE.Mesh(geo, mat);
   ice.rotation.x = -Math.PI / 2;
   ice.position.set((x0 + x1) / 2, 0.002, (z0 + z1) / 2);
+  ice.receiveShadow = true;
   scene.add(ice);
-  return mirror;
+  return {
+    mirror,
+    reflect: (yes: boolean) => { mirror.visible = yes; on.value = yes ? 1 : 0; },
+    resize: () => { fit(); target.setSize(size.x, size.y); }, // no-op when the size is the same
+  };
 }
 
-/* ---------- the bandy sarg along the long sides: low orange-red tubes ---------- */
-export function addSarg(scene: THREE.Scene, { length: L, width: W }: Surface) {
-  const sarg = new THREE.MeshStandardMaterial({ color: 0xd8462b, roughness: 0.5 });
-  for (const z of [-0.15, W + 0.15]) {
-    const s = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, L, 12), sarg);
-    s.rotation.z = Math.PI / 2;
-    s.position.set(L / 2, 0.1, z);
-    scene.add(s);
+/* ---------- light with shadows: the sun, or the hall's lamps as one light from above ---------- */
+/** A directional light from `dir` (towards the light). Where shadow maps are on, the players'
+    shadows fall on the ice; the map is fitted to the surface so no texel is wasted.
+    `soft` blurs the edge, `depth` is how dark the shadow gets. */
+export function addKeyLight(scene: THREE.Scene, renderer: THREE.WebGLRenderer, dir: THREE.Vector3, { length: L, width: W }: Surface,
+  color: THREE.ColorRepresentation, intensity: number, { soft = 1.5, depth = 1 } = {}) {
+  const light = new THREE.DirectionalLight(color, intensity);
+  const mid = v3(L / 2, 0, W / 2);
+  light.position.copy(dir).normalize().multiplyScalar(160).add(mid);
+  light.target.position.copy(mid);
+  scene.add(light, light.target);
+  if (!isLite(renderer)) {
+    light.castShadow = true;
+    // the surface's box (people are under 2.4 m) seen from the light
+    const inv = new THREE.Matrix4().lookAt(light.position, mid, v3(0, 1, 0)).setPosition(light.position).invert();
+    const box = new THREE.Box3(), p = new THREE.Vector3();
+    for (const x of [-3, L + 3]) for (const y of [0, 2.4]) for (const z of [-3, W + 3]) box.expandByPoint(p.set(x, y, z).applyMatrix4(inv));
+    const cam = light.shadow.camera;
+    cam.left = box.min.x; cam.right = box.max.x; cam.bottom = box.min.y; cam.top = box.max.y;
+    cam.near = Math.max(1, -box.max.z - 5); cam.far = -box.min.z + 5;
+    cam.updateProjectionMatrix();
+    light.shadow.mapSize.set(2048, 2048);
+    light.shadow.radius = soft;       // in texels of the map (about 5 cm each); needs PCFShadowMap
+    light.shadow.intensity = depth;   // below 1: other lamps fill the shadow in
+    light.shadow.bias = -0.0004;
+    light.shadow.normalBias = 0.02;
   }
+  return light;
+}
+
+/* ---------- the bandy sarg along the long sides: low boards in sections, standing on feet ----------
+   About 4 m sections, 15 cm high, ending `gap` m short of the corners; none behind the goals.
+   The sections at the middle of the benches' side (z = 0) are red: the players' entrance. */
+export function addSarg(scene: THREE.Scene, { length: L, width: W, surface: { sarg } }: Surface) {
+  if (!sarg) return;
+  // whole sections from each corner gap to the middle line, so the entrance is centred on a joint
+  const half = L / 2 - sarg.gap, nh = Math.max(1, Math.round(half / 4)), len = half / nh, n = nh * 2;
+  const red = Math.min(nh, Math.round(sarg.entrance / 2 / len));
+  const board = new THREE.InstancedMesh(new THREE.BoxGeometry(len - 0.04, 0.15, 0.035), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }), n * 2);
+  const rim = new THREE.InstancedMesh(new THREE.BoxGeometry(len - 0.04, 0.025, 0.05), new THREE.MeshStandardMaterial({ color: 0x23282e, roughness: 0.8 }), n * 2);
+  const foot = new THREE.InstancedMesh(new THREE.BoxGeometry(0.05, 0.03, 0.34), new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.7 }), (n + 1) * 2);
+  const white = new THREE.Color(0xe9edf1), entrance = new THREE.Color(0xc8281e);
+  let b = 0, f = 0;
+  for (const [z, tilt] of [[-0.16, 0.12], [W + 0.16, -0.12]]) {
+    for (let i = 0; i < n; i++) {
+      const x = sarg.gap + (i + 0.5) * len;
+      board.setColorAt(b, z < 0 && Math.abs(i + 0.5 - nh) < red ? entrance : white);
+      rim.setMatrixAt(b, at(x, 0.085 + 0.075 * Math.cos(tilt), z + 0.075 * Math.sin(tilt), 0, tilt)); // rubber edge on top
+      board.setMatrixAt(b++, at(x, 0.085, z, 0, tilt));
+    }
+    const out = z < 0 ? -1 : 1; // the feet reach away from the ice, behind the board
+    for (let i = 0; i <= n; i++) foot.setMatrixAt(f++, at(sarg.gap + i * len, 0.015, z + out * 0.12));
+  }
+  board.castShadow = true;
+  scene.add(board, rim, foot);
 }
 
 /* ---------- corner flags ---------- */
@@ -152,6 +294,7 @@ export function addCornerFlags(scene: THREE.Scene, { length: L, width: W }: Surf
     const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.4, 0.3), flagMat);
     flag.position.set(0.2, 1.25, 0);
     g.add(p, base, base2, flag);
+    p.castShadow = flag.castShadow = true;
     g.position.set(x, 0, z);
     scene.add(g);
   }
@@ -195,7 +338,7 @@ export function sunDir(azimuth: number, elevation: number) {
   return v3(Math.cos(a) * Math.cos(e), Math.sin(e), Math.sin(a) * Math.cos(e));
 }
 
-export function addSky(scene: THREE.Scene, sun: THREE.Vector3, { length: L, width: W }: Surface) {
+export function addSky(scene: THREE.Scene, renderer: THREE.WebGLRenderer, sun: THREE.Vector3, surf: Surface) {
   const Wd = 2048, H = 1024;
   const tex = canvasTex(Wd, H, g => {
     // zenith to horizon: deep winter blue fading to a pale, slightly warm haze
@@ -206,6 +349,19 @@ export function addSky(scene: THREE.Scene, sun: THREE.Vector3, { length: L, widt
     sky.addColorStop(1, "#e4eef5");
     g.fillStyle = sky; g.fillRect(0, 0, Wd, H / 2);
     g.fillStyle = "#e9eef2"; g.fillRect(0, H / 2, Wd, H / 2); // below the horizon (hidden by snow)
+    // thin high cloud: long faint streaks, thicker towards the horizon
+    const r = rng(17);
+    for (let i = 0; i < 70; i++) {
+      const x = r() * Wd, y = H * (0.2 + 0.27 * Math.sqrt(r())), w = 120 + r() * 380, h = 5 + r() * 16, a = 0.04 + r() * 0.1, turn = (r() - 0.5) * 0.08;
+      for (const dx of [-Wd, 0, Wd]) {
+        g.save();
+        g.translate(x + dx, y); g.rotate(turn); g.scale(w / h, 1);
+        const c = g.createRadialGradient(0, 0, 0, 0, 0, h);
+        c.addColorStop(0, `rgba(255,255,255,${a})`); c.addColorStop(1, "rgba(255,255,255,0)");
+        g.fillStyle = c; g.fillRect(-h, -h, h * 2, h * 2);
+        g.restore();
+      }
+    }
     // the sun: equirectangular position of the direction
     const u = (Math.atan2(sun.z, sun.x) / (2 * Math.PI) + 0.5) * Wd;
     const vv = (0.5 - Math.asin(sun.y) / Math.PI) * H;
@@ -223,11 +379,9 @@ export function addSky(scene: THREE.Scene, sun: THREE.Vector3, { length: L, widt
   tex.anisotropy = 1;
   scene.background = tex;
 
-  const light = new THREE.DirectionalLight(0xfff0d8, 2.4);
-  light.position.copy(sun).multiplyScalar(100).add(v3(L / 2, 0, W / 2));
-  light.target.position.set(L / 2, 0, W / 2);
-  scene.add(light, light.target);
-  scene.add(new THREE.HemisphereLight(0xbcd8ff, 0xf4f7fa, 1.25));
+  // low winter sun: warm and strong, with the blue of the sky filling the shadows
+  addKeyLight(scene, renderer, sun, surf, 0xffe9c8, 4.2, { soft: 1.3 });
+  scene.add(new THREE.HemisphereLight(0xb4d0f7, 0xe9f0f6, 2.0));
   return () => tex.dispose();
 }
 

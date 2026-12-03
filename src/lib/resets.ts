@@ -12,18 +12,21 @@
    - Completing it: a new password (passwordProblem), and a code from his app or a backup
      code when the account has its own two-factor on. The token is claimed before the code
      is checked (and given back if the code is wrong), so a lost race never uses up a code.
-     The password change ends every session.
-   - Never for the team account (it has no password and no address).
+     The password change ends every session. Signing in afterwards is /login's own path
+     (signInAfterReset: coachLogin, coachNeedsCode).
+   - Never for the team account (it has no password and no address), nor for the operator
+     (/platform, platform.ts): no link is made for him and his row is never changed here.
    Neon when DATABASE_URL is set, otherwise .data/password_resets.json (dev only). */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
-import { usersReady, hashPassword, normalEmail, NAME_RE, TEAM_NAME } from "./users";
+import { usersReady, hashPassword, normalEmail, NAME_RE, TEAM_NAME, OPERATOR, type Role } from "./users";
 import { passwordProblem } from "./password";
 import { checkSecondFactor } from "./mfa";
-import { needsSecondFactor, superAdminConfig } from "./twofactor";
+import { coachLogin } from "./auth";
+import { coachNeedsCode } from "./platform";
 import { gate, quota, ipHash, ownerGuards, LIMITS } from "./ratelimit";
 import type { Dict } from "./i18n/sv";
 
@@ -153,19 +156,22 @@ export const RESET_LIMITS = { ip: LIMITS.ip / 2, typed: 3, mails: 3 } as const;
 
 const typedOf = (input: string) => input.trim().toLowerCase().slice(0, 300);
 
+/** A coaches' account a reset may touch: not the team account, not the operator (/platform). */
+const resettable = (name: string, a: { role: Role } | null) =>
+  !!a && name !== TEAM_NAME && a.role !== "team" && a.role !== OPERATOR;
+
 /** Who gets a link for `input` (a name or an e-mail address): the account and its confirmed
-    address, or null (unknown, no confirmed address, the team account). */
+    address, or null (unknown, no confirmed address, the team account, the operator). */
 export async function resetTarget(input: string): Promise<{ name: string; email: string } | null> {
   const u = await usersReady();
   const given = typedOf(input);
   if (given.includes("@")) {
     const email = normalEmail(given);
     const name = email ? await u.nameByEmail(email) : null;
-    return name && email && name !== TEAM_NAME ? { name, email } : null;
+    return name && email && resettable(name, await u.account(name)) ? { name, email } : null;
   }
   if (!NAME_RE.test(given) || given === TEAM_NAME) return null;
-  const a = await u.account(given);
-  const e = a && a.role !== "team" ? await u.email(given) : null;
+  const e = resettable(given, await u.account(given)) ? await u.email(given) : null;
   return e?.confirmed ? { name: given, email: e.email } : null;
 }
 
@@ -190,13 +196,13 @@ const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slowe
 
 export type ResetInput = { token: string; pass: string; pass2: string; code: string };
 export type ResetResult =
-  | { ok: true; name: string; version: number; codeStep: boolean }
+  | { ok: true; name: string; version: number; codeChecked: boolean }
   | { ok: false; msg: string; invalid?: boolean };
 
 /** The link's form: a new password (and a code if his own two-factor is on). On success the
     token is used, the password set and every session ended; `version` is the new session
-    version. codeStep: the super-admin, whose login still needs the env secret's code
-    (/login/kod) before a session. `ip` from clientKey(). */
+    version; codeChecked: his own code was given and checked here. No session yet: that is
+    signInAfterReset(). Never for the team account or the operator. `ip` from clientKey(). */
 export async function completeReset(f: ResetInput, ip: string, t: Dict): Promise<ResetResult> {
   const invalid = { ok: false as const, msg: t.errors.resetInvalid, invalid: true };
   if (!RESET_TOKEN_RE.test(f.token)) return invalid;
@@ -205,7 +211,7 @@ export async function completeReset(f: ResetInput, ip: string, t: Dict): Promise
   const name = await resets().valid(f.token);
   const u = await usersReady();
   const a = name ? await u.account(name) : null;
-  if (!name || !a || a.role === "team" || name === TEAM_NAME) { await slow(); return invalid; } // gate() already counted it
+  if (!name || !resettable(name, a)) { await slow(); return invalid; } // gate() already counted it
   await g.passed([]);
   const bad = passwordProblem(f.pass, name, t);
   if (bad) return { ok: false, msg: bad };
@@ -218,8 +224,8 @@ export async function completeReset(f: ResetInput, ip: string, t: Dict): Promise
   // claim the link first: a request that loses the race stops here, before any code is used
   if ((await resets().use(f.token)) !== name) return invalid;
   if (c) {
-    // his own secret and backup codes only; the super-admin's env code comes at /login/kod
-    if (!(await checkSecondFactor(u, name, f.code, null))) {
+    // his own secret and backup codes only; the SUPER_ADMIN_TOTP code of a coach SUPER_ADMIN names comes at /login/kod
+    if (!(await checkSecondFactor(u, name, f.code))) {
       await resets().release(f.token); // a mistyped code must not cost him the link
       await slow();
       return { ok: false, msg: t.errors.wrongCode }; // counted
@@ -229,5 +235,16 @@ export async function completeReset(f: ResetInput, ip: string, t: Dict): Promise
   const r = await u.setHash(name, hash); // bumps session_version: logged out everywhere
   if (!r.ok) return invalid;
   await resets().forget(name);
-  return { ok: true, name, version: r.version, codeStep: needsSecondFactor(name, superAdminConfig()) };
+  return { ok: true, name, version: r.version, codeChecked: !!c };
+}
+
+/** After completeReset(): how this browser signs in, by /login's own path with the new
+    password: coachLogin (one read of hash, version, role and two-factor; the operator gets
+    null), then coachNeedsCode. His own code, already given on the reset form (codeChecked),
+    counts as the code step, as /login/kod would accept that code; a coach SUPER_ADMIN names
+    still gives the env code there (codeStep). null: no session (the password or the account
+    changed meanwhile). */
+export async function signInAfterReset(name: string, pass: string, codeChecked: boolean): Promise<{ version: number; codeStep: boolean } | null> {
+  const cred = await coachLogin(await usersReady(), name, pass);
+  return cred ? { version: cred.version, codeStep: coachNeedsCode(name, cred.twoFactor && !codeChecked) } : null;
 }

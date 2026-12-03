@@ -6,7 +6,7 @@ import LangSwitch from "../LangSwitch";
 import LegalFooter from "../LegalFooter";
 import { Wordmark } from "../Gate";
 import { GET_URL } from "../Demo";
-import { ChalkBoard, HeroPreview, HowStep, MiniSteps, PhoneComments, QuizPicture } from "./Visuals";
+import { HeroPreview, HowStep, MiniSteps, PhoneComments, QuizPicture, WallPapers } from "./Visuals";
 
 /* lovtac.se for a visitor (#16): what it does, shown with the app's own drawing of a real
    play; one way in (the demo, no account), the 30-day trial the step after. The price is
@@ -55,7 +55,7 @@ export default async function Landing() {
             </div>
             <div className="l-compare">
               <figure>
-                <ChalkBoard />
+                <WallPapers />
                 <figcaption className="l-body"><Rich text={L.boardCaption} /></figcaption>
               </figure>
               <figure>

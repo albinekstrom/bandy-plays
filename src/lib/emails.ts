@@ -3,7 +3,8 @@
    confirmation link (/login/bekrafta/<token>); using that link makes it the account's
    address (users.email + email_confirmed_at). A confirmed address that is being replaced or
    removed gets a notice. Whether an address is taken by another account is never shown: the
-   answer is the same, only no link is mailed.
+   answer is the same, only no link is mailed. Never for the team account or the operator
+   (/platform): the store refuses to confirm an address for either.
 
    - Token: 32 random bytes (base64url), only its SHA-256 stored, CONFIRM_HOURS, used once
      (one atomic UPDATE). A new one for the same name ends his older unused ones (serialised
@@ -14,7 +15,7 @@ import { neon } from "@neondatabase/serverless";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
-import { usersReady, normalEmail, type Expect } from "./users";
+import { usersReady, normalEmail, OPERATOR, type Expect } from "./users";
 import { gate, quota, LIMITS } from "./ratelimit";
 import { resets } from "./resets";
 
@@ -161,7 +162,7 @@ export async function changeEmail(name: string, raw: string, expect: Expect, mai
   const email = normalEmail(raw);
   if (!email) return "invalid";
   const a = await u.account(name);
-  if (!a || a.role === "team") return "missing";
+  if (!a || a.role === "team" || a.role === OPERATOR) return "missing";
   if (a.version !== expect.version || (expect.role && a.role !== expect.role)) return "changed";
   if (cur?.confirmed && cur.email === email) { await confirmations().forget(name); return "unchanged"; }
   // pending even when taken, so the page shows the same thing either way

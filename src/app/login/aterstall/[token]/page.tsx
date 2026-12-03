@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import ResetForm from "./ResetForm";
 import { resets, RESET_TOKEN_RE } from "@/lib/resets";
-import { usersReady, TEAM_NAME } from "@/lib/users";
+import { usersReady, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { getT } from "@/lib/i18n/server";
 import Gate from "@/components/Gate";
 import Icon from "@/components/Icon";
@@ -20,7 +20,7 @@ export default async function ResetPage({ params }: PageProps<"/login/aterstall/
   const name = RESET_TOKEN_RE.test(token) ? await resets().valid(token) : null;
   const u = await usersReady();
   const a = name && name !== TEAM_NAME ? await u.account(name) : null;
-  const ok = !!a && a.role !== "team";
+  const ok = !!a && a.role !== "team" && a.role !== OPERATOR; // never the operator (/platform)
   const code = ok && !!(await u.twoFactor(name!))?.on;
   return (
     <Gate brand={t.app.name}>

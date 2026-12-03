@@ -1,16 +1,17 @@
 "use server";
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
-import { startSession, endSession } from "@/lib/auth";
-import { usersReady, verifyLogin, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME } from "@/lib/users";
+import { startSession, endSession, coachLogin } from "@/lib/auth";
+import { usersReady, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
-import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending, needsSecondFactor, superAdminConfig } from "@/lib/twofactor";
-import { checkSecondFactor, loginNeedsCode } from "@/lib/mfa";
+import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending } from "@/lib/twofactor";
+import { checkSecondFactor } from "@/lib/mfa";
+import { reservedName, coachEnvKey, coachNeedsCode } from "@/lib/platform";
 import { gate, clientKey, accountGuards, ownerGuards, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
-import { resetAllowed, sendReset, completeReset } from "@/lib/resets";
+import { resetAllowed, sendReset, completeReset, signInAfterReset } from "@/lib/resets";
 import { changeEmail, confirmEmail } from "@/lib/emails";
 import { deliverReset, emailMails, later } from "@/lib/mail";
 
@@ -25,14 +26,14 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const { guards, forget } = accountGuards("login", NAME_RE.test(name) ? name : "?", await clientKey());
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
-  const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
-  const ok = await verifyLogin(pass, cred?.hash); // an unknown name costs as much as an account
-  if (!cred || !ok) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
+  // an unknown name costs as much as an account; the operator (/platform) is refused like a wrong password
+  const cred = await coachLogin(u, name, pass);
+  if (!cred) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
   await g.passed(forget); // the IP and the per-name ceiling keep their failures: one good login must not reset a guessing run
   // a hash at another scrypt cost than today's: the same password at today's cost, nobody logged out
   if (needsRehash(cred.hash)) await u.rehash(name, cred.hash, await hashPassword(pass)).catch(() => {});
-  // two-factor (his own, or the super-admin's): a code first (/login/kod); no session until then
-  if (loginNeedsCode(name, cred.twoFactor, superAdminConfig())) {
+  // his own two-factor, or the SUPER_ADMIN_TOTP code if SUPER_ADMIN names him: a code first (/login/kod); no session until then
+  if (coachNeedsCode(name, cred.twoFactor)) {
     (await cookies()).set(PENDING_COOKIE, makePending(name, cred.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
     redirect("/login/kod");
   }
@@ -42,16 +43,15 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
 }
 
 /* The second step: a TOTP code or a backup code after the password (the pending cookie says
-   whose). Wrong codes are rate-limited per account and per IP; a code works once. Only the
-   super-admin's env-secret code marks the session as super-admin (twofactor.ts). */
+   whose). Wrong codes are rate-limited per account and per IP; a code works once. */
 export async function verifyCode(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const jar = await cookies();
   const p = checkPending(jar.get(PENDING_COOKIE)?.value);
-  const cfg = superAdminConfig();
   const u = await usersReady();
   const a = p ? await u.account(p.name) : null;
-  const due = !!p && !!a && a.role !== "team" && (needsSecondFactor(p.name, cfg) || !!(await u.twoFactor(p.name))?.on);
+  const envKey = p ? coachEnvKey(p.name) : null; // SUPER_ADMIN names this coaches' account: the env code counts
+  const due = !!p && !!a && a.role !== "team" && a.role !== OPERATOR && (!!envKey || !!(await u.twoFactor(p.name))?.on);
   // expired, forged, no code due any more, or his password (or two-factor) changed since
   if (!p || !a || !due || a.version !== p.version) {
     if (jar.has(PENDING_COOKIE)) jar.delete(PENDING_COOKIE);
@@ -61,11 +61,11 @@ export async function verifyCode(_prev: string | null, form: FormData): Promise<
   const { guards, forget } = ownerGuards("totp", p.name, await clientKey());
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
-  const ok = await checkSecondFactor(u, p.name, String(form.get("code") ?? ""), cfg);
+  const ok = await checkSecondFactor(u, p.name, String(form.get("code") ?? ""), Date.now(), envKey);
   if (!ok) { await slow(); return t.errors.wrongCode; } // gate() already counted it
   await g.passed(forget);
   jar.delete(PENDING_COOKIE);
-  await startSession(p.name, a.version, ok.superAdmin ? { secondFactor: "verified" } : {});
+  await startSession(p.name, a.version);
   redirect("/");
 }
 
@@ -94,7 +94,7 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const name = String(form.get("name") ?? "").trim().toLowerCase();
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
   if (!NAME_RE.test(name)) return t.errors.nameRule;
-  if (name === TEAM_NAME) return t.errors.nameTaken;
+  if (name === TEAM_NAME || reservedName(name)) return t.errors.nameTaken; // the operator's name (SUPER_ADMIN) is never a trainer's
   const bad = passwordProblem(pass, name, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
@@ -145,18 +145,21 @@ export async function confirmAddress(_prev: ConfirmResult, form: FormData): Prom
 }
 
 /* The link from the mail (/login/aterstall/<token>): a new password, and his code if his own
-   two-factor is on. Every session ends; then this browser is signed in as at login: the
-   super-admin still gives the env secret's code first (/login/kod). */
+   two-factor is on. Every session ends; then this browser signs in the way /login does with
+   the new password (signInAfterReset: coachLogin, coachNeedsCode), so the operator never gets
+   a coaches' session and a coach SUPER_ADMIN names still gives the env code at /login/kod. */
 export async function resetPassword(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const f = (k: string) => String(form.get(k) ?? "");
   const r = await completeReset({ token: f("token"), pass: f("pass"), pass2: f("pass2"), code: f("code") }, await clientKey(), t);
   if (!r.ok) return r.msg;
-  if (r.codeStep) {
-    (await cookies()).set(PENDING_COOKIE, makePending(r.name, r.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
+  const s = await signInAfterReset(r.name, f("pass"), r.codeChecked);
+  if (!s) redirect("/login"); // the password is set; the account changed meanwhile: an ordinary login
+  if (s.codeStep) {
+    (await cookies()).set(PENDING_COOKIE, makePending(r.name, s.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
     redirect("/login/kod");
   }
-  await startSession(r.name, r.version);
+  await startSession(r.name, s.version);
   redirect("/");
 }
 
