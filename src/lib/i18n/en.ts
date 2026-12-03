@@ -51,7 +51,7 @@ export const en: Dict = {
     teamLinkInvalid: "This link no longer works. Ask the coach for a new one.",
     teamNameRule: (n: number) => `The team name must be 1–${n} characters`,
     nameTaken: "That name is taken",
-    displayRule: (n: number) => `The name must be 2–${n} characters: letters, spaces, hyphens, apostrophes or full stops`,
+    displayRule: (n: number) => `The name must be 2–${n} characters: letters A–Z (also with accents, like å, é or ø), spaces, hyphens, apostrophes or full stops`,
     displayTaken: "That name is already used in the club. Add your surname, for example.",
     inviteInvalid: "This invite is no longer valid. Ask for a new one.",
     wrongCode: "Wrong code. Wait for the next code in the app and try again.",

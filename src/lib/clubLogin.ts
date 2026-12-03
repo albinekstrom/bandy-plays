@@ -9,6 +9,8 @@
 import "server-only";
 import { normalEmail, NAME_RE, type UserStore } from "./users";
 import { clubByLabel, clubChoices, shownName, typedKey } from "./coachNames";
+import { CLUB_LIST } from "./clubList";
+import { CEILING, LIMITS, STRICT, type Guard } from "./ratelimit";
 
 export type LoginBy =
   | { by: "club"; club: string; name: string }
@@ -61,11 +63,32 @@ export async function shownAs(u: UserStore, name: string): Promise<string> {
   return (await shownNames(u, [name])).get(name)!;
 }
 
-/** The Klubb field of the login forms: every club's label (alphabetical), and the one to
-    start with: the club this browser last signed in to (`remembered`, CLUB_COOKIE), else the
-    only club, else none. */
+/** The Klubb field of the login forms: the suggestions, every bandy club (CLUB_LIST) and every
+    club in the database, once each (case-insensitive), alphabetical, so they never tell which
+    clubs use Lovtac; and the one to start with: the club this browser last signed in to
+    (`remembered`, CLUB_COOKIE), else none. A listed club that isn't in the database fails at
+    login like a wrong name. */
 export async function clubField(u: UserStore, remembered: string | undefined): Promise<{ clubs: string[]; club: string }> {
   const choices = clubChoices(await u.loginClubs());
-  const pick = choices.find(c => c.id === remembered) ?? (choices.length === 1 ? choices[0] : null);
-  return { clubs: choices.map(c => c.label).sort((a, b) => a.localeCompare(b, "sv")), club: pick?.label ?? "" };
+  const byKey = new Map<string, string>();
+  for (const label of [...choices.map(c => c.label), ...CLUB_LIST.map(c => c.name)]) {
+    if (!byKey.has(norm(label))) byKey.set(norm(label), label);
+  }
+  const pick = remembered ? choices.find(c => c.id === remembered) : undefined;
+  return { clubs: [...byKey.values()].sort((a, b) => a.localeCompare(b, "sv")), club: pick?.label ?? "" };
+}
+
+/** The guards per account, run after resolveCoach: the resolved account (so its display name,
+    internal name and address share one count), else the typed key (limitName), with the same
+    limits as accountGuards, so the counts are alike whether or not the account exists. */
+export function accountKeyGuards(name: string | null, i: LoginBy, ip: string): { guards: Guard[]; forget: string[] } {
+  const k = name ? "acct:" + name : "typed:" + limitName(i);
+  const pair = `login-acct:pair:${k}:${ip}`;
+  return {
+    guards: [
+      { key: pair, limit: LIMITS.name, ...STRICT },
+      { key: `login-acct:name:${k}`, limit: LIMITS.nameAll, ...CEILING },
+    ],
+    forget: [pair],
+  };
 }

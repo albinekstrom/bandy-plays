@@ -27,9 +27,9 @@ export type Result = { ok: boolean; msg: string } | null;
 const notLoggedIn = (t: Dict) => ({ ok: false, msg: t.errors.notLoggedIn });
 
 /** The new password from the form (pass + pass2), or what is wrong with it. */
-function newPassword(form: FormData, name: string, t: Dict): { pass: string } | { msg: string } {
+function newPassword(form: FormData, names: string[], t: Dict): { pass: string } | { msg: string } {
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
-  const bad = passwordProblem(pass, name, t);
+  const bad = passwordProblem(pass, names, t);
   if (bad) return { msg: bad };
   if (pass !== pass2) return { msg: t.errors.passwordsDiffer };
   return { pass };
@@ -60,7 +60,7 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   if (!me) return notLoggedIn(t);
   const cur = await currentPassword(me, String(form.get("old") ?? ""), t);
   if ("msg" in cur) return { ok: false, msg: cur.msg };
-  const pw = newPassword(form, me, t);
+  const pw = newPassword(form, [me, await shownAs(await usersReady(), me)], t);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
   // only over the version whose password was just checked: a reset or "log out everywhere"
   // in between wins. Ends every other session; this browser gets the version written here.

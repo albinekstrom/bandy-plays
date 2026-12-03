@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { CLUB_LIST } from "../../src/lib/clubList";
 
 /* The club login (coachNames.ts, clubLogin.ts, users.ts) as one set of cases, run on the file
    store (test/club-login.test.ts) and on SQL (test/club-login-sql.test.ts). Both start from
@@ -37,8 +38,14 @@ export function clubLoginCases(get: () => Ctx, label: string) {
     const shown = await cl.shownNames(u, ["daniel", "erik"]);
     assert.deepEqual([...shown], [["daniel", "Daniel"], ["erik", "Erik"]]);
     assert.deepEqual((await u.loginClubs()).map(c => c.id), [teams.FIRST_CLUB]);
-    const f = await cl.clubField(u, undefined); // the only club starts chosen
-    assert.deepEqual(f, { clubs: [teams.FIRST_CLUB_NAME], club: teams.FIRST_CLUB_NAME });
+    // every bandy club is suggested (the list never tells which use Lovtac), each once; none chosen
+    const f = await cl.clubField(u, undefined);
+    assert.equal(f.club, "");
+    assert.equal(f.clubs.length, CLUB_LIST.length);
+    assert.equal(f.clubs.filter(c => c === teams.FIRST_CLUB_NAME).length, 1);
+    assert.ok(f.clubs.includes("AIK Bandy") && f.clubs.includes("Minneapolis Bandolier"));
+    assert.equal((await cl.clubField(u, teams.FIRST_CLUB)).club, teams.FIRST_CLUB_NAME); // remembered (cookie)
+    assert.equal((await cl.clubField(u, "no-such-club")).club, "");
   });
 
   test(`${label}: login by club + display name or internal name, any case and spacing`, async () => {
@@ -66,6 +73,8 @@ export function clubLoginCases(get: () => Ctx, label: string) {
     assert.deepEqual(await u.displayNames(["albinekstrom", "daniel"]), { albinekstrom: "Albin Ekström" });
     // both clubs are listed now; each login finds the account of its own club
     assert.equal((await u.loginClubs()).length, 2);
+    const f = await get().cl.clubField(u, undefined); // a club that isn't in the list is suggested too
+    assert.ok(f.clubs.includes("Annat BK") && f.clubs.length === CLUB_LIST.length + 1);
     assert.equal(await who({ by: "club", club: teams.FIRST_CLUB_NAME, name: "albin ekström" }), "albinekstrom");
     assert.equal(await who({ by: "club", club: "Annat BK", name: "Albin  Ekström" }), "albinekstromb");
     assert.equal(await who({ by: "club", club: "Annat BK", name: "albinekstromb" }), "albinekstromb"); // its internal name works too
@@ -86,6 +95,7 @@ export function clubLoginCases(get: () => Ctx, label: string) {
     const fails: Record<string, string>[] = [
       { by: "club", club, name: "Okänd Person" }, // unknown name
       { by: "club", club: "Ingen Klubb", name: "Daniel" }, // unknown club
+      { by: "club", club: "AIK Bandy", name: "Daniel" }, // a listed club that has no account here
       { by: "club", club: "", name: "" },
       { by: "club", club, name: "Laget" }, // the team account never signs in with a password
       { by: "club", club, name: "Olof" }, // the operator is in no club
@@ -100,6 +110,16 @@ export function clubLoginCases(get: () => Ctx, label: string) {
     assert.equal(key({ by: "club", club: "Surte BK", name: "Okänd" }), "c:surte bk:okänd");
     assert.equal(key({ by: "email", email: "A@B.se" }), "e:a@b.se");
     assert.equal(key({ name: "daniel" }), "daniel");
+    // after resolving: one count per account, whichever handle was typed; else the typed key
+    const guardKeys = async (o: Record<string, string>) => {
+      const i = cl.loginInput(form(o));
+      return cl.accountKeyGuards(await cl.resolveCoach(get().u, i), i, "ip").guards.map(g => g.key);
+    };
+    const same = await guardKeys({ by: "club", club, name: "Albin Ekström" });
+    assert.deepEqual(await guardKeys({ by: "club", club, name: "albinekstrom" }), same);
+    assert.deepEqual(await guardKeys({ by: "email", email: "albin@example.se" }), same);
+    assert.deepEqual(same, ["login-acct:pair:acct:albinekstrom:ip", "login-acct:name:acct:albinekstrom"]);
+    assert.deepEqual(await guardKeys({ by: "club", club, name: "Okänd" }), ["login-acct:pair:typed:c:surte bk:okänd:ip", "login-acct:name:typed:c:surte bk:okänd"]);
   });
 
   test(`${label}: a coach changes his display name; it stays unique and his own name still works`, async () => {

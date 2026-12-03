@@ -11,15 +11,23 @@
    - Pure: no database here (users.ts stores, clubLogin.ts looks up). */
 
 export const MAX_DISPLAY = 40;
-/* Letters (any script, with their marks), spaces, hyphens, apostrophes and full stops,
-   starting with a letter. Nothing that <Rich> reads as markup (* [ ] ( )): a display name
-   is shown inside translated strings that go through <Rich>. */
-const DISPLAY_RE = /^\p{L}[\p{L}\p{M} .'-]*$/u;
+/* Latin-script letters (å, ä, ö, é, ł ... included), each with at most two combining marks,
+   and spaces, hyphens, apostrophes and full stops between them, starting with a letter. Only
+   Latin, so no look-alike from another script ("Dаniel" with a Cyrillic а) can pass for a
+   coach, and no invisible character (below) can make a second "Daniel". Nothing that <Rich>
+   reads as markup (* [ ] ( )): a display name is shown inside strings that go through <Rich>. */
+const LETTER = String.raw`(?=\p{L})\p{Script=Latin}\p{Mn}{0,2}`;
+const DISPLAY_RE = new RegExp(String.raw`^${LETTER}(?:${LETTER}|[ .'-])*$`, "u");
+// zero-width, format and filler characters (incl. the Hangul fillers, also caught by the script rule)
+const INVISIBLE_RE = /[\p{Default_Ignorable_Code_Point}ᅟᅠㅤﾠ]/u;
 
-/** A display name as stored: NFC, one space between words, trimmed, curly apostrophes
-    straight; null if it isn't one (2–MAX_DISPLAY characters, see DISPLAY_RE). */
+/** A display name as stored: NFKC (compatibility forms such as full-width letters become
+    plain ones), one space between words, trimmed, curly apostrophes straight; null if it
+    isn't one (2–MAX_DISPLAY characters, see DISPLAY_RE; nothing invisible). */
 export function normalDisplay(raw: string): string | null {
-  const d = raw.normalize("NFC").replace(/[‘’ʼ]/g, "'").replace(/\s+/g, " ").trim();
+  const k = raw.normalize("NFKC");
+  if (INVISIBLE_RE.test(k)) return null;
+  const d = k.replace(/[‘’ʼ]/g, "'").replace(/\s+/g, " ").trim();
   const n = [...d].length;
   return n >= 2 && n <= MAX_DISPLAY && DISPLAY_RE.test(d) ? d : null;
 }
@@ -61,14 +69,14 @@ const NAME_MAX = 20; // NAME_RE: 2–20 letters
 const randomLetters = (n: number) => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => String.fromCharCode(97 + (b % 26))).join("");
 
 /** Internal names to try for a new account with this display name, in order: its letters
-    (cut to 20), then the same cut shorter with 6 random letters. Never seen by the coach.
-    All match NAME_RE; the caller skips taken and reserved ones. */
+    (cut to 14) and 6 random letters, each with new ones. Never seen by the coach. Always with
+    the random part, so a new account never gets the name of a removed one (old comments,
+    invites and links still name it). All match NAME_RE; the caller skips taken and reserved
+    ones and tries the next when a write finds the name taken meanwhile. */
 export function nameCandidates(display: string, tries = 5): string[] {
   const letters = nameLetters(display);
-  const base = letters.length >= 2 ? letters : "tranare";
-  const out = [base.slice(0, NAME_MAX)];
-  for (let i = 1; i < tries; i++) out.push(base.slice(0, NAME_MAX - 6) + randomLetters(6));
-  return out;
+  const base = (letters.length >= 2 ? letters : "tranare").slice(0, NAME_MAX - 6);
+  return Array.from({ length: tries }, () => base + randomLetters(6));
 }
 
 /** A club as the login form lists it. */

@@ -53,7 +53,7 @@ export const sv = {
     teamLinkInvalid: "Länken gäller inte längre. Be tränaren om en ny.",
     teamNameRule: (n: number) => `Lagets namn ska vara 1–${n} tecken`,
     nameTaken: "Namnet är upptaget",
-    displayRule: (n: number) => `Namnet ska vara 2–${n} tecken: bokstäver, mellanslag, bindestreck, apostrof eller punkt`,
+    displayRule: (n: number) => `Namnet ska vara 2–${n} tecken: bokstäver A–Ö (även med accent, som é eller ø), mellanslag, bindestreck, apostrof eller punkt`,
     displayTaken: "Det namnet finns redan i klubben. Lägg till till exempel efternamnet.",
     inviteInvalid: "Inbjudan gäller inte längre. Be om en ny.",
     wrongCode: "Fel kod. Vänta på nästa kod i appen och försök igen.",

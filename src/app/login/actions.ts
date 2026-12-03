@@ -14,8 +14,8 @@ import { getT } from "@/lib/i18n/server";
 import { resetAllowed, sendReset, completeReset, signInAfterReset } from "@/lib/resets";
 import { changeEmail, confirmEmail } from "@/lib/emails";
 import { deliverReset, emailMails, later } from "@/lib/mail";
-import { loginInput, limitName, resolveCoach } from "@/lib/clubLogin";
-import { CLUB_COOKIE, MAX_DISPLAY, clubByLabel, clubChoices, displayKey, nameCandidates, nameLetters, normalDisplay } from "@/lib/coachNames";
+import { accountKeyGuards, loginInput, limitName, resolveCoach } from "@/lib/clubLogin";
+import { CLUB_COOKIE, MAX_DISPLAY, clubByLabel, clubChoices, displayKey, nameCandidates, normalDisplay } from "@/lib/coachNames";
 
 const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slower
 
@@ -32,11 +32,18 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   // the account it names (internal name), or null; the same lookups run either way
-  const name = (await resolveCoach(u, input)) ?? "";
+  const found = await resolveCoach(u, input);
+  // and per account, whichever of its handles was typed (else per typed key: the same counts)
+  const acct = accountKeyGuards(found, input, await clientKey());
+  const ga = await gate(acct.guards);
+  if (ga.wait) { await slow(); return t.errors.tooMany; }
+  const name = found ?? "";
   // an unknown name costs as much as an account; the operator (/platform) is refused like a wrong password
   const cred = await coachLogin(u, name, pass);
   if (!cred) { await slow(); return input.by === "email" ? t.errors.wrongEmailLogin : t.errors.wrongLogin; } // gate() already counted it
-  await g.passed(forget); // the IP and the per-name ceiling keep their failures: one good login must not reset a guessing run
+  // the IP and the per-name ceilings keep their failures: one good login must not reset a guessing run
+  await g.passed(forget);
+  await ga.passed(acct.forget);
   // this browser remembers the club for the next login
   if (input.by === "club") {
     const club = clubByLabel(clubChoices(await u.loginClubs()), input.club);
@@ -106,7 +113,7 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const display = normalDisplay(String(form.get("name") ?? ""));
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
   if (!display) return t.errors.displayRule(MAX_DISPLAY);
-  const bad = passwordProblem(pass, nameLetters(display), t);
+  const bad = passwordProblem(pass, display, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
   const rawEmail = String(form.get("email") ?? "").trim();
@@ -114,22 +121,32 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   if (rawEmail && !email) return t.errors.emailInvalid;
   const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
-  const u = await usersReady();
-  // the internal name: the first free one; the team account's and the operator's (SUPER_ADMIN) are never a trainer's
-  let name: string | null = null;
-  for (const c of nameCandidates(display)) {
-    if (c !== TEAM_NAME && !reservedName(c) && !(await u.account(c))) { name = c; break; }
-  }
-  if (!name) return t.errors.nameTaken;
+  // the token first: without a live invite nothing about accounts is looked up
   const token = String(form.get("token") ?? "");
-  const taken = INVITE_TOKEN_RE.test(token) ? await invites().use(token, name) : null;
-  if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
+  if (!INVITE_TOKEN_RE.test(token) || !(await invites().valid(token))) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
+  const u = await usersReady();
+  // internal names to try (always with a random part, nameCandidates); the team account's and
+  // the operator's (SUPER_ADMIN) are never a trainer's
+  const free: string[] = [];
+  for (const c of nameCandidates(display)) {
+    if (c !== TEAM_NAME && !reservedName(c) && !(await u.account(c))) free.push(c);
+  }
+  if (!free.length) return t.errors.nameTaken;
+  const taken = await invites().use(token, free[0]);
+  if (!taken) { await slow(); return t.errors.inviteInvalid; } // used meanwhile
   await g.passed([]);
-  let made: Awaited<ReturnType<typeof u.addCoach>>;
+  let made: Awaited<ReturnType<typeof u.addCoach>> = { ok: false, why: "name" };
+  let name = free[0];
   try {
-    // the account, its display name in the team's club and its membership, in one write
+    // the account, its display name in the team's club and its membership, in one write; a
+    // name another invite took meanwhile: the next candidate
     const club = (await u.team(taken.team))?.clubId ?? null;
-    made = await u.addCoach({ name, hash: await hashPassword(pass), team: taken.team, club, display, key: displayKey(display) });
+    const hash = await hashPassword(pass);
+    for (const c of free) {
+      name = c;
+      made = await u.addCoach({ name, hash, team: taken.team, club, display, key: displayKey(display) });
+      if (made.ok || made.why !== "name") break;
+    }
   } catch (e) {
     await invites().release(taken.id).catch(() => {}); // a failed save must not use up the link
     throw e;

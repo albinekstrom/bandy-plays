@@ -32,30 +32,46 @@ before(async () => {
   };
 });
 
-test("display names: normalised, 2–40 letters (any script), nothing <Rich> reads as markup", async () => {
+test("display names: NFKC, 2–40 Latin letters (with up to two marks each), nothing invisible, nothing <Rich> reads as markup", async () => {
   const { normalDisplay, displayKey, typedKey } = await import("../src/lib/coachNames");
   assert.equal(normalDisplay("  Albin \t Ekström "), "Albin Ekström");
-  assert.equal(normalDisplay("Ann-Marie O’Brien Jr."), "Ann-Marie O'Brien Jr.");
-  assert.equal(normalDisplay("Zoë"), "Zoë");
-  assert.equal(normalDisplay("Zoë"), "Zoë"); // NFC
+  assert.equal(normalDisplay("Ann-Marie O\u2019Brien Jr."), "Ann-Marie O'Brien Jr.");
+  assert.equal(normalDisplay("Zoe\u0308"), "Zoë"); // composed
+  assert.equal(normalDisplay("\uFF24aniel"), "Daniel"); // a full-width D is a D (NFKC)
   assert.equal(normalDisplay("Łukasz Żółć"), "Łukasz Żółć");
-  for (const bad of ["", "A", " a ", "R2D2", "**Bo**", "[Bo](/x)", "Bo (tränare)", "-Bo", "a".repeat(41), "Bo\u0000"]) assert.equal(normalDisplay(bad), null, bad);
+  assert.equal(normalDisplay("Bjørn Ødegård"), "Bjørn Ødegård");
+  const bad = ["", "A", " a ", "R2D2", "**Bo**", "[Bo](/x)", "Bo (tränare)", "-Bo", "a".repeat(41), "Bo\u0000",
+    "Daniel\u3164", "\u3164\u3164", "D\u0430niel", "A" + "\u0338".repeat(4), "Da\u200Bniel", "Dan\u00ADiel", "Da\u034Fniel",
+    "\u115F\u1160Bo", "Bo\uFFA0", "李小龍", "Дмитрий"];
+  for (const b of bad) assert.equal(normalDisplay(b), null, JSON.stringify(b));
   assert.equal(displayKey("Albin EKSTRÖM"), "albin ekström");
   assert.equal(typedKey(" ALBIN   ekström"), "albin ekström");
   assert.equal(typedKey("daniel"), "daniel"); // an internal name is its own key
 });
 
-test("internal names from display names: letters only, within NAME_RE, then random suffixes", async () => {
+test("internal names from display names: letters within NAME_RE, always with a random part", async () => {
   const { nameCandidates, nameLetters } = await import("../src/lib/coachNames");
   const { NAME_RE } = await import("../src/lib/users");
   assert.equal(nameLetters("Albin Ekström"), "albinekström");
   assert.equal(nameLetters("José Øberg-Æsir"), "joseobergaesir");
   const c = nameCandidates("Maximilian Alexandersson-Lindqvist");
-  assert.equal(c[0], "maximilianalexanders");
-  assert.ok(c.length === 5 && c.every(n => NAME_RE.test(n)) && new Set(c).size === 5);
-  assert.ok(c[1].startsWith("maximilianal"));
-  assert.ok(nameCandidates("李小龍").every(n => NAME_RE.test(n))); // no a–ö letters: a fallback
-  assert.equal(nameCandidates("Bo")[0], "bo");
+  assert.ok(c.length === 5 && c.every(n => NAME_RE.test(n) && n.length === 20 && n.startsWith("maximilianalex")) && new Set(c).size === 5);
+  // never the bare letters, so a removed account's name (still on old comments) is never handed out again
+  assert.ok(nameCandidates("Bo").every(n => /^bo[a-z]{6}$/.test(n)));
+  assert.ok(nameCandidates("Ö").every(n => /^tranare[a-z]{6}$/.test(n))); // too few letters: a fallback
+});
+
+test("passwords: a name once or twice with only digits or signs around it is refused, by display name too", async () => {
+  const { passwordProblem } = await import("../src/lib/password");
+  const { sv: t } = await import("../src/lib/i18n/sv");
+  const common = t.errors.passwordCommon;
+  assert.equal(passwordProblem("Anna Berg1", "Anna Berg", t), common);
+  assert.equal(passwordProblem("annaberg!!", ["annabergxyzabc", "Anna Berg"], t), common);
+  assert.equal(passwordProblem("Ekström-2024", "Albin Ekström", t), null); // only part of the name
+  assert.equal(passwordProblem("daniel123", "daniel", t), common);
+  assert.equal(passwordProblem("DanielDaniel", ["daniel", "Daniel Andersson"], t), common);
+  assert.equal(passwordProblem("DanielAndersson7", ["daniel", "Daniel Andersson"], t), common);
+  assert.equal(passwordProblem("bo-and-a-long-one", "Bo", t), null);
 });
 
 test("club labels: the name, the country where two share it, a number where that is the same too", async () => {
