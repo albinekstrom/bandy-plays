@@ -15,8 +15,16 @@ export type Me = { name: string; role: Role; team: string };
     (an account without one is signed out too). */
 export async function sessionUser(s: Session | null, u: UserStore): Promise<Me | null> {
   if (!s) return null;
-  const [a, team] = await Promise.all([u.account(s.name), u.teamOf(s.name)]);
-  return a && a.version === s.version && a.role !== OPERATOR && team ? { name: s.name, role: a.role, team } : null;
+  const [a, found] = await Promise.all([u.account(s.name), u.teamOf(s.name)]);
+  if (!a || a.version !== s.version || a.role === OPERATOR) return null;
+  let team = found;
+  // a coach account an older deployment made after this instance migrated (during a deploy):
+  // migrateTeams() again puts it in the first team, but only while that is the only team
+  if (!team && (a.role === "admin" || a.role === "player")) {
+    await u.migrateTeams();
+    team = await u.teamOf(s.name);
+  }
+  return team ? { name: s.name, role: a.role, team } : null;
 }
 
 /** The logged-in user and his role, from the database on every call, so a changed

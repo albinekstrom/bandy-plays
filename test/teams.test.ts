@@ -104,6 +104,20 @@ test("plays and invites with no team belong to the first team; opening one write
   assert.equal(await invites.invites().valid(OLD_INVITE), teams.FIRST_TEAM);
 });
 
+test("a coach account an older deployment makes after the migration joins the first team at its first request", async () => {
+  // made without a team, as the old code's invite does, after this process already migrated
+  const v = (await u.add("gunnar", "h", "admin"))!;
+  assert.equal(await u.teamOf("gunnar"), null);
+  assert.deepEqual(await auth.sessionUser({ name: "gunnar", version: v }, u), { name: "gunnar", role: "admin", team: teams.FIRST_TEAM });
+  assert.equal(await u.teamOf("gunnar"), teams.FIRST_TEAM);
+  // not the operator, not a team account
+  assert.equal(await auth.sessionUser({ name: "olof", version: 0 }, u), null);
+  assert.equal(await u.teamOf("olof"), null);
+  // gone again, memberships and all
+  assert.equal((await u.remove("gunnar", { version: v, role: "admin" })).ok, true);
+  assert.deepEqual((await u.members(teams.FIRST_TEAM)).map(m => m.name), ["daniel", "erik"]);
+});
+
 /* ---------- a second team ---------- */
 
 test("a second team in another club; a trainer joins it with his account in one write", async () => {

@@ -167,7 +167,8 @@ export interface UserStore {
 
   /* ---------- clubs, teams and memberships (teams.ts) ---------- */
   /** The first team and its club, and its members: every admin and player account without a
-      team joins it while it is the only team. Idempotent, one transaction behind a lock. */
+      team joins it while it is the only team; memberships of removed accounts are dropped.
+      Idempotent, one transaction behind a lock. */
   migrateTeams(): Promise<void>;
   /** A new club (for tests now; sign-up later). */
   createClub(name: string, country?: string | null): Promise<string>;
@@ -613,16 +614,23 @@ function neonStore(url: string): UserStore {
     },
     async add(name, hash, role, team) {
       await init();
-      if (!team) return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
-      // one statement: the membership only for an account this insert made (a taken name joins nothing)
-      return ((await sql`
-        WITH made AS (
-          INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()})
-          ON CONFLICT DO NOTHING RETURNING name, session_version
-        ), joined AS (
-          INSERT INTO memberships (name, team_id, role) SELECT name, ${team}, ${role} FROM made ON CONFLICT DO NOTHING
-        )
-        SELECT session_version FROM made`) as { session_version: number }[])[0]?.session_version ?? null;
+      const [, rows] = await sql.transaction([
+        // memberships left by a removed account (older code deleted only the users row) never
+        // carry over to a new account with the same name
+        sql`DELETE FROM memberships WHERE name = ${name} AND NOT EXISTS (SELECT 1 FROM users WHERE name = ${name})`,
+        team
+          // one statement: the membership only for an account this insert made (a taken name joins nothing)
+          ? sql`
+            WITH made AS (
+              INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()})
+              ON CONFLICT DO NOTHING RETURNING name, session_version
+            ), joined AS (
+              INSERT INTO memberships (name, team_id, role) SELECT name, ${team}, ${role} FROM made ON CONFLICT DO NOTHING
+            )
+            SELECT session_version FROM made`
+          : sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`,
+      ]) as [unknown, { session_version: number }[]];
+      return rows[0]?.session_version ?? null;
     },
     async email(name) {
       await init();
@@ -705,6 +713,8 @@ function neonStore(url: string): UserStore {
       // is changed: plays keep team_id null (= the first team), settings rows stay where they are.
       await sql.transaction([
         sql`SELECT pg_advisory_xact_lock(${TEAMS_LOCK})`,
+        // only memberships whose account is gone (removed by older code, which deleted just the users row)
+        sql`DELETE FROM memberships m WHERE NOT EXISTS (SELECT 1 FROM users u WHERE u.name = m.name)`,
         sql`INSERT INTO clubs (id, name, country) VALUES (${FIRST_CLUB}, ${FIRST_CLUB_NAME}, ${FIRST_CLUB_COUNTRY}) ON CONFLICT (id) DO NOTHING`,
         sql`INSERT INTO teams (id, name, club_id, sport)
             VALUES (${FIRST_TEAM}, coalesce(nullif(btrim((SELECT value FROM settings WHERE key = 'team_name')), ''), ${FIRST_TEAM_NAME}), ${FIRST_CLUB}, 'bandy')
