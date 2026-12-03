@@ -6,11 +6,13 @@ import type { Role } from "@/lib/users";
 type Tab = "plays" | "lineup" | "settings";
 
 /* The header of the app's own pages: the team's name as the title, the actions on the right
-   (Dela med laget, Nytt spel) and the navigation as a tab row under it, with who is signed in. */
-export default function AppHeader({ t, team, me, current, actions }: {
+   (Dela med laget, Nytt spel) and the navigation as a tab row under it, with who is signed in
+   (`shown`: his display name, coachNames.ts; letters only, so safe inside <Rich>). */
+export default function AppHeader({ t, team, me, shown, current, actions }: {
   t: Dict;
   team: string;
   me: { name: string; role: Role };
+  shown: string;
   current: Tab;
   actions?: React.ReactNode;
 }) {
@@ -27,7 +29,7 @@ export default function AppHeader({ t, team, me, current, actions }: {
           <Link key={id} className="tab" href={href} aria-current={id === current ? "page" : undefined}>{label}</Link>
         ))}
         {me.role !== "team" && (
-          <span className="who"><Rich text={t.home.signedInAs(me.name.toUpperCase(), t.home.roleWord[me.role] ?? me.role)} /></span>
+          <span className="who"><Rich text={t.home.signedInAs(shown, t.home.roleWord[me.role] ?? me.role)} /></span>
         )}
       </nav>
     </header>

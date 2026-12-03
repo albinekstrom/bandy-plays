@@ -2,6 +2,7 @@
 import { useActionState } from "react";
 import { acceptInvite } from "@/app/login/actions";
 import { MIN_PASSWORD } from "@/lib/password";
+import { MAX_DISPLAY } from "@/lib/coachNames";
 import { useT } from "@/lib/i18n/client";
 
 export default function InviteForm({ token }: { token: string }) {
@@ -11,8 +12,8 @@ export default function InviteForm({ token }: { token: string }) {
     <form action={action} className="gate-form">
       <input type="hidden" name="token" value={token} />
       <label htmlFor="name">{t.invite.name}</label>
-      <input id="name" name="name" className="field field-name" autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false}
-        pattern="[A-Za-zÅÄÖåäö]{2,20}" title={t.errors.nameRule} autoFocus required />
+      <input id="name" name="name" className="field" autoComplete="name" autoCapitalize="words" autoCorrect="off" spellCheck={false}
+        minLength={2} maxLength={MAX_DISPLAY} title={t.errors.displayRule(MAX_DISPLAY)} autoFocus required />
       <label htmlFor="pass">{t.invite.passwordMin(MIN_PASSWORD)}</label>
       <input id="pass" name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required />
       <label htmlFor="pass2">{t.invite.passwordAgain}</label>

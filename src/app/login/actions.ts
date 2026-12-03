@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { startSession, endSession, coachLogin } from "@/lib/auth";
-import { usersReady, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME, OPERATOR } from "@/lib/users";
+import { usersReady, hashPassword, needsRehash, normalEmail, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { COOKIE_OPTIONS } from "@/lib/session";
@@ -14,22 +14,34 @@ import { getT } from "@/lib/i18n/server";
 import { resetAllowed, sendReset, completeReset, signInAfterReset } from "@/lib/resets";
 import { changeEmail, confirmEmail } from "@/lib/emails";
 import { deliverReset, emailMails, later } from "@/lib/mail";
+import { loginInput, limitName, resolveCoach } from "@/lib/clubLogin";
+import { CLUB_COOKIE, MAX_DISPLAY, clubByLabel, clubChoices, displayKey, nameCandidates, nameLetters, normalDisplay } from "@/lib/coachNames";
 
 const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slower
 
+/* Klubb + Namn (a display name, or the internal name) + Lösenord, or a confirmed e-mail
+   address + Lösenord (clubLogin.ts). Every failure is the same answer at the same pace. */
 export async function login(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const u = await usersReady();
-  const name = String(form.get("name") ?? "").trim().toLowerCase();
+  const input = loginInput(form);
   const pass = String(form.get("pass") ?? "");
-  // per IP, per name+IP and per name (any name, known or not, so the answer never tells which exist)
-  const { guards, forget } = accountGuards("login", NAME_RE.test(name) ? name : "?", await clientKey());
+  // per IP, per typed name+IP and per typed name (club + name, or the address; known or not,
+  // so the answer never tells which exist)
+  const { guards, forget } = accountGuards("login", limitName(input), await clientKey());
   const g = await gate(guards);
   if (g.wait) { await slow(); return t.errors.tooMany; }
+  // the account it names (internal name), or null; the same lookups run either way
+  const name = (await resolveCoach(u, input)) ?? "";
   // an unknown name costs as much as an account; the operator (/platform) is refused like a wrong password
   const cred = await coachLogin(u, name, pass);
-  if (!cred) { await slow(); return t.errors.wrongLogin; } // gate() already counted it
+  if (!cred) { await slow(); return input.by === "email" ? t.errors.wrongEmailLogin : t.errors.wrongLogin; } // gate() already counted it
   await g.passed(forget); // the IP and the per-name ceiling keep their failures: one good login must not reset a guessing run
+  // this browser remembers the club for the next login
+  if (input.by === "club") {
+    const club = clubByLabel(clubChoices(await u.loginClubs()), input.club);
+    if (club) (await cookies()).set(CLUB_COOKIE, club.id, COOKIE_OPTIONS);
+  }
   // a hash at another scrypt cost than today's: the same password at today's cost, nobody logged out
   if (needsRehash(cred.hash)) await u.rehash(name, cred.hash, await hashPassword(pass)).catch(() => {});
   // his own two-factor, or the SUPER_ADMIN_TOTP code if SUPER_ADMIN names him: a code first (/login/kod); no session until then
@@ -84,17 +96,17 @@ export async function joinTeam(_prev: string | null, form: FormData): Promise<st
   redirect("/");
 }
 
-/* An invite (/inbjudan/<token>): a trainer makes his own account, an admin in the team.
-   The invite is taken atomically before the account is made, and given back if the name
-   is taken or the account can't be saved, so one link makes one account. Rate-limited per
-   IP, the token is a secret. */
+/* An invite (/inbjudan/<token>): a trainer makes his own account, an admin in the team. He
+   gives a display name (Namn, unique among the coaches of the team's club, coachNames.ts);
+   the internal name is made from it (nameCandidates) and never shown. The invite is taken
+   atomically before the account is made, and given back if a name is taken or the account
+   can't be saved, so one link makes one account. Rate-limited per IP, the token is a secret. */
 export async function acceptInvite(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
-  const name = String(form.get("name") ?? "").trim().toLowerCase();
+  const display = normalDisplay(String(form.get("name") ?? ""));
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
-  if (!NAME_RE.test(name)) return t.errors.nameRule;
-  if (name === TEAM_NAME || reservedName(name)) return t.errors.nameTaken; // the operator's name (SUPER_ADMIN) is never a trainer's
-  const bad = passwordProblem(pass, name, t);
+  if (!display) return t.errors.displayRule(MAX_DISPLAY);
+  const bad = passwordProblem(pass, nameLetters(display), t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
   const rawEmail = String(form.get("email") ?? "").trim();
@@ -102,19 +114,28 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   if (rawEmail && !email) return t.errors.emailInvalid;
   const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
+  const u = await usersReady();
+  // the internal name: the first free one; the team account's and the operator's (SUPER_ADMIN) are never a trainer's
+  let name: string | null = null;
+  for (const c of nameCandidates(display)) {
+    if (c !== TEAM_NAME && !reservedName(c) && !(await u.account(c))) { name = c; break; }
+  }
+  if (!name) return t.errors.nameTaken;
   const token = String(form.get("token") ?? "");
   const taken = INVITE_TOKEN_RE.test(token) ? await invites().use(token, name) : null;
   if (!taken) { await slow(); return t.errors.inviteInvalid; } // gate() already counted it
   await g.passed([]);
-  let version: number | null;
+  let made: Awaited<ReturnType<typeof u.addCoach>>;
   try {
-    // the account and its membership in the invite's team, in one write
-    version = await (await usersReady()).add(name, await hashPassword(pass), "admin", taken.team);
+    // the account, its display name in the team's club and its membership, in one write
+    const club = (await u.team(taken.team))?.clubId ?? null;
+    made = await u.addCoach({ name, hash: await hashPassword(pass), team: taken.team, club, display, key: displayKey(display) });
   } catch (e) {
     await invites().release(taken.id).catch(() => {}); // a failed save must not use up the link
     throw e;
   }
-  if (version == null) { await invites().release(taken.id); return t.errors.nameTaken; }
+  if (!made.ok) { await invites().release(taken.id); return made.why === "display" ? t.errors.displayTaken : t.errors.nameTaken; }
+  const version = made.version;
   // the address only counts once confirmed: a link goes to it (never says if it's taken)
   if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
   await startSession(name, version);
@@ -128,9 +149,14 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
 export type ForgotResult = { ok: boolean; msg: string } | null;
 export async function forgotPassword(_prev: ForgotResult, form: FormData): Promise<ForgotResult> {
   const t = await getT();
-  const who = String(form.get("who") ?? "");
-  if (!(await resetAllowed(who, await clientKey()))) return { ok: false, msg: t.errors.tooMany };
-  later("reset", () => sendReset(who, (to, token) => deliverReset(t, to, token)));
+  // e-post, or Klubb + Namn (clubLogin.ts); a form from before clubs sends one field, "who"
+  const input = form.has("who") ? null : loginInput(form);
+  const typed = input ? limitName(input) : String(form.get("who") ?? "");
+  if (!(await resetAllowed(typed, await clientKey()))) return { ok: false, msg: t.errors.tooMany };
+  later("reset", async () => {
+    const who = input ? (input.by === "email" ? input.email : await resolveCoach(await usersReady(), input)) : String(form.get("who") ?? "");
+    if (who) await sendReset(who, (to, token) => deliverReset(t, to, token));
+  });
   return { ok: true, msg: t.auth.forgotSent };
 }
 

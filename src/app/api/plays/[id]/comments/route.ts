@@ -5,6 +5,7 @@ import { comments, view, MAX_AUTHOR, MAX_COMMENT } from "@/lib/comments";
 import { gate, clientKey } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
 import { usersReady } from "@/lib/users";
+import { shownAs, shownNames } from "@/lib/clubLogin";
 
 /* The play's comments (GET) and a new one (POST). Everyone logged in reads and writes, on
    the plays of his own team (canSee); shared links (/dela) never reach this. */
@@ -21,8 +22,13 @@ export async function GET(_req: Request, ctx: RouteContext<"/api/plays/[id]/comm
   const list = await comments().list(id);
   const t = await getT();
   // the team's trainers (admins) among the writers, for the "Tränare" tag
-  const coaches = new Set((await (await usersReady()).members(me.team)).filter(u => u.role === "admin").map(u => u.name));
-  return NextResponse.json(list.map(c => view(c, me, t.comments.teamAuthor, coaches)));
+  const u = await usersReady();
+  const members = await u.members(me.team);
+  const coaches = new Set(members.filter(x => x.role === "admin").map(x => x.name));
+  // the writers' display names as they are now (accounts still in his team); the stored author stays as written
+  const inTeam = new Set(members.map(x => x.name));
+  const shown = await shownNames(u, list.filter(c => !c.byTeam && inTeam.has(c.account)).map(c => c.account));
+  return NextResponse.json(list.map(c => view(c, me, t.comments.teamAuthor, coaches, shown)));
 }
 
 export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/comments">) {
@@ -39,7 +45,7 @@ export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/comm
   const typed = typeof b?.author === "string" ? b.author.trim().replace(/\s+/g, " ") : "";
   if (me.role === "team" && !typed) return bad("name");
   if (typed.length > MAX_AUTHOR) return bad("name");
-  const author = me.role === "team" ? typed : me.name.toUpperCase();
+  const author = me.role === "team" ? typed : await shownAs(await usersReady(), me.name);
   const step = Number.isInteger(b?.step) && (b!.step as number) >= 0 && (b!.step as number) < 1000 ? b!.step as number : null;
   const line = step !== null && typeof b?.line === "string" && /^[A-Za-z0-9_-]{1,64}$/.test(b.line) ? b.line : null;
   // canSee: a play of his team (and, on the team login, shared with it)

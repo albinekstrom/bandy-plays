@@ -110,6 +110,8 @@ const fits = (u: { role?: Role; ver?: number }, e?: Expect) =>
 const ADMIN_LOCK = 7_331_001;
 // serialises the first team's creation (migrateTeams) across concurrent cold starts
 const TEAMS_LOCK = 7_331_002;
+// with the club's hash: serialises display-name checks within one club (addCoach, setDisplayName)
+const NAMES_LOCK = 7_331_003;
 type TeamRow = { id: string; name: string; club_id: string | null; sport: string; created_at: string | Date };
 const toTeam = (r: TeamRow): Team => ({ id: r.id, name: r.name, clubId: r.club_id, sport: r.sport, createdAt: new Date(r.created_at).toISOString() });
 
@@ -219,6 +221,22 @@ export interface UserStore {
   takeTwoFactorStep(name: string, step: number): Promise<boolean>;
   /** Use up a backup code (by hash), atomically: false if it isn't one or was used. */
   useBackupCode(name: string, hash: string): Promise<boolean>;
+
+  /* ---------- display names and the club login (coachNames.ts, clubLogin.ts) ---------- */
+  /** The stored display names of these accounts (those without one are left out: they show
+      derivedDisplay()). */
+  displayNames(names: string[]): Promise<Record<string, string>>;
+  /** The clubs that have a coach account (admin or player), by name: the login's Klubb list. */
+  loginClubs(): Promise<{ id: string; name: string; country: string | null }[]>;
+  /** The coach account (admin or player) of club `club` that `key` (typedKey()) names: by
+      its display name (stored, or derived from its name), else by its internal name. */
+  findCoach(club: string, key: string): Promise<string | null>;
+  /** A new trainer (admin) with a display name, a member of `team` (in club `club`), in one
+      write. Refused if the name is taken ("name") or, when `club` is given, if the display
+      key is a display name or internal name of another coach of the club ("display"). */
+  addCoach(a: { name: string; hash: string; team: string; club: string | null; display: string; key: string }): Promise<{ ok: true; version: number } | { ok: false; why: "name" | "display" }>;
+  /** A coach's new display name, unique in `club` as for addCoach ("taken"). Sessions stay. */
+  setDisplayName(name: string, club: string | null, display: string, key: string): Promise<"ok" | "taken" | "missing">;
 }
 
 /** A stored list of play ids; anything else reads as none. */
@@ -233,7 +251,8 @@ const FILE = join(process.cwd(), ".data", "users.json");
 const SETTINGS = join(process.cwd(), ".data", "settings.json");
 const TEAMS = join(process.cwd(), ".data", "teams.json");
 /** teams: the ids of his teams (memberships; the account role counts in each). */
-type Rec = { name: string; hash: string; role?: Role; ver?: number; email?: string; emailOk?: string; totp?: string; totpOn?: string; totpStep?: number; backup?: string[]; teams?: string[] };
+/** display, displayKey, club: the display name (coachNames.ts) and the club it is unique in. */
+type Rec = { name: string; hash: string; role?: Role; ver?: number; email?: string; emailOk?: string; totp?: string; totpOn?: string; totpStep?: number; backup?: string[]; teams?: string[]; display?: string; displayKey?: string; club?: string };
 type ClubRec = { id: string; name: string; country: string | null; createdAt: string };
 const readAll = () => readJson<Rec[]>(FILE, []);
 const writeAll = (u: Rec[]) => writeJson(FILE, u);
@@ -495,7 +514,56 @@ const fileStore: UserStore = {
       return true;
     });
   },
+
+  /* ---------- display names and the club login ---------- */
+  async displayNames(names) {
+    const want = new Set(names);
+    return Object.fromEntries((await readAll()).filter(u => want.has(u.name) && u.display).map(u => [u.name, u.display!]));
+  },
+  async loginClubs() {
+    const [all, t] = await Promise.all([readAll(), readTeams()]);
+    return t.clubs.filter(c => all.some(u => isCoach(u) && inClub(u, c.id, t.teams)))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+      .map(c => ({ id: c.id, name: c.name, country: c.country }));
+  },
+  async findCoach(club, key) {
+    const [all, t] = await Promise.all([readAll(), readTeams()]);
+    const mine = all.filter(u => isCoach(u) && inClub(u, club, t.teams)).sort((a, b) => a.name.localeCompare(b.name));
+    return (mine.find(u => (u.displayKey ?? u.name) === key) ?? mine.find(u => u.name === key))?.name ?? null;
+  },
+  async addCoach({ name, hash, team, club, display, key }) {
+    return locked(FILE, async () => {
+      const all = await readAll();
+      if (all.some(u => u.name === name)) return { ok: false as const, why: "name" as const };
+      if (club && handleTaken(all, (await readTeams()).teams, club, key, name)) return { ok: false as const, why: "display" as const };
+      const ver = firstVersion();
+      all.push({ name, hash, role: "admin", ver, teams: [team], display, displayKey: key, ...(club ? { club } : {}) });
+      await writeAll(all);
+      return { ok: true as const, version: ver };
+    });
+  },
+  async setDisplayName(name, club, display, key) {
+    return locked(FILE, async () => {
+      const all = await readAll();
+      const u = all.find(x => x.name === name);
+      if (!u || !isCoach(u)) return "missing" as const;
+      if (club && handleTaken(all, (await readTeams()).teams, club, key, name)) return "taken" as const;
+      u.display = display; u.displayKey = key;
+      if (club && !u.club) u.club = club;
+      await writeAll(all);
+      return "ok" as const;
+    });
+  },
 };
+
+/* File store, club login: a coach account is an admin or (old) player account; it is in a
+   club by the club stored with it, else by any of its teams (accounts from before). */
+const isCoach = (u: Rec) => u.role === "admin" || (u.role ?? "player") === "player";
+const inClub = (u: Rec, club: string, teams: Team[]) =>
+  u.club ? u.club === club : teams.some(t => t.clubId === club && !!u.teams?.includes(t.id));
+/** Is `key` the display key or the internal name of another coach of `club` than `self`? */
+const handleTaken = (all: Rec[], teams: Team[], club: string, key: string, self: string) =>
+  all.some(o => o.name !== self && isCoach(o) && inClub(o, club, teams) && ((o.displayKey ?? o.name) === key || o.name === key));
 
 /** File store: change one account under the lock; `change` returns false to write nothing. */
 function changeOne(name: string, change: (u: Rec) => boolean) {
@@ -571,6 +639,18 @@ function neonStore(url: string): UserStore {
       )`;
     await sql`CREATE INDEX IF NOT EXISTS memberships_team ON memberships (team_id)`;
   })().catch(e => { ready = null; throw e; }));
+  // display names (coachNames.ts): new nullable columns and an index over new rows only;
+  // no existing row is written (their display name is derived from the name on read)
+  let namesReady: Promise<unknown> | null = null;
+  const initNames = () => (namesReady ??= (async () => {
+    await init();
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS display_name text`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS display_key text`;
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS club_id text`;
+    // a backstop for accounts that carry their club; the check in addCoach/setDisplayName
+    // (under NAMES_LOCK) also covers accounts from before, which are in a club by membership
+    await sql`CREATE UNIQUE INDEX IF NOT EXISTS users_club_display ON users (club_id, display_key) WHERE club_id IS NOT NULL AND display_key IS NOT NULL`;
+  })().catch(e => { namesReady = null; throw e; }));
   async function getSetting(key: string) {
     await init();
     return ((await sql`SELECT value FROM settings WHERE key = ${key}`) as { value: string }[])[0]?.value ?? null;
@@ -861,6 +941,78 @@ function neonStore(url: string): UserStore {
       return ((await sql`UPDATE users SET totp_backup = array_remove(totp_backup, ${hash})
         WHERE name = ${name} AND totp_enabled_at IS NOT NULL AND ${hash} = ANY(totp_backup)
         RETURNING name`) as unknown[]).length > 0;
+    },
+
+    /* ---------- display names and the club login ----------
+       A coach account is in a club by users.club_id, else (accounts from before) by any of
+       its teams; its login handles there are coalesce(display_key, name) and name. */
+    async displayNames(names) {
+      if (!names.length) return {};
+      await initNames();
+      const rows = (await sql`SELECT name, display_name FROM users WHERE name = ANY(${names}::text[]) AND display_name IS NOT NULL`) as { name: string; display_name: string }[];
+      return Object.fromEntries(rows.map(r => [r.name, r.display_name]));
+    },
+    async loginClubs() {
+      await initNames();
+      return (await sql`SELECT c.id, c.name, c.country FROM clubs c
+        WHERE EXISTS (SELECT 1 FROM users u WHERE u.role IN ('admin', 'player') AND (u.club_id = c.id OR (u.club_id IS NULL AND EXISTS (
+          SELECT 1 FROM memberships m JOIN teams t ON t.id = m.team_id WHERE m.name = u.name AND t.club_id = c.id))))
+        ORDER BY c.created_at, c.id`) as { id: string; name: string; country: string | null }[];
+    },
+    async findCoach(club, key) {
+      await initNames();
+      return ((await sql`SELECT u.name FROM users u
+        WHERE u.role IN ('admin', 'player') AND (coalesce(u.display_key, u.name) = ${key} OR u.name = ${key})
+          AND (u.club_id = ${club} OR (u.club_id IS NULL AND EXISTS (
+            SELECT 1 FROM memberships m JOIN teams t ON t.id = m.team_id WHERE m.name = u.name AND t.club_id = ${club})))
+        ORDER BY coalesce(u.display_key, u.name) = ${key} DESC, u.name LIMIT 1`) as { name: string }[])[0]?.name ?? null;
+    },
+    async addCoach({ name, hash, team, club, display, key }) {
+      await initNames();
+      // one club at a time (the check below sees every earlier commit), then one statement:
+      // the account only if the name is free and no coach of the club has this handle; the
+      // membership only for an account this insert made
+      const [, , rows] = await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(${NAMES_LOCK}, hashtext(${club ?? ""}))`,
+        sql`DELETE FROM memberships WHERE name = ${name} AND NOT EXISTS (SELECT 1 FROM users WHERE name = ${name})`,
+        sql`
+          WITH made AS (
+            INSERT INTO users (name, hash, role, session_version, display_name, display_key, club_id)
+            SELECT ${name}::text, ${hash}::text, 'admin', ${firstVersion()}::int, ${display}::text, ${key}::text, ${club}::text
+            WHERE ${club}::text IS NULL OR NOT EXISTS (
+              SELECT 1 FROM users o WHERE o.role IN ('admin', 'player') AND (coalesce(o.display_key, o.name) = ${key} OR o.name = ${key})
+                AND (o.club_id = ${club}::text OR (o.club_id IS NULL AND EXISTS (
+                  SELECT 1 FROM memberships m JOIN teams t ON t.id = m.team_id WHERE m.name = o.name AND t.club_id = ${club}::text))))
+            ON CONFLICT DO NOTHING RETURNING name, session_version
+          ), joined AS (
+            INSERT INTO memberships (name, team_id, role) SELECT name, ${team}, 'admin' FROM made ON CONFLICT DO NOTHING
+          )
+          SELECT session_version FROM made`,
+      ]) as [unknown, unknown, { session_version: number }[]];
+      if (rows[0]) return { ok: true, version: rows[0].session_version };
+      return { ok: false, why: (await this.account(name)) ? "name" : "display" };
+    },
+    async setDisplayName(name, club, display, key) {
+      await initNames();
+      let rows: unknown[];
+      try {
+        [, rows] = await sql.transaction([
+          sql`SELECT pg_advisory_xact_lock(${NAMES_LOCK}, hashtext(${club ?? ""}))`,
+          sql`UPDATE users SET display_name = ${display}, display_key = ${key}, club_id = coalesce(club_id, ${club}::text)
+              WHERE name = ${name} AND role IN ('admin', 'player') AND (${club}::text IS NULL OR NOT EXISTS (
+                SELECT 1 FROM users o WHERE o.name <> ${name} AND o.role IN ('admin', 'player')
+                  AND (coalesce(o.display_key, o.name) = ${key} OR o.name = ${key})
+                  AND (o.club_id = ${club}::text OR (o.club_id IS NULL AND EXISTS (
+                    SELECT 1 FROM memberships m JOIN teams t ON t.id = m.team_id WHERE m.name = o.name AND t.club_id = ${club}::text)))))
+              RETURNING name`,
+        ]) as [unknown, unknown[]];
+      } catch (e) {
+        if ((e as { code?: string }).code === "23505") return "taken"; // the index backstop
+        throw e;
+      }
+      if (rows.length) return "ok";
+      const a = await this.account(name);
+      return a && (a.role === "admin" || a.role === "player") ? "taken" : "missing";
     },
   };
 }

@@ -19,7 +19,8 @@ export type Comment = {
   step: number | null;
   /** the line the step is on: null = main line, else a variant id */
   line: string | null;
-  /** the name shown: the account's name, or the name typed on the team account */
+  /** the name as written: the account's display name (older ones: its name in capitals), or
+      the name typed on the team account. Never rewritten; view() shows the current one. */
   author: string;
   /** the account that wrote it (lowercase); never sent to the browser */
   account: string;
@@ -155,11 +156,12 @@ export function canRemove(c: Comment, me: { name: string; role: string }) {
 }
 
 /** `teamAuthor` marks a name typed on the team login (t.comments.teamAuthor), so it can
-    never pass for a trainer's (whose name is his account's, in capitals). `coaches` are the
-    admin accounts' names: their comments are tagged "Tränare" (`coach`). */
-export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string, coaches?: ReadonlySet<string>): CommentView => {
+    never pass for a trainer's. `coaches` are the admin accounts' names: their comments are
+    tagged "Tränare" (`coach`). `shown`: the current display names of personal accounts
+    (coachNames.ts), shown instead of the stored author. */
+export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string, coaches?: ReadonlySet<string>, shown?: ReadonlyMap<string, string>): CommentView => {
   const { account: _a, playId: _p, byTeam: _b, ...rest } = c;
   void _a; void _p; void _b;
   const team = c.byTeam ?? c.account === TEAM_NAME;
-  return { ...rest, author: team ? teamAuthor(c.author) : c.author, team, coach: !team && !!coaches?.has(c.account), canRemove: canRemove(c, me) };
+  return { ...rest, author: team ? teamAuthor(c.author) : shown?.get(c.account) ?? c.author, team, coach: !team && !!coaches?.has(c.account), canRemove: canRemove(c, me) };
 };

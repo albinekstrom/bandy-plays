@@ -18,6 +18,8 @@ import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
 import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
 import { removalProblem } from "@/lib/accounts";
+import { shownAs } from "@/lib/clubLogin";
+import { MAX_DISPLAY, displayKey, normalDisplay } from "@/lib/coachNames";
 import type { Dict } from "@/lib/i18n/sv";
 
 export type Result = { ok: boolean; msg: string } | null;
@@ -105,6 +107,7 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   // another team's account is one that isn't there
   const inTeam = !!me && (name === me.name || (await u.members(me.team)).some(x => x.name === name));
   const a = me && me.role !== "team" && inTeam ? await u.account(name) : null;
+  const shown = a ? await shownAs(u, name) : name; // for the answer, read before the account goes
   const problem = removalProblem(me, a && { name, role: a.role });
   if (problem) return { ok: false, msg: problem === "notLoggedIn" ? t.errors.notLoggedIn : problem === "missing" ? t.errors.noSuchAccount : t.errors.onlyAdmin };
   const r = await u.remove(name, { version: a!.version, role: a!.role });
@@ -118,7 +121,23 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
     redirect("/login");
   }
   revalidatePath("/konton");
-  return { ok: true, msg: t.accounts.removed(name.toUpperCase()) };
+  return { ok: true, msg: t.accounts.removed(shown) };
+}
+
+/* My display name (coachNames.ts): unique among the coaches of my team's club, as at the
+   invite. Never on the team account. Sessions stay: it is no secret. */
+export async function setDisplayName(_prev: Result, form: FormData): Promise<Result> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me || me.role === "team") return notLoggedIn(t);
+  const display = normalDisplay(String(form.get("name") ?? ""));
+  if (!display) return { ok: false, msg: t.errors.displayRule(MAX_DISPLAY) };
+  const u = await usersReady();
+  const club = (await u.team(me.team))?.clubId ?? null;
+  const r = await u.setDisplayName(me.name, club, display, displayKey(display));
+  if (r !== "ok") return { ok: false, msg: r === "taken" ? t.errors.displayTaken : t.errors.noSuchAccount };
+  revalidatePath("/", "layout");
+  return { ok: true, msg: t.accounts.displaySaved };
 }
 
 /* Admin: his team's name, shown on the home page and the team link. */
@@ -263,7 +282,7 @@ export async function startTwoFactor(): Promise<TwoFactorResult> {
   const key = newTotpSecret();
   if (!(await (await usersReady()).setupTwoFactor(me.name, sealSecret(key, me.name)))) return { ok: false, msg: t.errors.accountChanged };
   const secret = base32Encode(key);
-  const qr = await QRCode.toString(otpauthUri(secret, me.name.toUpperCase(), t.app.name), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  const qr = await QRCode.toString(otpauthUri(secret, await shownAs(await usersReady(), me.name), t.app.name), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
   return { ok: true, msg: "", qr, key: secret.match(/.{1,4}/g)!.join(" ") };
 }
 
