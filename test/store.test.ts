@@ -15,7 +15,7 @@ before(async () => {
 });
 
 test("update with a stale rev answers conflict and writes nothing", async () => {
-  const s = store();
+  const s = store("first");
   const play = await s.create("Spel", newPlayData());
   const first = await s.update(play.id, "Ett", newPlayData(), 0);
   assert.ok(first && first !== "conflict");
@@ -28,7 +28,7 @@ test("update with a stale rev answers conflict and writes nothing", async () => 
 });
 
 test("a save without rev (old tab) still saves; unknown play is null", async () => {
-  const s = store();
+  const s = store("first");
   const play = await s.create("Gammal", newPlayData());
   const r = await s.update(play.id, "Ny", newPlayData());
   assert.ok(r && r !== "conflict");
@@ -36,7 +36,7 @@ test("a save without rev (old tab) still saves; unknown play is null", async () 
 });
 
 test("saving keeps tags and unknown fields", async () => {
-  const s = store();
+  const s = store("first");
   const play = await s.create("Taggad", { ...newPlayData(), future: 7 } as never, ["a"]);
   await s.update(play.id, "Taggad", newPlayData());
   const got = await s.get(play.id);
@@ -47,7 +47,7 @@ test("saving keeps tags and unknown fields", async () => {
 // File store only: this exercises the in-process lock in the file store. The Postgres
 // path (a conditional UPDATE ... WHERE revision = rev) is not covered by these tests.
 test("file store: two simultaneous saves from the same rev: one wins, one conflicts, the winner is stored", async () => {
-  const s = store();
+  const s = store("first");
   const play = await s.create("Race", newPlayData());
   const [x, y] = await Promise.all([
     s.update(play.id, "A", newPlayData(), 0),

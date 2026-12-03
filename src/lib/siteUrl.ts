@@ -34,11 +34,11 @@ export async function mailUrl(path: string): Promise<string | null> {
   return origin == null ? null : origin + path;
 }
 
-/** The team link, when the team login is open. */
-export async function teamUrl(): Promise<string | null> {
-  const { usersReady, TEAM_NAME } = await import("./users");
+/** The team's link, when its team login is open. */
+export async function teamUrl(team: string): Promise<string | null> {
+  const { usersReady } = await import("./users");
   const u = await usersReady();
-  const token = await u.teamLink();
-  if (!token || (await u.account(TEAM_NAME))?.role !== "team") return null;
+  const token = await u.teamLink(team);
+  if (!token || !(await u.teamAccount(team))) return null;
   return siteUrl(`/lag/${token}`);
 }

@@ -10,9 +10,9 @@ export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   if (!me) redirect("/login");
   const admin = me.role === "admin";
   const { id } = await params;
-  const play = (await canSee(me, id)) ? await store().get(id) : null;
+  const play = (await canSee(me, id)) ? await store(me.team).get(id) : null;
   if (!play) notFound();
   // the team's name for the 3D view's boards and scoreboard
-  const club = await (await usersReady()).teamName();
+  const club = await (await usersReady()).teamName(me.team);
   return <ClubProvider name={club}><Editor initial={forViewer(play, me)} readOnly={!admin} me={me} /></ClubProvider>;
 }

@@ -51,15 +51,15 @@ export default async function Home() {
   const me = await currentUser();
   if (!me) return <Landing />; // a visitor, or a session that ended on another device
   const tag = intlTag(await locale());
-  const plays = await visible(me, await store().list()); // the team login: only what is shared
+  const plays = await visible(me, await store(me.team).list()); // his team's; the team login: only what is shared
   const admin = me.role === "admin";
   const team = me.role === "team";
   const u = await usersReady();
-  const teamName = (await u.teamName()) ?? t.app.club;
-  const url = admin ? await teamUrl() : null;
+  const teamName = (await u.teamName(me.team)) ?? t.app.club;
+  const url = admin ? await teamUrl(me.team) : null;
   const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
-  const shared = admin ? await u.teamPlays() : [];
-  const counts = await comments().counts();
+  const shared = admin ? await u.teamPlays(me.team) : [];
+  const counts = await comments().counts(plays.map(p => p.id));
   const now = new Date();
   return (
     <main className="page">

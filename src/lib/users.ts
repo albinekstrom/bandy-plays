@@ -2,11 +2,12 @@
    Neon when DATABASE_URL is set, otherwise .data/users.json (dev only). */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
-import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
+import { randomBytes, randomUUID, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
 import { promisify } from "node:util";
-import { NAME_RE } from "./session";
+import { NAME_RE, same } from "./session";
+import { FIRST_TEAM, FIRST_TEAM_NAME, FIRST_CLUB, FIRST_CLUB_NAME, FIRST_CLUB_COUNTRY, settingKey, teamOfKey, type Team } from "./teams";
 
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number, opts: ScryptOptions) => Promise<Buffer>;
 
@@ -107,6 +108,10 @@ const fits = (u: { role?: Role; ver?: number }, e?: Expect) =>
   !e || ((u.ver ?? 0) === e.version && (!e.role || (u.role ?? "player") === e.role));
 // serialises role changes and removals in Postgres, so two of them can't each see "2 admins"
 const ADMIN_LOCK = 7_331_001;
+// serialises the first team's creation (migrateTeams) across concurrent cold starts
+const TEAMS_LOCK = 7_331_002;
+type TeamRow = { id: string; name: string; club_id: string | null; sport: string; created_at: string | Date };
+const toTeam = (r: TeamRow): Team => ({ id: r.id, name: r.name, clubId: r.club_id, sport: r.sport, createdAt: new Date(r.created_at).toISOString() });
 
 export const MAX_EMAIL = 254;
 const EMAIL_RE = /^[^\s@<>",;]+@[^\s@<>",;.]+(\.[^\s@<>",;.]+)*\.[^\s@<>",;.]{2,}$/;
@@ -135,8 +140,9 @@ export interface UserStore {
   account(name: string): Promise<{ role: Role; version: number } | null>;
   /** New role (ends his sessions if it changed). Refused atomically if it would leave no admin. */
   setRole(name: string, role: Role): Promise<Guarded>;
-  /** The new account's session version, or null if the name is taken. */
-  add(name: string, hash: string, role: Role): Promise<number | null>;
+  /** The new account's session version, or null if the name is taken. With `team`, the
+      account and its membership in that team are made in one write. */
+  add(name: string, hash: string, role: Role, team?: string): Promise<number | null>;
   /** The account's e-mail address, or null. */
   email(name: string): Promise<AccountEmail | null>;
   /** The account (not the team account, not the operator) whose CONFIRMED address this is (from normalEmail()). */
@@ -154,21 +160,46 @@ export interface UserStore {
   rehash(name: string, old: string, hash: string): Promise<boolean>;
   /** Ends all sessions of `name`. The new session version, or null. */
   bump(name: string): Promise<number | null>;
-  /** Deletes the account (name, password hash, role: all we store about a person).
-      Refused atomically if it is the last admin, or ("changed") if `expect` no longer fits. */
+  /** Deletes the account (name, password hash, role, memberships: all we store about a
+      person). Refused atomically if it is the last admin of a team of his (lastAdmin), or
+      ("changed") if `expect` no longer fits. */
   remove(name: string, expect?: Expect): Promise<Guarded>;
-  /** The team's name (e.g. the club and team), or null before the admin has set one. */
-  teamName(): Promise<string | null>;
-  setTeamName(name: string): Promise<void>;
+
+  /* ---------- clubs, teams and memberships (teams.ts) ---------- */
+  /** The first team and its club, and its members: every admin and player account without a
+      team joins it while it is the only team. Idempotent, one transaction behind a lock. */
+  migrateTeams(): Promise<void>;
+  /** A new club (for tests now; sign-up later). */
+  createClub(name: string, country?: string | null): Promise<string>;
+  /** A new team in `clubId`. */
+  createTeam(t: { name: string; clubId: string | null; sport?: string }): Promise<Team>;
+  team(id: string): Promise<Team | null>;
+  /** The team this account works in: his oldest team (teams.created_at, then id); the first
+      team's shared account (TEAM_NAME) has no membership and is the first team's. null: none
+      (the operator, an account without a team). One per account until there is a switcher. */
+  teamOf(name: string): Promise<string | null>;
+  /** Make `name` a member of `team` (no-op if he is). */
+  join(name: string, team: string, role: Role): Promise<void>;
+  /** The team's members (their account roles), by name. Not the first team's old TEAM_NAME. */
+  members(team: string): Promise<{ name: string; role: Role }[]>;
+  /** The team's shared account (role "team"), or null when its team login is closed. */
+  teamAccount(team: string): Promise<{ name: string; version: number } | null>;
+  /** The team whose team link this is (compared in constant time), or null. */
+  teamByLink(token: string): Promise<string | null>;
+
+  /* ---------- a team's settings (settingKey: the first team's are the old global rows) ---------- */
+  /** The team's name (e.g. the club and team), or null for an unknown team. */
+  teamName(team: string): Promise<string | null>;
+  setTeamName(team: string, name: string): Promise<void>;
   /** The team's lineup as JSON (see lineup.ts), or null before anyone has saved one. */
-  lineup(): Promise<string | null>;
-  setLineup(json: string): Promise<void>;
+  lineup(team: string): Promise<string | null>;
+  setLineup(team: string, json: string): Promise<void>;
   /** The plays the team login may see (ids), as the admin ticked them under "Dela". */
-  teamPlays(): Promise<string[]>;
-  setTeamPlays(ids: string[]): Promise<void>;
+  teamPlays(team: string): Promise<string[]>;
+  setTeamPlays(team: string, ids: string[]): Promise<void>;
   /** The secret in the team link (/lag/<token>), or null when the team login is closed. */
-  teamLink(): Promise<string | null>;
-  setTeamLink(token: string | null): Promise<void>;
+  teamLink(team: string): Promise<string | null>;
+  setTeamLink(team: string, token: string | null): Promise<void>;
   /** The last TOTP time step accepted for `name` (the operator's code, platform.ts), or null. */
   totpStep(name: string): Promise<number | null>;
   /** Record `step` as used, atomically and only if it is later than the stored one:
@@ -199,10 +230,28 @@ function idList(json: string | undefined): string[] {
 
 const FILE = join(process.cwd(), ".data", "users.json");
 const SETTINGS = join(process.cwd(), ".data", "settings.json");
-type Rec = { name: string; hash: string; role?: Role; ver?: number; email?: string; emailOk?: string; totp?: string; totpOn?: string; totpStep?: number; backup?: string[] };
+const TEAMS = join(process.cwd(), ".data", "teams.json");
+/** teams: the ids of his teams (memberships; the account role counts in each). */
+type Rec = { name: string; hash: string; role?: Role; ver?: number; email?: string; emailOk?: string; totp?: string; totpOn?: string; totpStep?: number; backup?: string[]; teams?: string[] };
+type ClubRec = { id: string; name: string; country: string | null; createdAt: string };
 const readAll = () => readJson<Rec[]>(FILE, []);
 const writeAll = (u: Rec[]) => writeJson(FILE, u);
 const readSettings = () => readJson<Record<string, string>>(SETTINGS, {});
+const readTeams = () => readJson<{ clubs: ClubRec[]; teams: Team[] }>(TEAMS, { clubs: [], teams: [] });
+/** File store: set one settings value (null removes it). */
+const setSetting = (key: string, value: string | null) => locked(SETTINGS, async () => {
+  const s = await readSettings();
+  if (value === null) delete s[key]; else s[key] = value;
+  await writeJson(SETTINGS, s);
+});
+
+/** Would removing (or demoting) admin `u` leave a team without an admin? Each of his teams
+    needs another admin; an admin in no team needs another admin anywhere (as before teams). */
+function lastAdmin(all: Rec[], u: Rec) {
+  const mine = u.teams ?? [];
+  const other = (x: Rec) => x.name !== u.name && x.role === "admin";
+  return mine.length ? mine.some(t => !all.some(x => other(x) && x.teams?.includes(t))) : !all.some(other);
+}
 
 const fileStore: UserStore = {
   async count() { return (await readAll()).length; },
@@ -215,18 +264,18 @@ const fileStore: UserStore = {
       const u = all.find(x => x.name === name);
       if (!u) return { ok: false, why: "missing" };
       if ((u.role ?? "player") === role) return { ok: true, version: u.ver ?? 0 };
-      if (role !== "admin" && !all.some(x => x.role === "admin" && x.name !== name)) return { ok: false, why: "last-admin" };
+      if (role !== "admin" && u.role === "admin" && lastAdmin(all, u)) return { ok: false, why: "last-admin" };
       u.role = role; u.ver = (u.ver ?? 0) + 1;
       await writeAll(all);
       return { ok: true, version: u.ver };
     });
   },
-  async add(name, hash, role) {
+  async add(name, hash, role, team) {
     return locked(FILE, async () => {
       const all = await readAll();
       if (all.some(u => u.name === name)) return null;
       const ver = firstVersion();
-      all.push({ name, hash, role, ver });
+      all.push({ name, hash, role, ver, ...(team ? { teams: [team] } : {}) });
       await writeAll(all);
       return ver;
     });
@@ -296,43 +345,106 @@ const fileStore: UserStore = {
       const u = all.find(x => x.name === name);
       if (!u) return { ok: false, why: "missing" };
       if (!fits(u, expect)) return { ok: false, why: "changed" };
-      if (u.role === "admin" && !all.some(x => x.role === "admin" && x.name !== name)) return { ok: false, why: "last-admin" };
+      if (u.role === "admin" && lastAdmin(all, u)) return { ok: false, why: "last-admin" };
       await writeAll(all.filter(x => x.name !== name));
       return { ok: true, version: u.ver ?? 0 };
     });
   },
-  async teamName() { return (await readSettings()).teamName ?? null; },
-  async setTeamName(name) {
-    return locked(SETTINGS, async () => {
-      const s = await readSettings();
-      s.teamName = name;
-      await writeJson(SETTINGS, s);
+  async migrateTeams() {
+    // users first, then teams: the same lock order as everywhere else
+    return locked(FILE, () => locked(TEAMS, async () => {
+      const t = await readTeams();
+      if (!t.teams.some(x => x.id === FIRST_TEAM)) {
+        const at = new Date().toISOString();
+        if (!t.clubs.some(c => c.id === FIRST_CLUB)) t.clubs.push({ id: FIRST_CLUB, name: FIRST_CLUB_NAME, country: FIRST_CLUB_COUNTRY, createdAt: at });
+        const old = (await readSettings()).teamName?.trim();
+        t.teams.push({ id: FIRST_TEAM, name: old || FIRST_TEAM_NAME, clubId: FIRST_CLUB, sport: "bandy", createdAt: at });
+        await writeJson(TEAMS, t);
+      }
+      if (t.teams.some(x => x.id !== FIRST_TEAM)) return; // only while the first team is the only one
+      const all = await readAll();
+      const loose = all.filter(u => (u.role ?? "player") !== "team" && u.role !== OPERATOR && !u.teams?.length);
+      for (const u of loose) u.teams = [FIRST_TEAM];
+      if (loose.length) await writeAll(all);
+    }));
+  },
+  async createClub(name, country = null) {
+    return locked(TEAMS, async () => {
+      const t = await readTeams();
+      const id = randomUUID();
+      t.clubs.push({ id, name, country, createdAt: new Date().toISOString() });
+      await writeJson(TEAMS, t);
+      return id;
     });
   },
-  async lineup() { return (await readSettings()).lineup ?? null; },
-  async setLineup(json) {
-    return locked(SETTINGS, async () => {
-      const s = await readSettings();
-      s.lineup = json;
-      await writeJson(SETTINGS, s);
+  async createTeam({ name, clubId, sport = "bandy" }) {
+    return locked(TEAMS, async () => {
+      const t = await readTeams();
+      // strictly after every other team, so "oldest team first" never ties
+      const last = Math.max(0, ...t.teams.map(x => Date.parse(x.createdAt)));
+      const team: Team = { id: randomUUID(), name, clubId, sport, createdAt: new Date(Math.max(Date.now(), last + 1)).toISOString() };
+      t.teams.push(team);
+      await writeJson(TEAMS, t);
+      return team;
     });
   },
-  async teamPlays() { return idList((await readSettings()).teamPlays); },
-  async setTeamPlays(ids) {
-    return locked(SETTINGS, async () => {
-      const s = await readSettings();
-      s.teamPlays = JSON.stringify(ids);
-      await writeJson(SETTINGS, s);
+  async team(id) { return (await readTeams()).teams.find(x => x.id === id) ?? null; },
+  async teamOf(name) {
+    const u = (await readAll()).find(x => x.name === name);
+    if (!u) return null;
+    const teams = (await readTeams()).teams.filter(x => u.teams?.includes(x.id))
+      .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id));
+    return teams[0]?.id ?? (name === TEAM_NAME ? FIRST_TEAM : null);
+  },
+  async join(name, team) {
+    await changeOne(name, u => {
+      if (u.teams?.includes(team)) return false;
+      u.teams = [...(u.teams ?? []), team];
+      return true;
     });
   },
-  async teamLink() { return (await readSettings()).teamLink ?? null; },
-  async setTeamLink(token) {
-    return locked(SETTINGS, async () => {
-      const s = await readSettings();
-      if (token) s.teamLink = token; else delete s.teamLink;
-      await writeJson(SETTINGS, s);
-    });
+  async members(team) {
+    return (await readAll()).filter(u => u.teams?.includes(team))
+      .map(u => ({ name: u.name, role: u.role ?? "player" as Role })).sort((a, b) => a.name.localeCompare(b.name));
   },
+  async teamAccount(team) {
+    const all = await readAll();
+    const u = team === FIRST_TEAM
+      ? all.find(x => x.name === TEAM_NAME && x.role === "team")
+      : all.find(x => x.role === "team" && x.teams?.includes(team));
+    return u ? { name: u.name, version: u.ver ?? 0 } : null;
+  },
+  async teamByLink(token) {
+    let found: string | null = null;
+    // every row is compared, in constant time each
+    for (const [k, v] of Object.entries(await readSettings())) {
+      const team = teamOfKey(k, "teamLink");
+      if (team && same(v, token) && !found) found = team;
+    }
+    return found;
+  },
+  async teamName(team) {
+    const t = (await readTeams()).teams.find(x => x.id === team);
+    if (!t) return null;
+    // the first team's old row first: an older deployment writes only that
+    return (team === FIRST_TEAM ? (await readSettings()).teamName : null) ?? t.name;
+  },
+  async setTeamName(team, name) {
+    await locked(TEAMS, async () => {
+      const t = await readTeams();
+      const x = t.teams.find(y => y.id === team);
+      if (!x) return;
+      x.name = name;
+      await writeJson(TEAMS, t);
+    });
+    if (team === FIRST_TEAM) await setSetting("teamName", name);
+  },
+  async lineup(team) { return (await readSettings())[settingKey(team, "lineup")] ?? null; },
+  async setLineup(team, json) { await setSetting(settingKey(team, "lineup"), json); },
+  async teamPlays(team) { return idList((await readSettings())[settingKey(team, "teamPlays")]); },
+  async setTeamPlays(team, ids) { await setSetting(settingKey(team, "teamPlays"), JSON.stringify(ids)); },
+  async teamLink(team) { return (await readSettings())[settingKey(team, "teamLink")] ?? null; },
+  async setTeamLink(team, token) { await setSetting(settingKey(team, "teamLink"), token || null); },
   async totpStep(name) { const v = (await readSettings())["totpStep:" + name]; return v ? Number(v) : null; },
   async takeTotpStep(name, step) {
     return locked(SETTINGS, async () => {
@@ -430,7 +542,42 @@ function neonStore(url: string): UserStore {
     await sql`CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email) WHERE email IS NOT NULL`;
     await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS email_confirmed_at timestamptz`;
     await sql`CREATE TABLE IF NOT EXISTS settings (key text PRIMARY KEY, value text NOT NULL)`;
+    // clubs and teams (teams.ts): new tables only; a later PR adds columns (plan, trial, ...)
+    await sql`
+      CREATE TABLE IF NOT EXISTS clubs (
+        id text PRIMARY KEY,
+        name text NOT NULL,
+        country text,
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`;
+    await sql`
+      CREATE TABLE IF NOT EXISTS teams (
+        id text PRIMARY KEY,
+        name text NOT NULL,
+        club_id text,
+        sport text NOT NULL DEFAULT 'bandy',
+        created_at timestamptz NOT NULL DEFAULT now()
+      )`;
+    await sql`CREATE INDEX IF NOT EXISTS teams_club ON teams (club_id)`;
+    // role: his role in this team; users.role still decides (per-team roles come later)
+    await sql`
+      CREATE TABLE IF NOT EXISTS memberships (
+        name text NOT NULL,
+        team_id text NOT NULL,
+        role text NOT NULL,
+        created_at timestamptz NOT NULL DEFAULT now(),
+        PRIMARY KEY (name, team_id)
+      )`;
+    await sql`CREATE INDEX IF NOT EXISTS memberships_team ON memberships (team_id)`;
   })().catch(e => { ready = null; throw e; }));
+  async function getSetting(key: string) {
+    await init();
+    return ((await sql`SELECT value FROM settings WHERE key = ${key}`) as { value: string }[])[0]?.value ?? null;
+  }
+  async function putSetting(key: string, value: string) {
+    await init();
+    await sql`INSERT INTO settings (key, value) VALUES (${key}, ${value}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+  }
   return {
     async count() { await init(); return Number(((await sql`SELECT count(*)::int AS n FROM users`) as { n: number }[])[0].n); },
     async list() { await init(); return (await sql`SELECT name, role FROM users ORDER BY name`) as { name: string; role: Role }[]; },
@@ -451,7 +598,12 @@ function neonStore(url: string): UserStore {
         sql`SELECT pg_advisory_xact_lock(${ADMIN_LOCK})`,
         sql`UPDATE users SET role = ${role}, session_version = session_version + 1
             WHERE name = ${name} AND role <> ${role}
-              AND (${role} = 'admin' OR EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND name <> ${name}))
+              AND (${role} = 'admin' OR role <> 'admin' OR CASE
+                WHEN EXISTS (SELECT 1 FROM memberships WHERE name = ${name}) THEN NOT EXISTS (
+                  SELECT 1 FROM memberships m WHERE m.name = ${name} AND NOT EXISTS (
+                    SELECT 1 FROM memberships o JOIN users a ON a.name = o.name
+                    WHERE o.team_id = m.team_id AND a.role = 'admin' AND a.name <> ${name}))
+                ELSE EXISTS (SELECT 1 FROM users a WHERE a.role = 'admin' AND a.name <> ${name}) END)
             RETURNING session_version`,
       ]) as [unknown, { session_version: number }[]];
       if (rows[0]) return { ok: true, version: rows[0].session_version };
@@ -459,9 +611,18 @@ function neonStore(url: string): UserStore {
       if (!a) return { ok: false, why: "missing" };
       return a.role === role ? { ok: true, version: a.version } : { ok: false, why: "last-admin" };
     },
-    async add(name, hash, role) {
+    async add(name, hash, role, team) {
       await init();
-      return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
+      if (!team) return ((await sql`INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()}) ON CONFLICT DO NOTHING RETURNING session_version`) as { session_version: number }[])[0]?.session_version ?? null;
+      // one statement: the membership only for an account this insert made (a taken name joins nothing)
+      return ((await sql`
+        WITH made AS (
+          INSERT INTO users (name, hash, role, session_version) VALUES (${name}, ${hash}, ${role}, ${firstVersion()})
+          ON CONFLICT DO NOTHING RETURNING name, session_version
+        ), joined AS (
+          INSERT INTO memberships (name, team_id, role) SELECT name, ${team}, ${role} FROM made ON CONFLICT DO NOTHING
+        )
+        SELECT session_version FROM made`) as { session_version: number }[])[0]?.session_version ?? null;
     },
     async email(name) {
       await init();
@@ -521,34 +682,118 @@ function neonStore(url: string): UserStore {
         sql`DELETE FROM users WHERE name = ${name}
               AND (${expect?.version ?? null}::int IS NULL OR session_version = ${expect?.version ?? null}::int)
               AND (${expect?.role ?? null}::text IS NULL OR role = ${expect?.role ?? null}::text)
-              AND (role <> 'admin' OR EXISTS (SELECT 1 FROM users WHERE role = 'admin' AND name <> ${name}))
+              AND (role <> 'admin' OR CASE
+                WHEN EXISTS (SELECT 1 FROM memberships WHERE name = ${name}) THEN NOT EXISTS (
+                  SELECT 1 FROM memberships m WHERE m.name = ${name} AND NOT EXISTS (
+                    SELECT 1 FROM memberships o JOIN users a ON a.name = o.name
+                    WHERE o.team_id = m.team_id AND a.role = 'admin' AND a.name <> ${name}))
+                ELSE EXISTS (SELECT 1 FROM users a WHERE a.role = 'admin' AND a.name <> ${name}) END)
             RETURNING session_version`,
-      ]) as [unknown, { session_version: number }[]];
+        // his memberships go with him, so a new account with the same name joins no team; only
+        // when the account is really gone (a refused removal deletes nothing)
+        sql`DELETE FROM memberships WHERE name = ${name} AND NOT EXISTS (SELECT 1 FROM users WHERE name = ${name})`,
+      ]) as [unknown, { session_version: number }[], unknown];
       if (rows[0]) return { ok: true, version: rows[0].session_version };
       const a = await this.account(name);
       if (!a) return { ok: false, why: "missing" };
       return expect && (a.version !== expect.version || (expect.role && a.role !== expect.role)) ? { ok: false, why: "changed" } : { ok: false, why: "last-admin" };
     },
-    async teamName() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_name'`) as { value: string }[])[0]?.value ?? null; },
-    async setTeamName(name) {
+    async migrateTeams() {
       await init();
-      await sql`INSERT INTO settings (key, value) VALUES ('team_name', ${name}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      // One transaction behind a lock, so concurrent cold starts run it one after another; each
+      // write is a no-op the second time (ON CONFLICT DO NOTHING, NOT EXISTS). Nothing existing
+      // is changed: plays keep team_id null (= the first team), settings rows stay where they are.
+      await sql.transaction([
+        sql`SELECT pg_advisory_xact_lock(${TEAMS_LOCK})`,
+        sql`INSERT INTO clubs (id, name, country) VALUES (${FIRST_CLUB}, ${FIRST_CLUB_NAME}, ${FIRST_CLUB_COUNTRY}) ON CONFLICT (id) DO NOTHING`,
+        sql`INSERT INTO teams (id, name, club_id, sport)
+            VALUES (${FIRST_TEAM}, coalesce(nullif(btrim((SELECT value FROM settings WHERE key = 'team_name')), ''), ${FIRST_TEAM_NAME}), ${FIRST_CLUB}, 'bandy')
+            ON CONFLICT (id) DO NOTHING`,
+        // while the first team is the only one, every coach account without a team is in it
+        // (accounts from before teams, or made by an older deployment during the deploy)
+        sql`INSERT INTO memberships (name, team_id, role)
+            SELECT u.name, ${FIRST_TEAM}, u.role FROM users u
+            WHERE u.role IN ('admin', 'player')
+              AND NOT EXISTS (SELECT 1 FROM memberships m WHERE m.name = u.name)
+              AND NOT EXISTS (SELECT 1 FROM teams t WHERE t.id <> ${FIRST_TEAM})
+            ON CONFLICT DO NOTHING`,
+      ]);
     },
-    async lineup() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'lineup'`) as { value: string }[])[0]?.value ?? null; },
-    async setLineup(json) {
+    async createClub(name, country = null) {
       await init();
-      await sql`INSERT INTO settings (key, value) VALUES ('lineup', ${json}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      const id = randomUUID();
+      await sql`INSERT INTO clubs (id, name, country) VALUES (${id}, ${name}, ${country})`;
+      return id;
     },
-    async teamPlays() { await init(); return idList(((await sql`SELECT value FROM settings WHERE key = 'team_plays'`) as { value: string }[])[0]?.value); },
-    async setTeamPlays(ids) {
+    async createTeam({ name, clubId, sport = "bandy" }) {
       await init();
-      await sql`INSERT INTO settings (key, value) VALUES ('team_plays', ${JSON.stringify(ids)}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
+      const r = ((await sql`INSERT INTO teams (id, name, club_id, sport) VALUES (${randomUUID()}, ${name}, ${clubId}, ${sport})
+        RETURNING id, name, club_id, sport, created_at`) as TeamRow[])[0];
+      return toTeam(r);
     },
-    async teamLink() { await init(); return ((await sql`SELECT value FROM settings WHERE key = 'team_link'`) as { value: string }[])[0]?.value ?? null; },
-    async setTeamLink(token) {
+    async team(id) {
       await init();
-      if (token) await sql`INSERT INTO settings (key, value) VALUES ('team_link', ${token}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`;
-      else await sql`DELETE FROM settings WHERE key = 'team_link'`;
+      const r = ((await sql`SELECT id, name, club_id, sport, created_at FROM teams WHERE id = ${id}`) as TeamRow[])[0];
+      return r ? toTeam(r) : null;
+    },
+    async teamOf(name) {
+      await init();
+      const r = ((await sql`SELECT m.team_id FROM memberships m JOIN teams t ON t.id = m.team_id
+        WHERE m.name = ${name} ORDER BY t.created_at, t.id LIMIT 1`) as { team_id: string }[])[0];
+      return r?.team_id ?? (name === TEAM_NAME ? FIRST_TEAM : null);
+    },
+    async join(name, team) {
+      await init();
+      await sql`INSERT INTO memberships (name, team_id, role) SELECT name, ${team}, role FROM users WHERE name = ${name} ON CONFLICT DO NOTHING`;
+    },
+    async members(team) {
+      await init();
+      return (await sql`SELECT u.name, u.role FROM memberships m JOIN users u ON u.name = m.name
+        WHERE m.team_id = ${team} ORDER BY u.name`) as { name: string; role: Role }[];
+    },
+    async teamAccount(team) {
+      await init();
+      const rows = (team === FIRST_TEAM
+        ? await sql`SELECT name, session_version FROM users WHERE name = ${TEAM_NAME} AND role = 'team'`
+        : await sql`SELECT u.name, u.session_version FROM memberships m JOIN users u ON u.name = m.name
+            WHERE m.team_id = ${team} AND u.role = 'team' ORDER BY u.name LIMIT 1`) as { name: string; session_version: number }[];
+      return rows[0] ? { name: rows[0].name, version: rows[0].session_version } : null;
+    },
+    async teamByLink(token) {
+      await init();
+      const rows = (await sql`SELECT key, value FROM settings WHERE key = 'team_link' OR key LIKE 'team:%:team_link'`) as { key: string; value: string }[];
+      let found: string | null = null;
+      // every row is compared, in constant time each
+      for (const r of rows) {
+        const team = teamOfKey(r.key, "team_link");
+        if (team && same(r.value, token) && !found) found = team;
+      }
+      return found;
+    },
+    async teamName(team) {
+      await init();
+      // the first team's old row first: an older deployment writes only that
+      const r = ((await sql`SELECT t.name, s.value AS old FROM teams t
+        LEFT JOIN settings s ON s.key = 'team_name' AND t.id = ${FIRST_TEAM}
+        WHERE t.id = ${team}`) as { name: string; old: string | null }[])[0];
+      return r ? (r.old ?? r.name) : null;
+    },
+    async setTeamName(team, name) {
+      await init();
+      if (team !== FIRST_TEAM) { await sql`UPDATE teams SET name = ${name} WHERE id = ${team}`; return; }
+      await sql.transaction([
+        sql`UPDATE teams SET name = ${name} WHERE id = ${team}`,
+        sql`INSERT INTO settings (key, value) VALUES ('team_name', ${name}) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      ]);
+    },
+    async lineup(team) { return getSetting(settingKey(team, "lineup")); },
+    async setLineup(team, json) { await putSetting(settingKey(team, "lineup"), json); },
+    async teamPlays(team) { return idList((await getSetting(settingKey(team, "team_plays"))) ?? undefined); },
+    async setTeamPlays(team, ids) { await putSetting(settingKey(team, "team_plays"), JSON.stringify(ids)); },
+    async teamLink(team) { return getSetting(settingKey(team, "team_link")); },
+    async setTeamLink(team, token) {
+      if (token) await putSetting(settingKey(team, "team_link"), token);
+      else { await init(); await sql`DELETE FROM settings WHERE key = ${settingKey(team, "team_link")}`; }
     },
     async totpStep(name) {
       await init();
@@ -613,14 +858,16 @@ function neonStore(url: string): UserStore {
 let chosen: UserStore | null = null;
 let seeded: Promise<void> | null = null;
 
-/* The first time, the old shared password becomes daniel's password, so nobody has
-   to type a password anywhere new. (The old team code row in settings is left alone.)
+/* Once per process: the first team and its members (migrateTeams). The first time, the old
+   shared password becomes daniel's password (an admin in the first team), so nobody has to
+   type a password anywhere new. (The old team code row in settings is left alone.)
    An operator account (/platform) is not part of the team: it doesn't count as an account
    here and is never made an admin. */
 async function seed(s: UserStore) {
+  await s.migrateTeams(); // the first team and its members (teams.ts)
   const pw = process.env.APP_PASSWORD;
   const team = async () => (await s.list()).filter(u => u.role !== OPERATOR);
-  if (pw && (await team()).length === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin");
+  if (pw && (await team()).length === 0) await s.add(SEED_NAME, await hashPassword(pw), "admin", FIRST_TEAM);
   // there is always an admin: daniel, if nobody else is
   const all = await team();
   if (!all.some(u => u.role === "admin") && all.some(u => u.name === SEED_NAME)) await s.setRole(SEED_NAME, "admin");

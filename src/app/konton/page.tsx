@@ -27,12 +27,12 @@ export default async function Settings() {
   const admin = me.role === "admin";
   const team = me.role === "team";
   const u = await usersReady();
-  // never the team account or the operator (/platform): neither is one of the team's people
-  const all = admin ? (await u.list()).filter(x => x.name !== TEAM_NAME && x.role !== OPERATOR) : [];
+  // his team's members; never a team account or the operator (/platform): neither is one of the team's people
+  const all = admin ? (await u.members(me.team)).filter(x => x.name !== TEAM_NAME && x.role !== "team" && x.role !== OPERATOR) : [];
   const trainers = all.filter(x => x.role === "admin");
   const players = all.filter(x => x.role === "player"); // from before everyone was a trainer
-  const pending = admin ? await invites().pending() : [];
-  const teamName = (await u.teamName()) ?? t.app.club;
+  const pending = admin ? await invites().pending(me.team) : [];
+  const teamName = (await u.teamName(me.team)) ?? t.app.club;
   const tf = team ? null : await u.twoFactor(me.name);
   const email = team ? null : await u.email(me.name);
   const waiting = team ? null : await confirmations().pending(me.name);

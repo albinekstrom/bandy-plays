@@ -35,7 +35,7 @@ before(async () => {
   OP_PASS_HASH = await users.hashPassword("rätt häst batteri");
   const u = await users.usersReady();
   await u.add("olof", OP_PASS_HASH, users.OPERATOR);
-  await u.add("anna", OP_PASS_HASH, "admin");
+  await u.add("anna", OP_PASS_HASH, "admin", "first");
 });
 
 /* ---------- the cookie ---------- */
@@ -248,9 +248,10 @@ test("an operator is signed out of the coaches' app: currentUser, canSee, visibl
   assert.ok(s); // a validly signed coaches' cookie for him ...
   assert.equal(await auth.sessionUser(s, u), null); // ... is no user
   const a = await session.checkToken(await session.makeToken("anna", (await u.account("anna"))!.version));
-  assert.deepEqual(await auth.sessionUser(a, u), { name: "anna", role: "admin" });
+  assert.deepEqual(await auth.sessionUser(a, u), { name: "anna", role: "admin", team: "first" });
+  assert.equal(await u.teamOf("olof"), null); // the operator is in no team
   // even if handed in as a user, he sees nothing
-  const op = { name: "olof", role: users.OPERATOR };
+  const op = { name: "olof", role: users.OPERATOR, team: "first" };
   assert.equal(await auth.canSee(op, "any-play"), false);
   assert.deepEqual(await auth.visible(op, [{ id: "p1" }, { id: "p2" }]), []);
   assert.equal(auth.forViewer({ shareToken: "x" }, op).shareToken, null);

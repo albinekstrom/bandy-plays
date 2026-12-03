@@ -17,8 +17,9 @@ export default async function InvitePage({ params }: PageProps<"/inbjudan/[token
   const { token } = await params;
   if (!INVITE_TOKEN_RE.test(token)) notFound();
   const t = await getT();
-  const ok = await invites().valid(token);
-  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
+  const team = await invites().valid(token); // the team the invite is into
+  const ok = !!team;
+  const teamName = (team && await (await usersReady()).teamName(team)) || t.app.club;
   return (
     // the consent line links the legal pages where the account is made; elsewhere the footer does
     <Gate brand={t.app.name} foot={!ok}>

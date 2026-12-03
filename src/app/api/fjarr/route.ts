@@ -15,7 +15,7 @@ export async function POST(req: Request) {
   if (!mayUseRemote(me)) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const body = await req.json().catch(() => null);
   const playId = typeof body?.playId === "string" ? body.playId : "";
-  if (!playId || !(await store().get(playId))) return NextResponse.json({ error: "not found" }, { status: 404 });
+  if (!playId || !(await store(me.team).has(playId))) return NextResponse.json({ error: "not found" }, { status: 404 });
   const code = await remotes().create(playId);
   const jar = await cookies();
   jar.set(PASS_COOKIE, passWith(jar.get(PASS_COOKIE)?.value, me.name, code), PASS_OPTIONS);
