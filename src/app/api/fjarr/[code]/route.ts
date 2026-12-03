@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { foreignOrigin } from "@/lib/origin";
-import { currentUser } from "@/lib/auth";
+import { currentUser, canSee } from "@/lib/auth";
 import { remotes, CMDS, mayUseRemote, passHas, passWith, PASS_COOKIE, PASS_OPTIONS, type Remote } from "@/lib/remote";
 import { gate, clientKey, LIMITS, STRICT } from "@/lib/ratelimit";
 
@@ -13,9 +13,10 @@ const valid = (code: string) => /^\d{4}$/.test(code);
 /** wrong codes per account before the backoff starts (per IP: LIMITS.ip, short memory) */
 const CODE_LIMIT = 10;
 
-/** The remote for `code` if this trainer may use it. A code he opened or already found
-    (the pass cookie) costs nothing; any other lookup is counted first and given back when
-    the code exists, so only wrong codes count (per IP and per account). */
+/** The remote for `code` if this trainer may use it: a remote for a play of his own team (a
+    code of another team's is one that doesn't exist). A code he opened or already found (the
+    pass cookie) costs nothing; any other lookup is counted first and given back when the
+    code exists, so only wrong codes count (per IP and per account). */
 async function find(code: string): Promise<Remote | NextResponse> {
   const me = await currentUser();
   if (!me) return unauthorized();
@@ -23,14 +24,17 @@ async function find(code: string): Promise<Remote | NextResponse> {
   if (!valid(code)) return notFound();
   const jar = await cookies();
   const pass = jar.get(PASS_COOKIE)?.value;
-  if (passHas(pass, me.name, code)) return (await remotes().get(code)) ?? notFound();
+  if (passHas(pass, me.name, code)) {
+    const mine = await remotes().get(code);
+    return mine && (await canSee(me, mine.playId)) ? mine : notFound();
+  }
   const g = await gate([
     { key: "remote:ip:" + await clientKey(), limit: LIMITS.ip },
     { key: "remote:name:" + me.name, limit: CODE_LIMIT, ...STRICT },
   ]);
   if (g.wait) return NextResponse.json({ error: "too many", wait: g.wait }, { status: 429 });
   const remote = await remotes().get(code);
-  if (!remote) return notFound(); // gate() already counted it
+  if (!remote || !(await canSee(me, remote.playId))) return notFound(); // gate() already counted it
   await g.passed([]);
   jar.set(PASS_COOKIE, passWith(pass, me.name, code), PASS_OPTIONS);
   return remote;

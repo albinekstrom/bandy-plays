@@ -5,7 +5,7 @@ import { startSession, endSession, coachLogin } from "@/lib/auth";
 import { usersReady, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
-import { same, COOKIE_OPTIONS } from "@/lib/session";
+import { COOKIE_OPTIONS } from "@/lib/session";
 import { PENDING_COOKIE, PENDING_MAX_AGE, checkPending, makePending } from "@/lib/twofactor";
 import { checkSecondFactor } from "@/lib/mfa";
 import { reservedName, coachEnvKey, coachNeedsCode } from "@/lib/platform";
@@ -69,19 +69,18 @@ export async function verifyCode(_prev: string | null, form: FormData): Promise<
   redirect("/");
 }
 
-/* The team link (/lag/<token>): log in to the shared team account. Rate-limited per IP,
-   since the token is a secret. */
+/* The team link (/lag/<token>): log in to the shared account of the team whose link it is
+   (the first team's is TEAM_NAME). Rate-limited per IP, since the token is a secret. */
 export async function joinTeam(_prev: string | null, form: FormData): Promise<string | null> {
   const t = await getT();
   const g = await gate([{ key: "team:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   const u = await usersReady();
-  const want = await u.teamLink();
-  const given = String(form.get("token") ?? "");
-  const a = await u.account(TEAM_NAME);
-  if (!want || !same(given, want) || a?.role !== "team") { await slow(); return t.errors.teamLinkInvalid; } // gate() already counted it
+  const team = await u.teamByLink(String(form.get("token") ?? "")); // compared in constant time
+  const a = team ? await u.teamAccount(team) : null;
+  if (!team || !a || (await u.teamOf(a.name)) !== team) { await slow(); return t.errors.teamLinkInvalid; } // gate() already counted it
   await g.passed([]);
-  await startSession(TEAM_NAME, a.version);
+  await startSession(a.name, a.version);
   redirect("/");
 }
 
@@ -109,12 +108,13 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   await g.passed([]);
   let version: number | null;
   try {
-    version = await (await usersReady()).add(name, await hashPassword(pass), "admin");
+    // the account and its membership in the invite's team, in one write
+    version = await (await usersReady()).add(name, await hashPassword(pass), "admin", taken.team);
   } catch (e) {
-    await invites().release(taken).catch(() => {}); // a failed save must not use up the link
+    await invites().release(taken.id).catch(() => {}); // a failed save must not use up the link
     throw e;
   }
-  if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
+  if (version == null) { await invites().release(taken.id); return t.errors.nameTaken; }
   // the address only counts once confirmed: a link goes to it (never says if it's taken)
   if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
   await startSession(name, version);

@@ -3,21 +3,35 @@ import { cookies } from "next/headers";
 import { COOKIE, COOKIE_OPTIONS, DEV_NO_LOGIN, checkToken, makeToken, type Session } from "./session";
 import { usersReady, verifyLogin, SEED_NAME, OPERATOR, NAME_RE, type Role, type UserStore } from "./users";
 import { PENDING_COOKIE } from "./twofactor";
+import { store } from "./store";
+
+/** A signed-in user of the coaches' app: his account, its role and the team he works in
+    (users.teamOf). Every team-scoped read and write uses this team. */
+export type Me = { name: string; role: Role; team: string };
 
 /** The coaches' app user for a checked session cookie: the account must exist at that
-    session version and must not be the operator (/platform has its own sign-in, platform.ts;
-    here he counts as signed out, so he sees no team and no plays). */
-export async function sessionUser(s: Session | null, u: UserStore): Promise<{ name: string; role: Role } | null> {
+    session version, must not be the operator (/platform has its own sign-in, platform.ts;
+    here he counts as signed out, so he sees no team and no plays) and must be in a team
+    (an account without one is signed out too). */
+export async function sessionUser(s: Session | null, u: UserStore): Promise<Me | null> {
   if (!s) return null;
-  const a = await u.account(s.name);
-  return a && a.version === s.version && a.role !== OPERATOR ? { name: s.name, role: a.role } : null;
+  const [a, found] = await Promise.all([u.account(s.name), u.teamOf(s.name)]);
+  if (!a || a.version !== s.version || a.role === OPERATOR) return null;
+  let team = found;
+  // a coach account an older deployment made after this instance migrated (during a deploy):
+  // migrateTeams() again puts it in the first team, but only while that is the only team
+  if (!team && (a.role === "admin" || a.role === "player")) {
+    await u.migrateTeams();
+    team = await u.teamOf(s.name);
+  }
+  return team ? { name: s.name, role: a.role, team } : null;
 }
 
 /** The logged-in user and his role, from the database on every call, so a changed
     role counts at once and a session ended elsewhere (password change, "Logga ut
     överallt", removed account) is refused. Every route handler, server action and
     page that shows data checks this; the proxy only checks the signature. */
-export async function currentUser(): Promise<{ name: string; role: Role } | null> {
+export async function currentUser(): Promise<Me | null> {
   const s = await checkToken((await cookies()).get(COOKIE)?.value);
   const me = await sessionUser(s, await usersReady());
   if (me) return me;
@@ -28,13 +42,14 @@ export async function currentUser(): Promise<{ name: string; role: Role } | null
 /** Local dev without login: the seed account, else the first admin. null when the file
     store has no admin yet; then /login is shown instead of bouncing back to /. Never the
     operator. */
-export async function devUser(): Promise<{ name: string; role: Role } | null> {
+export async function devUser(): Promise<Me | null> {
   if (!DEV_NO_LOGIN) return null;
   const u = await usersReady();
   const a = await u.account(SEED_NAME);
-  if (a && a.role !== OPERATOR) return { name: SEED_NAME, role: a.role };
-  const admin = (await u.list()).find(x => x.role === "admin");
-  return admin ? { name: admin.name, role: admin.role } : null;
+  const name = a && a.role !== OPERATOR ? SEED_NAME : (await u.list()).find(x => x.role === "admin")?.name;
+  const role = name ? (await u.account(name))?.role : undefined;
+  const team = name ? await u.teamOf(name) : null;
+  return name && role && team ? { name, role, team } : null;
 }
 
 /** The coaches' password check (/login): the account's credentials when `pass` is right,
@@ -46,21 +61,22 @@ export async function coachLogin(u: UserStore, name: string, pass: string) {
   return cred && ok && cred.role !== OPERATOR ? cred : null;
 }
 
-type Me = { name: string; role: Role };
-
-/** May this user see the play? The team login sees only the plays shared with the team
-    ("Dela"); everyone else sees all. Checked wherever a play is read. Never the operator. */
+/** May this user see the play? Only a play of his own team, and on the team login only one
+    shared with it ("Dela"). Checked wherever a play or its comments are read. Never the
+    operator. */
 export async function canSee(me: Me | null, playId: string) {
-  if (!me || me.role === OPERATOR) return false;
+  if (!me || me.role === OPERATOR || !me.team) return false;
+  if (!(await store(me.team).has(playId))) return false;
   if (me.role !== "team") return true;
-  return (await (await usersReady()).teamPlays()).includes(playId);
+  return (await (await usersReady()).teamPlays(me.team)).includes(playId);
 }
 
-/** The plays in `list` this user may see (none for the operator). */
+/** The plays in `list` (his team's, store(me.team).list()) this user may see: on the team
+    login only those shared with it; none for the operator. */
 export async function visible<P extends { id: string }>(me: Me, list: P[]): Promise<P[]> {
-  if (me.role === OPERATOR) return [];
+  if (me.role === OPERATOR || !me.team) return [];
   if (me.role !== "team") return list;
-  const shared = new Set(await (await usersReady()).teamPlays());
+  const shared = new Set(await (await usersReady()).teamPlays(me.team));
   return list.filter(p => shared.has(p.id));
 }
 
@@ -70,8 +86,10 @@ export function forViewer<P extends { shareToken?: string | null }>(play: P, me:
   return me.role === "admin" ? play : { ...play, shareToken: null };
 }
 
-export async function isAdmin() {
-  return (await currentUser())?.role === "admin";
+/** The signed-in trainer (an admin; his `team` is where his writes go), or null. */
+export async function currentAdmin(): Promise<Me | null> {
+  const me = await currentUser();
+  return me?.role === "admin" ? me : null;
 }
 
 /** Set the session cookie for `name` at `version`, which must come from the same read or

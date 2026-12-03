@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { store } from "@/lib/store";
+import { sharedPlay } from "@/lib/store";
 import { usersReady } from "@/lib/users";
 import { ClubProvider } from "@/lib/club";
 import { getT } from "@/lib/i18n/server";
@@ -19,10 +19,11 @@ export default async function SharedPlay({ params, searchParams }: PageProps<"/d
   const role = typeof spelare === "string" && /^[A-Za-z0-9-]{1,64}$/.test(spelare) ? spelare
     : typeof roll === "string" && /^[A-ZÅÄÖ]{1,3}$/.test(roll) ? roll : undefined;
   if (!/^[A-Za-z0-9_-]{20,40}$/.test(token)) notFound();
-  const play = await store().byShare(token);
-  if (!play) notFound();
+  const found = await sharedPlay(token);
+  if (!found) notFound();
+  const { play } = found;
   const t = await getT();
-  const team = await (await usersReady()).teamName();
+  const team = await (await usersReady()).teamName(found.team); // the team the play is from
   return (
     <ClubProvider name={team}>
       <Editor initial={play} readOnly shared role={role} />

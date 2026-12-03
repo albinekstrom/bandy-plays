@@ -1,10 +1,11 @@
 "use server";
 import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
-import { isAdmin, currentUser, startSession, endSession } from "@/lib/auth";
+import { currentAdmin, currentUser, startSession, endSession } from "@/lib/auth";
 import { randomBytes } from "node:crypto";
 import QRCode from "qrcode";
 import { usersReady, hashPassword, checkPassword, normalEmail, TEAM_NAME, MAX_TEAM_NAME } from "@/lib/users";
+import { FIRST_TEAM, newTeamAccountName } from "@/lib/teams";
 import { resets } from "@/lib/resets";
 import { changeEmail, confirmations } from "@/lib/emails";
 import { emailMails } from "@/lib/mail";
@@ -92,15 +93,18 @@ export async function setEmail(_prev: Result, form: FormData): Promise<Result> {
   }
 }
 
-/* Remove an account: a trainer removes another trainer or an old player account, anyone
-   removes their own; never the last trainer (the store's guard), never by the team account.
-   The removed account's sessions die with it (currentUser() finds no account). */
+/* Remove an account: a trainer removes another trainer or an old player account of his own
+   team, anyone removes their own; never the last trainer of a team (the store's guard),
+   never by the team account. The removed account's sessions die with it (currentUser()
+   finds no account), and so do its memberships. */
 export async function removeAccount(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const me = await currentUser();
   const name = String(form.get("name") ?? "");
   const u = await usersReady();
-  const a = me && me.role !== "team" ? await u.account(name) : null;
+  // another team's account is one that isn't there
+  const inTeam = !!me && (name === me.name || (await u.members(me.team)).some(x => x.name === name));
+  const a = me && me.role !== "team" && inTeam ? await u.account(name) : null;
   const problem = removalProblem(me, a && { name, role: a.role });
   if (problem) return { ok: false, msg: problem === "notLoggedIn" ? t.errors.notLoggedIn : problem === "missing" ? t.errors.noSuchAccount : t.errors.onlyAdmin };
   const r = await u.remove(name, { version: a!.version, role: a!.role });
@@ -117,13 +121,14 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   return { ok: true, msg: t.accounts.removed(name.toUpperCase()) };
 }
 
-/* Admin: the team's name, shown on the home page and the team link. */
+/* Admin: his team's name, shown on the home page and the team link. */
 export async function setTeamName(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const me = await currentAdmin();
+  if (!me) return { ok: false, msg: t.errors.onlyAdmin };
   const name = String(form.get("name") ?? "").replace(/\s+/g, " ").trim();
   if (!name || name.length > MAX_TEAM_NAME || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, msg: t.errors.teamNameRule(MAX_TEAM_NAME) };
-  await (await usersReady()).setTeamName(name);
+  await (await usersReady()).setTeamName(me.team, name);
   revalidatePath("/", "layout");
   return { ok: true, msg: t.accounts.teamNameSaved };
 }
@@ -137,20 +142,31 @@ export async function logoutEverywhere() {
   redirect("/login");
 }
 
-/* ---------- the team login: one shared, read-only account and a link that logs in to it ---------- */
+/* ---------- the team login: one shared, read-only account per team and a link that logs in to it ---------- */
 
 const newLink = () => randomBytes(18).toString("base64url");
 
-/* Admin: create the team account (if needed) and a link to it. */
+/* Admin: create his team's account (if needed) and a link to it. The first team's account is
+   TEAM_NAME; another team's gets a name of its own (newTeamAccountName), a member of that
+   team only, so its link can only ever show that team's plays. */
 async function openTeamLogin(): Promise<Result> {
   const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const me = await currentAdmin();
+  if (!me) return { ok: false, msg: t.errors.onlyAdmin };
   const u = await usersReady();
-  const a = await u.account(TEAM_NAME);
-  if (a && a.role !== "team") return { ok: false, msg: t.errors.teamNameTaken(TEAM_NAME.toUpperCase()) };
   // a password nobody knows: the account is only reached through the link
-  if (!a && (await u.add(TEAM_NAME, await hashPassword(newLink()), "team")) == null) return { ok: false, msg: t.errors.teamNameTaken(TEAM_NAME.toUpperCase()) };
-  if (!(await u.teamLink())) await u.setTeamLink(newLink());
+  if (!(await u.teamAccount(me.team))) {
+    if (me.team === FIRST_TEAM) {
+      const taken = t.errors.teamNameTaken(TEAM_NAME.toUpperCase());
+      if (await u.account(TEAM_NAME)) return { ok: false, msg: taken };
+      if ((await u.add(TEAM_NAME, await hashPassword(newLink()), "team", FIRST_TEAM)) == null) return { ok: false, msg: taken };
+    } else {
+      let made = false;
+      for (let i = 0; i < 5 && !made; i++) made = (await u.add(newTeamAccountName(), await hashPassword(newLink()), "team", me.team)) != null;
+      if (!made) return { ok: false, msg: t.errors.accountChanged };
+    }
+  }
+  if (!(await u.teamLink(me.team))) await u.setTeamLink(me.team, newLink());
   revalidatePath("/konton");
   return { ok: true, msg: t.accounts.teamOpened };
 }
@@ -158,24 +174,27 @@ async function openTeamLogin(): Promise<Result> {
 /* Admin: a new link. The old one stops working and everyone on the team account is logged out. */
 async function renewTeamLink(): Promise<Result> {
   const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const me = await currentAdmin();
+  if (!me) return { ok: false, msg: t.errors.onlyAdmin };
   const u = await usersReady();
-  if ((await u.account(TEAM_NAME))?.role !== "team") return { ok: false, msg: t.errors.noSuchAccount };
-  await u.setTeamLink(newLink());
-  await u.bump(TEAM_NAME);
+  const a = await u.teamAccount(me.team);
+  if (!a) return { ok: false, msg: t.errors.noSuchAccount };
+  await u.setTeamLink(me.team, newLink());
+  await u.bump(a.name);
   revalidatePath("/konton");
   return { ok: true, msg: t.accounts.teamRenewed };
 }
 
-/* Admin: close the team login. The link stops working, the account goes and with it every
+/* Admin: close his team's login. The link stops working, the account goes and with it every
    session on it. Comments written on it stay. */
 async function closeTeamLogin(): Promise<Result> {
   const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
+  const me = await currentAdmin();
+  if (!me) return { ok: false, msg: t.errors.onlyAdmin };
   const u = await usersReady();
-  await u.setTeamLink(null);
-  const a = await u.account(TEAM_NAME);
-  if (a?.role === "team") await u.remove(TEAM_NAME, { version: a.version, role: "team" });
+  await u.setTeamLink(me.team, null);
+  const a = await u.teamAccount(me.team);
+  if (a) await u.remove(a.name, { version: a.version, role: "team" });
   revalidatePath("/konton");
   return { ok: true, msg: t.accounts.teamClosed };
 }
@@ -191,17 +210,19 @@ export async function teamLogin(_prev: Result, form: FormData): Promise<Result> 
    shows for the team at once. */
 export async function shareWithTeam(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
-  if (!(await isAdmin())) return { ok: false, msg: t.errors.onlyAdmin };
-  const exists = new Set((await store().list()).map(p => p.id));
+  const me = await currentAdmin();
+  if (!me) return { ok: false, msg: t.errors.onlyAdmin };
+  // only plays of his own team
+  const exists = new Set((await store(me.team).list()).map(p => p.id));
   const ids = [...new Set(form.getAll("play").map(String))].filter(id => exists.has(id));
   const u = await usersReady();
   // open the team login first: if that fails, the ticked plays are not saved either
-  const wasOpen = !!(await u.teamLink()) && (await u.account(TEAM_NAME))?.role === "team";
+  const wasOpen = !!(await u.teamLink(me.team)) && !!(await u.teamAccount(me.team));
   if (!wasOpen) {
     const r = await openTeamLogin();
     if (!r?.ok) return r;
   }
-  await u.setTeamPlays(ids);
+  await u.setTeamPlays(me.team, ids);
   revalidatePath("/");
   return { ok: true, msg: t.share.saved(ids.length) };
 }
@@ -214,7 +235,7 @@ export async function createInvite(): Promise<InviteResult> {
   const t = await getT();
   const me = await currentUser();
   if (me?.role !== "admin") return { ok: false, msg: t.errors.onlyAdmin };
-  const inv = await invites().create(me.name);
+  const inv = await invites().create(me.name, me.team); // into his own team
   const url = await siteUrl(`/inbjudan/${inv.token}`);
   const qr = await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" });
   revalidatePath("/konton");
@@ -222,8 +243,9 @@ export async function createInvite(): Promise<InviteResult> {
 }
 
 export async function withdrawInvite(form: FormData) {
-  if (!(await isAdmin())) return;
-  await invites().withdraw(String(form.get("id") ?? ""));
+  const me = await currentAdmin();
+  if (!me) return;
+  await invites().withdraw(String(form.get("id") ?? ""), me.team);
   revalidatePath("/konton");
 }
 

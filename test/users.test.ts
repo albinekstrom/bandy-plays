@@ -93,11 +93,13 @@ test("rehash replaces only the hash that was checked and logs nobody out", async
 
 test("the team link is stored, replaced and closed", async () => {
   const u = await usersReady();
-  assert.equal(await u.teamLink(), null);
-  await u.setTeamLink("a".repeat(24));
-  assert.equal(await u.teamLink(), "a".repeat(24));
-  await u.setTeamLink(null);
-  assert.equal(await u.teamLink(), null);
+  assert.equal(await u.teamLink("first"), null);
+  await u.setTeamLink("first", "a".repeat(24));
+  assert.equal(await u.teamLink("first"), "a".repeat(24));
+  assert.equal(await u.teamByLink("a".repeat(24)), "first");
+  await u.setTeamLink("first", null);
+  assert.equal(await u.teamLink("first"), null);
+  assert.equal(await u.teamByLink("a".repeat(24)), null);
 });
 
 test("the team account keeps its role", async () => {
@@ -105,24 +107,26 @@ test("the team account keeps its role", async () => {
   const v = await u.add("laget", "h", "team");
   assert.ok(v != null);
   assert.equal((await u.account("laget"))?.role, "team");
+  assert.deepEqual(await u.teamAccount("first"), { name: "laget", version: v });
   // removing it as the team account works (no admin rules apply)
   assert.equal((await u.remove("laget", { version: v, role: "team" })).ok, true);
 });
 
 test("the plays shared with the team are stored as a list of ids", async () => {
   const u = await usersReady();
-  assert.deepEqual(await u.teamPlays(), []);
-  await u.setTeamPlays(["a", "b"]);
-  assert.deepEqual(await u.teamPlays(), ["a", "b"]);
-  await u.setTeamPlays([]);
-  assert.deepEqual(await u.teamPlays(), []);
+  assert.deepEqual(await u.teamPlays("first"), []);
+  await u.setTeamPlays("first", ["a", "b"]);
+  assert.deepEqual(await u.teamPlays("first"), ["a", "b"]);
+  await u.setTeamPlays("first", []);
+  assert.deepEqual(await u.teamPlays("first"), []);
 });
 
-test("the team name is stored", async () => {
+test("the team name is stored (the first team's starts as Surte BK Vildkatterna)", async () => {
   const u = await usersReady();
-  assert.equal(await u.teamName(), null);
-  await u.setTeamName("Surte BK Vildkatterna");
-  assert.equal(await u.teamName(), "Surte BK Vildkatterna");
+  assert.equal(await u.teamName("first"), "Surte BK Vildkatterna");
+  await u.setTeamName("first", "Surte BK P14");
+  assert.equal(await u.teamName("first"), "Surte BK P14");
+  assert.equal(await u.teamName("nope"), null);
 });
 
 test("login check: an unknown name costs as much as an account, with an old or a current hash", async () => {

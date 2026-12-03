@@ -1,26 +1,30 @@
 import { NextResponse } from "next/server";
 import { foreignOrigin } from "@/lib/origin";
 import { randomBytes } from "node:crypto";
-import { isAdmin } from "@/lib/auth";
+import { currentAdmin } from "@/lib/auth";
 import { store } from "@/lib/store";
 
-/* Turn a play's read-only share link on (POST) or off (DELETE). */
+/* Turn a play's read-only share link on (POST) or off (DELETE). Only for a play of the
+   trainer's own team. */
 export async function POST(req: Request, ctx: RouteContext<"/api/plays/[id]/share">) {
   const foreign = foreignOrigin(req);
   if (foreign) return foreign;
-  if (!(await isAdmin())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  const me = await currentAdmin();
+  if (!me) return NextResponse.json({ error: "forbidden" }, { status: 403 });
   const { id } = await ctx.params;
-  const play = await store().get(id);
+  const plays = store(me.team);
+  const play = await plays.get(id);
   if (!play) return NextResponse.json({ error: "not found" }, { status: 404 });
   const token = play.shareToken || randomBytes(18).toString("base64url");
-  if (!play.shareToken) await store().share(id, token);
+  if (!play.shareToken) await plays.share(id, token);
   return NextResponse.json({ token });
 }
 
 export async function DELETE(req: Request, ctx: RouteContext<"/api/plays/[id]/share">) {
   const foreign = foreignOrigin(req);
   if (foreign) return foreign;
-  if (!(await isAdmin())) return NextResponse.json({ error: "forbidden" }, { status: 403 });
-  await store().share((await ctx.params).id, null);
+  const me = await currentAdmin();
+  if (!me) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  await store(me.team).share((await ctx.params).id, null);
   return new NextResponse(null, { status: 204 });
 }

@@ -15,7 +15,7 @@ export default async function PresentPage({ params }: PageProps<"/presentera/[id
   const me = await currentUser();
   if (!me) redirect("/login");
   const { id } = await params;
-  const play = (await canSee(me, id)) ? await store().get(id) : null;
+  const play = (await canSee(me, id)) ? await store(me.team).get(id) : null;
   if (!play) notFound();
   return <Editor initial={forViewer(play, me)} readOnly present remote={mayUseRemote(me)} />;
 }

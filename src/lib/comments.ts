@@ -23,6 +23,9 @@ export type Comment = {
   author: string;
   /** the account that wrote it (lowercase); never sent to the browser */
   account: string;
+  /** written on a team login (any team's shared account). Missing on comments from before
+      teams: then the first team's TEAM_NAME tells. */
+  byTeam?: boolean;
   body: string;
   createdAt: string;
 };
@@ -37,8 +40,8 @@ interface CommentStore {
   remove(id: string): Promise<void>;
   /** When the play is removed. */
   removeForPlay(playId: string): Promise<void>;
-  /** How many comments each play has (plays without comments are left out). */
-  counts(): Promise<Record<string, number>>;
+  /** How many comments each of these plays has (plays without comments are left out). */
+  counts(playIds: string[]): Promise<Record<string, number>>;
 }
 
 const FILE = join(process.cwd(), ".data", "comments.json");
@@ -62,17 +65,18 @@ const fileStore: CommentStore = {
   async removeForPlay(playId) {
     return locked(FILE, async () => { await writeJson(FILE, (await readAll()).filter(c => c.playId !== playId)); });
   },
-  async counts() {
+  async counts(playIds) {
+    const want = new Set(playIds);
     const n: Record<string, number> = {};
-    for (const c of await readAll()) n[c.playId] = (n[c.playId] ?? 0) + 1;
+    for (const c of await readAll()) if (want.has(c.playId)) n[c.playId] = (n[c.playId] ?? 0) + 1;
     return n;
   },
 };
 
-type Row = { id: string; play_id: string; step: number | null; line: string | null; author: string; account: string; body: string; created_at: string | Date };
+type Row = { id: string; play_id: string; step: number | null; line: string | null; author: string; account: string; body: string; created_at: string | Date; by_team?: boolean | null };
 const toComment = (r: Row): Comment => ({
   id: r.id, playId: r.play_id, step: r.step, line: r.line, author: r.author, account: r.account, body: r.body,
-  createdAt: new Date(r.created_at).toISOString(),
+  createdAt: new Date(r.created_at).toISOString(), ...(r.by_team != null ? { byTeam: r.by_team } : {}),
 });
 const isUuid = (s: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s);
 
@@ -93,6 +97,7 @@ function neonStore(url: string): CommentStore {
         created_at timestamptz NOT NULL DEFAULT now()
       )`;
     await sql`CREATE INDEX IF NOT EXISTS comments_play ON comments (play_id, created_at)`;
+    await sql`ALTER TABLE comments ADD COLUMN IF NOT EXISTS by_team boolean`;
   })().catch(e => { ready = null; throw e; }));
   return {
     async list(playId) {
@@ -103,8 +108,8 @@ function neonStore(url: string): CommentStore {
     async add(c) {
       await init();
       const rows = (await sql`
-        INSERT INTO comments (id, play_id, step, line, author, account, body)
-        VALUES (${randomUUID()}, ${c.playId}, ${c.step}, ${c.line}, ${c.author}, ${c.account}, ${c.body})
+        INSERT INTO comments (id, play_id, step, line, author, account, body, by_team)
+        VALUES (${randomUUID()}, ${c.playId}, ${c.step}, ${c.line}, ${c.author}, ${c.account}, ${c.body}, ${c.byTeam ?? null})
         RETURNING *`) as Row[];
       return toComment(rows[0]);
     },
@@ -124,9 +129,11 @@ function neonStore(url: string): CommentStore {
       await init();
       await sql`DELETE FROM comments WHERE play_id = ${playId}`;
     },
-    async counts() {
+    async counts(playIds) {
+      const ids = playIds.filter(isUuid);
+      if (!ids.length) return {};
       await init();
-      const rows = (await sql`SELECT play_id, count(*)::int AS n FROM comments GROUP BY play_id`) as { play_id: string; n: number }[];
+      const rows = (await sql`SELECT play_id, count(*)::int AS n FROM comments WHERE play_id = ANY(${ids}::uuid[]) GROUP BY play_id`) as { play_id: string; n: number }[];
       return Object.fromEntries(rows.map(r => [r.play_id, Number(r.n)]));
     },
   };
@@ -139,7 +146,7 @@ export function comments(): CommentStore {
 
 /** What the browser gets: no account names, but whether this viewer may remove it and
     whether the team login wrote it (`team`; its author is then marked, e.g. "Anna (laget)"). */
-export type CommentView = Omit<Comment, "account" | "playId"> & { canRemove: boolean; team: boolean; coach?: boolean };
+export type CommentView = Omit<Comment, "account" | "playId" | "byTeam"> & { canRemove: boolean; team: boolean; coach?: boolean };
 
 /** Admins remove any comment; a personal account its own. The shared team account removes
     none, since everyone on it is the same user. */
@@ -151,8 +158,8 @@ export function canRemove(c: Comment, me: { name: string; role: string }) {
     never pass for a trainer's (whose name is his account's, in capitals). `coaches` are the
     admin accounts' names: their comments are tagged "Tränare" (`coach`). */
 export const view = (c: Comment, me: { name: string; role: string }, teamAuthor: (name: string) => string, coaches?: ReadonlySet<string>): CommentView => {
-  const { account: _a, playId: _p, ...rest } = c;
-  void _a; void _p;
-  const team = c.account === TEAM_NAME;
+  const { account: _a, playId: _p, byTeam: _b, ...rest } = c;
+  void _a; void _p; void _b;
+  const team = c.byTeam ?? c.account === TEAM_NAME;
   return { ...rest, author: team ? teamAuthor(c.author) : c.author, team, coach: !team && !!coaches?.has(c.account), canRemove: canRemove(c, me) };
 };

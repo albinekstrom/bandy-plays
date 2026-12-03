@@ -21,7 +21,9 @@ export default async function JoinTeam({ params }: PageProps<"/lag/[token]">) {
   if (!/^[A-Za-z0-9_-]{20,40}$/.test(token)) notFound();
   const t = await getT();
   const me = await currentUser();
-  const teamName = (await (await usersReady()).teamName()) ?? t.app.club;
+  const u = await usersReady();
+  const team = await u.teamByLink(token); // the team whose link this is
+  const teamName = (team && await u.teamName(team)) || t.app.club;
   return (
     <Gate brand={t.app.name} extraFoot={<Link href="/">{t.app.madeIn}</Link>}>
       <div className="gate-head">

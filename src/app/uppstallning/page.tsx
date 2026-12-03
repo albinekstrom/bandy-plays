@@ -17,8 +17,8 @@ export default async function LineupPage() {
   await connection();
   const me = await currentUser();
   if (!me) redirect("/login");
-  const lineup = (await readLineup()) ?? defaultLineup();
-  const teamName = (await (await usersReady()).teamName()) ?? (await getT()).app.club;
+  const lineup = (await readLineup(me.team)) ?? defaultLineup();
+  const teamName = (await (await usersReady()).teamName(me.team)) ?? (await getT()).app.club;
   return (
     <main className="page lineup-page">
       <LineupEditor initial={lineup} canEdit={me.role === "admin"} team={me.role === "team"} teamName={teamName} />
