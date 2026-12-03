@@ -2,7 +2,7 @@
    with their nets, and the ball. Sizes come from the play's sport. Units are metres;
    x along the rink, z across it (the 2D y), y up. */
 import * as THREE from "three";
-import type { Sport } from "@/lib/sports";
+import { dashes, type Sport } from "@/lib/sports";
 import { at, Beams, canvasTex, merge, v3 } from "./common";
 
 const LINE = 0xc7222b, POST = 0xc8281e, BALL = 0xe6007e;
@@ -24,8 +24,9 @@ function lines(sport: Sport) {
   put(new THREE.PlaneGeometry(lw, W), L, W / 2);
   for (const m of sport.markings) {
     if (m.kind === "line") {
-      const [x1, y1] = m.from, [x2, y2] = m.to;
-      put(new THREE.PlaneGeometry(Math.hypot(x2 - x1, y2 - y1), lw), (x1 + x2) / 2, (y1 + y2) / 2, -Math.atan2(y2 - y1, x2 - x1));
+      for (const [[x1, y1], [x2, y2]] of dashes(m)) {
+        put(new THREE.PlaneGeometry(Math.hypot(x2 - x1, y2 - y1), lw), (x1 + x2) / 2, (y1 + y2) / 2, -Math.atan2(y2 - y1, x2 - x1));
+      }
     } else if (m.kind === "dot") {
       put(new THREE.CircleGeometry(Math.min(m.r, 0.1), 24), m.at[0], m.at[1]); // drawn large on the board; a real spot is small
     } else if (!m.flat) {

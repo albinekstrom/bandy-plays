@@ -4,7 +4,7 @@ import type { PlayData, Pt } from "../types";
 import type { Marking, Sport } from "./types";
 import { bandy } from "./bandy";
 
-export type { Marking, Position, Sport, SubZone } from "./types";
+export type { Marking, Position, Sarg, Sport, SubZone } from "./types";
 export { bandy };
 
 export const DEFAULT_SPORT = bandy;
@@ -55,3 +55,13 @@ export function arcPath(m: Extract<Marking, { kind: "arc" }>): string {
 }
 
 export const isCircle = (m: Extract<Marking, { kind: "arc" }>) => m.from === undefined && m.to === undefined;
+
+/** The painted pieces of a line marking: the whole line, or its dashes when dashed. */
+export function dashes(m: Extract<Marking, { kind: "line" }>): [Pt, Pt][] {
+  const [x1, y1] = m.from, [x2, y2] = m.to, len = Math.hypot(x2 - x1, y2 - y1);
+  if (!m.dash || len === 0) return [[m.from, m.to]];
+  const [on, off] = m.dash, at = (d: number): Pt => [x1 + ((x2 - x1) * d) / len, y1 + ((y2 - y1) * d) / len];
+  const out: [Pt, Pt][] = [];
+  for (let d = 0; d < len; d += on + off) out.push([at(d), at(Math.min(d + on, len))]);
+  return out;
+}
