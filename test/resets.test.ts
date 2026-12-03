@@ -325,14 +325,14 @@ test("the operator (/platform) never gets an address, a link or a coaches' sessi
 
 test("the mails: escaped HTML, the link in both parts; without a key nothing is sent and production never logs the text", async () => {
   const link = "https://lovtac.se/login/aterstall/abc<def";
-  const m = mail.resetMail(sv, "a@example.se", "erik", link);
+  const m = mail.resetMail(sv, "a@example.se", "Erik Berg", link);
   assert.equal(m.subject, sv.mail.resetSubject);
-  assert.ok(m.text.includes(link) && m.text.includes("ERIK") && m.text.includes("30"));
+  assert.ok(m.text.includes(link) && m.text.includes("Erik Berg") && m.text.includes("30"));
   assert.ok(m.html.includes("abc&lt;def") && !m.html.includes("abc<def"));
-  const c = mail.confirmMail(sv, "a@example.se", "erik", "https://lovtac.se/login/bekrafta/x");
+  const c = mail.confirmMail(sv, "a@example.se", "Erik Berg", "https://lovtac.se/login/bekrafta/x");
   assert.ok(c.text.includes("/login/bekrafta/x") && c.text.includes("24") && c.subject === sv.mail.confirmSubject);
-  const n = mail.noticeMail(sv, "a@example.se", "erik");
-  assert.ok(n.text.includes("ERIK") && !n.text.includes("http"));
+  const n = mail.noticeMail(sv, "a@example.se", "Erik Berg");
+  assert.ok(n.text.includes("Erik Berg") && !n.text.includes("http"));
 
   const logged: string[] = [];
   const err = console.error, info = console.info;

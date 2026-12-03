@@ -1,4 +1,5 @@
 import type { Dict } from "./i18n/sv";
+import { nameLetters } from "./coachNames";
 
 /* Rules for new passwords (sign-up, new account, change and reset). Existing
    passwords keep working; this only runs when a password is set. */
@@ -20,13 +21,17 @@ const COMMON = new Set([
   "innebandy", "fotboll1", "fotboll123", "göteborg", "goteborg", "goteborg1", "stockholm", "kalleanka",
 ]);
 
-/** What is wrong with `pass` as a new password for `name` (in the language of `t`), or null. */
-export function passwordProblem(pass: string, name: string, t: Pick<Dict, "errors">): string | null {
+/** What is wrong with `pass` as a new password for the account called `names` (its internal
+    name and its display name; in the language of `t`), or null. A password that is a name
+    once or twice, with only digits, spaces or signs around it ("Anna Berg1", "daniel123"),
+    is refused: its letters are compared with the name's (nameLetters). */
+export function passwordProblem(pass: string, names: string | string[], t: Pick<Dict, "errors">): string | null {
   if (pass.length < MIN_PASSWORD) return t.errors.passwordShort(MIN_PASSWORD);
   if (pass.length > MAX_PASSWORD) return t.errors.passwordLong(MAX_PASSWORD);
   const low = pass.toLowerCase();
-  const n = name.toLowerCase();
-  if (COMMON.has(low) || /^(.)\1+$/.test(low) || (n && (low === n || new RegExp(`^${n}\\d*$`).test(low))) || (n && low === n + n)) {
+  const letters = nameLetters(pass);
+  const own = (Array.isArray(names) ? names : [names]).map(nameLetters).filter(Boolean);
+  if (COMMON.has(low) || /^(.)\1+$/.test(low) || own.some(n => letters === n || letters === n + n)) {
     return t.errors.passwordCommon;
   }
   return null;

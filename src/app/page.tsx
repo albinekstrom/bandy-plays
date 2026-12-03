@@ -15,6 +15,7 @@ import { shortWhen } from "@/lib/when";
 import NewPlayButton from "@/components/NewPlayButton";
 import PlayList from "@/components/PlayList";
 import AppHeader from "@/components/AppHeader";
+import { shownAs } from "@/lib/clubLogin";
 import FormationRink from "@/components/FormationRink";
 import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
@@ -63,7 +64,7 @@ export default async function Home() {
   const now = new Date();
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} current="plays" actions={admin && <>
+      <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" actions={admin && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
         <NewPlayButton />
       </>} />

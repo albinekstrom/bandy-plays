@@ -18,6 +18,8 @@ import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
 import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
 import { removalProblem } from "@/lib/accounts";
+import { shownAs } from "@/lib/clubLogin";
+import { MAX_DISPLAY, displayKey, normalDisplay } from "@/lib/coachNames";
 import type { Dict } from "@/lib/i18n/sv";
 
 export type Result = { ok: boolean; msg: string } | null;
@@ -25,9 +27,9 @@ export type Result = { ok: boolean; msg: string } | null;
 const notLoggedIn = (t: Dict) => ({ ok: false, msg: t.errors.notLoggedIn });
 
 /** The new password from the form (pass + pass2), or what is wrong with it. */
-function newPassword(form: FormData, name: string, t: Dict): { pass: string } | { msg: string } {
+function newPassword(form: FormData, names: string[], t: Dict): { pass: string } | { msg: string } {
   const pass = String(form.get("pass") ?? ""), pass2 = String(form.get("pass2") ?? "");
-  const bad = passwordProblem(pass, name, t);
+  const bad = passwordProblem(pass, names, t);
   if (bad) return { msg: bad };
   if (pass !== pass2) return { msg: t.errors.passwordsDiffer };
   return { pass };
@@ -58,7 +60,7 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   if (!me) return notLoggedIn(t);
   const cur = await currentPassword(me, String(form.get("old") ?? ""), t);
   if ("msg" in cur) return { ok: false, msg: cur.msg };
-  const pw = newPassword(form, me, t);
+  const pw = newPassword(form, [me, await shownAs(await usersReady(), me)], t);
   if ("msg" in pw) return { ok: false, msg: pw.msg };
   // only over the version whose password was just checked: a reset or "log out everywhere"
   // in between wins. Ends every other session; this browser gets the version written here.
@@ -105,6 +107,7 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   // another team's account is one that isn't there
   const inTeam = !!me && (name === me.name || (await u.members(me.team)).some(x => x.name === name));
   const a = me && me.role !== "team" && inTeam ? await u.account(name) : null;
+  const shown = a ? await shownAs(u, name) : name; // for the answer, read before the account goes
   const problem = removalProblem(me, a && { name, role: a.role });
   if (problem) return { ok: false, msg: problem === "notLoggedIn" ? t.errors.notLoggedIn : problem === "missing" ? t.errors.noSuchAccount : t.errors.onlyAdmin };
   const r = await u.remove(name, { version: a!.version, role: a!.role });
@@ -118,7 +121,23 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
     redirect("/login");
   }
   revalidatePath("/konton");
-  return { ok: true, msg: t.accounts.removed(name.toUpperCase()) };
+  return { ok: true, msg: t.accounts.removed(shown) };
+}
+
+/* My display name (coachNames.ts): unique among the coaches of my team's club, as at the
+   invite. Never on the team account. Sessions stay: it is no secret. */
+export async function setDisplayName(_prev: Result, form: FormData): Promise<Result> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me || me.role === "team") return notLoggedIn(t);
+  const display = normalDisplay(String(form.get("name") ?? ""));
+  if (!display) return { ok: false, msg: t.errors.displayRule(MAX_DISPLAY) };
+  const u = await usersReady();
+  const club = (await u.team(me.team))?.clubId ?? null;
+  const r = await u.setDisplayName(me.name, club, display, displayKey(display));
+  if (r !== "ok") return { ok: false, msg: r === "taken" ? t.errors.displayTaken : t.errors.noSuchAccount };
+  revalidatePath("/", "layout");
+  return { ok: true, msg: t.accounts.displaySaved };
 }
 
 /* Admin: his team's name, shown on the home page and the team link. */
@@ -263,7 +282,7 @@ export async function startTwoFactor(): Promise<TwoFactorResult> {
   const key = newTotpSecret();
   if (!(await (await usersReady()).setupTwoFactor(me.name, sealSecret(key, me.name)))) return { ok: false, msg: t.errors.accountChanged };
   const secret = base32Encode(key);
-  const qr = await QRCode.toString(otpauthUri(secret, me.name.toUpperCase(), t.app.name), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
+  const qr = await QRCode.toString(otpauthUri(secret, await shownAs(await usersReady(), me.name), t.app.name), { type: "svg", margin: 1, errorCorrectionLevel: "M" });
   return { ok: true, msg: "", qr, key: secret.match(/.{1,4}/g)!.join(" ") };
 }
 
