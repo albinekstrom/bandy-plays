@@ -563,6 +563,7 @@ export const en: Dict = {
       outdoor: { label: "Outdoor", name: "Outdoor rink" },
       arena: { label: "Arena", name: "Arena" },
     },
+    board: { home: "HOME", away: "AWAY", half: (n: number) => `HALF ${n}` },
     dialog: (name: string) => `3D view from ${name}`,
     kicker: (k: number, n: number) => `Step ${k}/${n}`,
     sees: "Seeing as",
