@@ -474,13 +474,16 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const laneCount = (s: Lane) => laneList.filter(l => l.status === s).length;
 
   // the moment on screen: a still step, or how far playback has come into the move from it
-  const plans = useMemo(() => timeline(steps, data.pieces), [steps, data.pieces]);
+  // (only planned when an overlay needs it, so drags and typing don't pay for it)
+  const plans = useMemo(() => (space || suggest ? timeline(steps, data.pieces) : []), [space, suggest, steps, data.pieces]);
   const baseK = anim ? anim.from : kk;
   const baseT = anim ? anim.u * anim.plan.T : 0;
 
   // the space map's moment: now, or 1–3 s ahead along the planned motion. During playback it
-  // moves on in tenths of a second (it is an image; ten a second is smooth enough and cheap)
-  const aheadT = Math.round((baseT + ahead) * 10) / 10;
+  // moves on in tenths of a second (it is an image; ten a second is smooth enough and cheap).
+  // Never ahead during a quiz: it would show the runs the quiz hides.
+  const lookAhead = quiz ? 0 : ahead;
+  const aheadT = Math.round((baseT + lookAhead) * 10) / 10;
   const aheadPos = useMemo(() => {
     if (!space) return null;
     return aheadT === 0 ? step.pos : frameAhead(plans, steps, baseK, aheadT, 0).pos;
@@ -512,8 +515,10 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   // the two best passes for whoever has the ball at this moment (not while the quiz asks: it
   // would give the answer away); cheap enough (~0.2 ms) to follow playback frame by frame
+  // an opponent's passes only while the opponents are shown (else they'd point at hidden players)
   const holderNow = anim ? holderAhead(plans, steps, anim.from, baseT) : step.ball.holder;
-  const suggestions = suggest && !quizAsking && holderNow
+  const holderShown = !!holderNow && (showThem || pieceById[holderNow]?.side === "us");
+  const suggestions = suggest && !quizAsking && holderNow && holderShown
     ? suggestPasses({
       pieces: data.pieces, holder: holderNow, ball: frame.ball, now: frame.pos,
       at: s => frameAhead(plans, steps, baseK, baseT, s).pos, sport,
@@ -933,10 +938,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     ? t.board.hintPlay
     : t.editor.tools[tool].hint;
   if (mode === "edit" && line && kk < own) hint = t.editor.hintShared;
-  if (mode === "play" && space && !anim) {
-    const h = t.editor.spaceHint(ourShare, ahead);
-    hint = <>{h.pre}<b className="lg-us">{h.blue}</b>{h.post}</>;
-  }
+  const spaceText = space && !anim && (() => {
+    const h = t.editor.spaceHint(ourShare, lookAhead);
+    return <>{h.pre}<b className="lg-us">{h.blue}</b>{h.post}</>;
+  })();
+  if (mode === "play" && spaceText) hint = spaceText;
   if (mode === "play" && lanes && !anim) {
     const h = t.editor.lanesHint(laneCount("open"), laneCount("risky"), laneCount("closed"));
     hint = step.ball.holder
@@ -945,7 +951,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   }
 
   // the suggestions and why, in words (a hover title never shows on touch)
-  const suggestLine = suggest && !quizAsking && (
+  const suggestLine = suggest && !quizAsking && (holderShown || !step.ball.holder) && (
     <p className="hint cap-hint sug-hint">
       <span><b>{t.editor.suggestLabel}</b> {!step.ball.holder ? t.editor.noBall : suggestText.length ? suggestText.join(" · ") : t.editor.suggestNone}</span>
     </p>
@@ -1233,7 +1239,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               <image href={spaceImg.href} x={0} y={0} width={spaceImg.w} height={spaceImg.h} preserveAspectRatio="none" className="space-map" clipPath="url(#rink-clip)" />
             )}
             {/* looking ahead: faint marks where everyone will be, so the map can be read */}
-            {spaceImg && ahead > 0 && aheadPos && (
+            {spaceImg && lookAhead > 0 && aheadPos && (
               <g className="ahead">
                 {visible.map(pc => aheadPos[pc.id] && (
                   <circle key={pc.id} className={"ahead-" + pc.side} cx={aheadPos[pc.id].x} cy={aheadPos[pc.id].y} r={0.8} />
@@ -1341,6 +1347,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           {line && kk < own
             ? <p className="hint cap-hint"><Icon name="info" size={18} /><span>{hint}</span></p>
             : <p className="hint cap-hint tool-hint"><Icon name={tool} /><span><b>{t.editor.tools[tool].label}.</b> {hint}</span></p>}
+          {spaceText && <p className="hint cap-hint"><span>{spaceText}</span></p>}
           {!anim && suggestLine}
           <div className="cap-fields">
             <label className="cap-field cap-step">
