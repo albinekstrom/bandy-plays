@@ -8,6 +8,7 @@ import { startOf } from "@/lib/lineup";
 import { readLineup } from "@/lib/lineupStore";
 import { dataOf } from "@/lib/schema";
 import { getT } from "@/lib/i18n/server";
+import { readOnlyTeam, readOnlyResponse } from "@/lib/access";
 
 /* The plays of the user's team (on the team login: those shared with it). */
 export async function GET() {
@@ -23,6 +24,7 @@ export async function POST(req: Request) {
   if (foreign) return foreign;
   const me = await currentAdmin();
   if (!me) return NextResponse.json({ error: "forbidden" }, { status: 403 });
+  if (await readOnlyTeam(me.team)) return readOnlyResponse(); // no valid access: nothing new
   const plays = store(me.team);
   const t = await getT(); // names given at creation are stored text, in the creator's language
   const body = await req.json().catch(() => null);

@@ -18,6 +18,8 @@ import AppHeader from "@/components/AppHeader";
 import FormationRink from "@/components/FormationRink";
 import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
+import AccessNotice from "@/components/AccessNotice";
+import { teamAccess } from "@/lib/access";
 
 /* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
    the team's playbook. Only the visitor's page is indexed. */
@@ -54,6 +56,9 @@ export default async function Home() {
   const plays = await visible(me, await store(me.team).list()); // his team's; the team login: only what is shared
   const admin = me.role === "admin";
   const team = me.role === "team";
+  // a team without valid access: its trainers watch like the team does (the API refuses changes too)
+  const access = admin ? await teamAccess(me.team) : null;
+  const canChange = admin && !!access?.write;
   const u = await usersReady();
   const teamName = (await u.teamName(me.team)) ?? t.app.club;
   const url = admin ? await teamUrl(me.team) : null;
@@ -63,12 +68,13 @@ export default async function Home() {
   const now = new Date();
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} current="plays" actions={admin && <>
+      <AppHeader t={t} team={teamName} me={me} current="plays" actions={canChange && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
         <NewPlayButton />
       </>} />
+      <AccessNotice t={t} access={access} tag={tag} />
       {plays.length === 0 ? (
-        admin ? (
+        canChange ? (
           <section className="first-play" aria-labelledby="first-play">
             <FormationRink />
             <h2 id="first-play">{t.home.firstPlay}</h2>
@@ -78,7 +84,7 @@ export default async function Home() {
           </section>
         ) : <EmptyState title={team ? t.home.noPlaysTeam : t.home.noPlays} />
       ) : (
-        <PlayList canEdit={admin} plays={plays.map(p => ({
+        <PlayList canEdit={canChange} plays={plays.map(p => ({
           ...p,
           shared: admin && shared.includes(p.id),
           comments: counts[p.id] ?? 0,

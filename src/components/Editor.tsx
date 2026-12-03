@@ -50,7 +50,7 @@ type Drag =
   | { kind: "bend"; arrow: string; piece: string; index: number; handles: Pt[] }
   | { kind: "stroke"; arrow: ArrowKind; piece: string | null; pts: Pt[]; lob?: boolean };
 
-type Save = "saved" | "saving" | "dirty" | "error" | "tooBig" | "conflict";
+type Save = "saved" | "saving" | "dirty" | "error" | "tooBig" | "conflict" | "readOnly";
 type PlayOpts = { line?: Line; skipAsk?: number; onDone?: () => void };
 interface Choice { k: number; sub: string; options: { line: Line; name: string; badge: string | null }[]; pick: (l: Line) => void }
 interface Quiz {
@@ -83,11 +83,12 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, teamReadOnly = false, shared = false, role, present = false, remote = false, me, demo }: {
   initial: Play;
   demo?: { save: (play: { name: string } & PlayData) => void }; // the open demo: saves stay in this browser, no API calls
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
+  teamReadOnly?: boolean; // the team has no valid access (access.ts): shown read-only, with a note
   shared?: boolean;  // opened from a share link (no login): no way back to the list
   role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
@@ -225,7 +226,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   useLayoutEffect(() => { demoRef.current = demo; });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conflict = useRef(false);
-  const failed = useRef<false | "error" | "tooBig">(false); // tooBig: the server refused the size (413)
+  // tooBig: the server refused the size (413); readOnly: the team has no valid access (402, access.ts)
+  const failed = useRef<false | "error" | "tooBig" | "readOnly">(false);
   const unsaved = useCallback(() => acked.current !== null && (shown.current !== acked.current || inFlight.current !== null), []);
   const status = useCallback((): Save => (conflict.current ? "conflict" : failed.current ? failed.current
     : inFlight.current ? "saving" : shown.current !== acked.current ? "dirty" : "saved"), []);
@@ -248,7 +250,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             body: JSON.stringify({ ...JSON.parse(sent), rev: overwrite ? undefined : revRef.current }),
           });
           if (res.status === 409) { conflict.current = true; break; }
-          if (!res.ok) { failed.current = res.status === 413 ? "tooBig" : "error"; break; }
+          // nothing is dropped: what the coach drew stays on screen (and unsaved) until he leaves
+          if (!res.ok) { failed.current = res.status === 413 ? "tooBig" : res.status === 402 ? "readOnly" : "error"; break; }
           revRef.current = ((await res.json()) as { revision: number }).revision;
           acked.current = sent;
           conflict.current = overwrite = false;
@@ -1114,6 +1117,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         </div>
       )}
       {save === "tooBig" && <div className="update conflict" role="alert"><span>{t.editor.saveTooBig}</span></div>}
+      {save === "readOnly" && <div className="update conflict" role="alert"><span>{t.editor.saveReadOnly}</span></div>}
       <header className={"top" + (present && strip ? " strip" : "")}>
         {/* phone: the way back is a square at the start of the button row; the title goes under it */}
         {!present && !shared && <Link className="btn ghost icon-only back-sq" href={backHref} onClick={leave} aria-label={backText}><Icon name="left" /></Link>}
@@ -1192,6 +1196,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       {unknownSport && (
         <p className="sport-unknown" role="note">{t.editor.unknownSport}</p>
       )}
+      {teamReadOnly && !unknownSport && <p className="sport-unknown" role="note">{t.editor.readOnlyNote}</p>}
 
       <figure className="rink">
         {mode === "edit" && <span className="edit-flag" aria-hidden="true">{t.editor.editFlag}</span>}

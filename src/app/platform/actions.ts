@@ -1,16 +1,24 @@
 "use server";
 /* /platform's server actions. Each checks the platform session itself (currentOperator()):
-   an action can be called from anywhere, and the page's check doesn't protect it. */
+   an action can be called from anywhere, and the page's check doesn't protect it. Every
+   change is written to the audit log (platform_log). */
 import { revalidatePath } from "next/cache";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { leads } from "@/lib/leads";
-import { usersReady } from "@/lib/users";
+import { usersReady, MAX_TEAM_NAME, OPERATOR } from "@/lib/users";
 import { clientKey } from "@/lib/ratelimit";
-import { logSafely } from "@/lib/platformlog";
+import { logSafely, type LogEvent } from "@/lib/platformlog";
 import {
   PLATFORM_COOKIE, PLATFORM_COOKIE_OPTIONS, PLATFORM_PATH, currentOperator, makePlatformToken, operatorConfig, signIn, signInLogEntry,
 } from "@/lib/platform";
+import { plans, MAX_NOTE } from "@/lib/plans";
+import { accountFlags } from "@/lib/accountflags";
+import { nextPlan, teamPlan, todayIn, addDays, TRIAL_DAYS } from "@/lib/access";
+import { invites } from "@/lib/invites";
+import { siteUrl } from "@/lib/siteUrl";
+import { clubList } from "@/lib/platformdata";
+import { SPORTS } from "@/lib/sports";
 import { getT } from "@/lib/i18n/server";
 
 /** Every failed sign-in takes at least this long, whatever failed (rate limit included). */
@@ -45,12 +53,109 @@ export async function platformSignOut() {
   redirect(PLATFORM_PATH);
 }
 
+/** An operator action, logged under his name. */
+async function log(op: { name: string }, event: LogEvent, detail: Record<string, unknown>) {
+  await logSafely({ event, name: op.name, ipHash: await clientKey(), detail });
+}
+
 export async function markHandled(form: FormData) {
   const op = await currentOperator();
   if (!op) return;
   const id = String(form.get("id") ?? "");
   if (!id || id.length > 64) return;
   await leads().markHandled(id);
-  await logSafely({ event: "lead-handled", name: op.name, ipHash: await clientKey(), detail: { id } });
+  await log(op, "lead-handled", { id });
   revalidatePath(PLATFORM_PATH);
+}
+
+/* ---------- teams ---------- */
+
+const text = (form: FormData, key: string) => String(form.get(key) ?? "").replace(/\s+/g, " ").trim();
+const okName = (s: string) => !!s && s.length <= MAX_TEAM_NAME && !/[\u0000-\u001f\u007f]/.test(s);
+const teamPage = (id: string) => `${PLATFORM_PATH}/lag/${encodeURIComponent(id)}`;
+
+/* A club (an existing one, or a new one) and a team in it, on a trial of TRIAL_DAYS. Then
+   to the team's page, where the first coach is invited. */
+export async function createTeam(_prev: string | null, form: FormData): Promise<string | null> {
+  const op = await currentOperator();
+  if (!op) return null;
+  const t = await getT();
+  const name = text(form, "team"), clubPick = String(form.get("club") ?? ""), newClub = text(form, "clubName");
+  const sport = String(form.get("sport") ?? "bandy");
+  if (!okName(name)) return t.platform.needTeamName;
+  if (!SPORTS[sport]) return t.platform.needTeamName;
+  const u = await usersReady();
+  let clubId: string;
+  if (clubPick && clubPick !== "new") {
+    if (!(await clubList()).some(c => c.id === clubPick)) return t.platform.needClub;
+    clubId = clubPick;
+  } else {
+    if (!okName(newClub)) return t.platform.needClub;
+    clubId = await u.createClub(newClub, "SE");
+  }
+  const team = await u.createTeam({ name, clubId, sport });
+  const plan = { status: "trial" as const, ends: addDays(todayIn(), TRIAL_DAYS) };
+  await plans().set(team.id, plan, op.name, "created");
+  await log(op, "team-created", { team: team.id, name, club: clubId, ...plan });
+  redirect(teamPage(team.id));
+}
+
+/* Set a team's status (the form's "do": extend, trial-date, paid, due, cancel, end, free). */
+export async function changeStatus(form: FormData) {
+  const op = await currentOperator();
+  if (!op) return;
+  const id = String(form.get("team") ?? "");
+  if (!id || !(await (await usersReady()).team(id))) return;
+  const action = String(form.get("do") ?? "");
+  const plan = nextPlan(action, await teamPlan(id), { days: Number(form.get("days")) || undefined, date: String(form.get("date") ?? "").trim() || null }, todayIn());
+  if (!plan) return;
+  await plans().set(id, plan, op.name, action);
+  await log(op, "team-status", { team: id, do: action, ...plan });
+  revalidatePath(teamPage(id));
+}
+
+export async function addNote(form: FormData) {
+  const op = await currentOperator();
+  if (!op) return;
+  const id = String(form.get("team") ?? "");
+  const body = String(form.get("body") ?? "").trim().slice(0, MAX_NOTE);
+  if (!id || !body || !(await (await usersReady()).team(id))) return;
+  await plans().addNote(id, op.name, body);
+  await log(op, "team-note", { team: id });
+  revalidatePath(teamPage(id));
+}
+
+export type InviteResult = { url: string } | null;
+
+/* A one-time link that makes a coach account in the team (the coaches' invite, invites.ts).
+   Shown once. */
+export async function createTeamInvite(_prev: InviteResult, form: FormData): Promise<InviteResult> {
+  const op = await currentOperator();
+  if (!op) return null;
+  const id = String(form.get("team") ?? "");
+  if (!id || !(await (await usersReady()).team(id))) return null;
+  // the coaches see who invited: Lovtac, not the operator's account name
+  const inv = await invites().create("lovtac", id);
+  await log(op, "team-invite", { team: id, invite: inv.id });
+  revalidatePath(teamPage(id));
+  return { url: await siteUrl(`/inbjudan/${inv.token}`) };
+}
+
+/* ---------- accounts ---------- */
+
+/* Log out everywhere, lock or unlock an account ("do"). Never the operator. */
+export async function accountAction(form: FormData) {
+  const op = await currentOperator();
+  if (!op) return;
+  const name = String(form.get("name") ?? "");
+  const what = String(form.get("do") ?? "");
+  const u = await usersReady();
+  const a = await u.account(name);
+  if (!a || a.role === OPERATOR || name === op.name) return;
+  let done = false;
+  if (what === "logout") done = (await u.bump(name)) !== null;
+  else if (what === "lock") done = await accountFlags().lock(name);
+  else if (what === "unlock") done = await accountFlags().unlock(name);
+  if (done) await log(op, what === "logout" ? "account-logout-all" : what === "lock" ? "account-lock" : "account-unlock", { account: name });
+  revalidatePath(`${PLATFORM_PATH}/konton`);
 }

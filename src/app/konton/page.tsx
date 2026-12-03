@@ -8,6 +8,8 @@ import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
 import AppHeader from "@/components/AppHeader";
+import AccessNotice from "@/components/AccessNotice";
+import { teamAccess } from "@/lib/access";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
 import { ChangePasswordForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
@@ -36,10 +38,13 @@ export default async function Settings() {
   const tf = team ? null : await u.twoFactor(me.name);
   const email = team ? null : await u.email(me.name);
   const waiting = team ? null : await confirmations().pending(me.name);
-  const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
+  const access = admin ? await teamAccess(me.team) : null; // no valid access: no new invites (the action refuses too)
+  const tag = intlTag(await locale());
+  const day = new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
       <AppHeader t={t} team={teamName} me={me} current="settings" />
+      <AccessNotice t={t} access={access} tag={tag} />
       {admin && (
         <section className="acc-group" aria-labelledby="g-team">
           <h2 id="g-team" className="acc-group-h">{t.accounts.groupTeam}</h2>
@@ -59,7 +64,7 @@ export default async function Settings() {
           <section className="acc">
             <h3 className="acc-h3">{t.invite.heading}</h3>
             <p className="acc-note">{t.invite.note}</p>
-            <InviteForm />
+            {access?.write ? <InviteForm /> : <p className="acc-note">{t.access.readOnlyAction}</p>}
             {pending.length > 0 && (
               <ul className="acc-rows">
                 {pending.map(i => (

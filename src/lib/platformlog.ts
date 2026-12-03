@@ -10,14 +10,24 @@ import { neon } from "@neondatabase/serverless";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
 
-export type LogEvent = "sign-in" | "sign-out" | "lead-handled";
+export const LOG_EVENTS = [
+  "sign-in", "sign-out", "lead-handled",
+  // operator actions on teams and accounts (detail: { team } or { account }, and what changed)
+  "team-created", "team-status", "team-note", "team-invite", "account-logout-all", "account-lock", "account-unlock",
+] as const;
+export type LogEvent = (typeof LOG_EVENTS)[number];
 export type LogInput = { event: LogEvent; name: string | null; ipHash: string | null; detail?: Record<string, unknown> | null };
+/** event: exactly; name: the entry's name or the account it is about (detail.account);
+    from/to: ISO times, from inclusive, to exclusive. Empty = any. */
+export type LogFilter = { event?: string | null; name?: string | null; from?: string | null; to?: string | null };
 export type LogEntry = { id: string; at: string; event: string; name: string | null; ipHash: string | null; detail: Record<string, unknown> | null };
 
 export interface PlatformLog {
   add(e: LogInput): Promise<void>;
   /** The newest `n`, newest first. */
   recent(n: number): Promise<LogEntry[]>;
+  /** Newest first, `limit` from `offset`, of the entries that match. */
+  query(f: LogFilter, limit: number, offset?: number): Promise<LogEntry[]>;
 }
 
 const FILE = join(process.cwd(), ".data", "platform_log.json");
@@ -33,9 +43,18 @@ const fileStore: PlatformLog = {
     });
   },
   async recent(n) { return (await readAll()).slice(-n).reverse(); },
+  async query(f, limit, offset = 0) {
+    return (await readAll()).filter(e =>
+      (!f.event || e.event === f.event)
+      && (!f.name || e.name === f.name || e.detail?.account === f.name)
+      && (!f.from || e.at >= new Date(f.from).toISOString())
+      && (!f.to || e.at < new Date(f.to).toISOString()),
+    ).reverse().slice(offset, offset + limit);
+  },
 };
 
 type Row = { id: string; at: string | Date; event: string; name: string | null; ip_hash: string | null; detail: Record<string, unknown> | null };
+const toEntry = (r: Row): LogEntry => ({ id: r.id, at: new Date(r.at).toISOString(), event: r.event, name: r.name, ipHash: r.ip_hash, detail: r.detail });
 
 function neonStore(url: string): PlatformLog {
   const sql = neon(url);
@@ -58,7 +77,18 @@ function neonStore(url: string): PlatformLog {
     async recent(n) {
       await init();
       const rows = (await sql`SELECT id::text AS id, at, event, name, ip_hash, detail FROM platform_log ORDER BY id DESC LIMIT ${n}`) as Row[];
-      return rows.map(r => ({ id: r.id, at: new Date(r.at).toISOString(), event: r.event, name: r.name, ipHash: r.ip_hash, detail: r.detail }));
+      return rows.map(toEntry);
+    },
+    async query(f, limit, offset = 0) {
+      await init();
+      const ev = f.event || null, name = f.name || null, from = f.from || null, to = f.to || null;
+      const rows = (await sql`SELECT id::text AS id, at, event, name, ip_hash, detail FROM platform_log
+        WHERE (${ev}::text IS NULL OR event = ${ev}::text)
+          AND (${name}::text IS NULL OR name = ${name}::text OR detail->>'account' = ${name}::text)
+          AND (${from}::timestamptz IS NULL OR at >= ${from}::timestamptz)
+          AND (${to}::timestamptz IS NULL OR at < ${to}::timestamptz)
+        ORDER BY id DESC LIMIT ${limit} OFFSET ${offset}`) as Row[];
+      return rows.map(toEntry);
     },
   };
 }

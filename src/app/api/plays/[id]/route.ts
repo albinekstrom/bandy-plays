@@ -6,6 +6,7 @@ import { comments } from "@/lib/comments";
 import { dataOf, parsePlayData, upgrade } from "@/lib/schema";
 import { getT } from "@/lib/i18n/server";
 import { readCapped, jsonObject, MAX_PLAY_BYTES } from "@/lib/body";
+import { readOnlyTeam, readOnlyResponse } from "@/lib/access";
 
 const unauthorized = () => NextResponse.json({ error: "unauthorized" }, { status: 401 });
 const forbidden = () => NextResponse.json({ error: "forbidden" }, { status: 403 });
@@ -27,6 +28,8 @@ export async function PUT(req: Request, ctx: RouteContext<"/api/plays/[id]">) {
   if (foreign) return foreign;
   const me = await currentAdmin();
   if (!me) return forbidden();
+  // no valid access: refused before anything is read; the editor keeps the coach's changes and says why
+  if (await readOnlyTeam(me.team)) return readOnlyResponse();
   // the size first: unknown fields are kept, so without a cap any amount would be stored
   const text = await readCapped(req, MAX_PLAY_BYTES);
   if (text === null) return NextResponse.json({ error: "too large", max: MAX_PLAY_BYTES }, { status: 413 });
@@ -63,6 +66,7 @@ export async function DELETE(req: Request, ctx: RouteContext<"/api/plays/[id]">)
   if (foreign) return foreign;
   const me = await currentAdmin();
   if (!me) return forbidden();
+  if (await readOnlyTeam(me.team)) return readOnlyResponse(); // never delete without valid access
   const { id } = await ctx.params;
   // the comments go only with a play this team really had
   if (await store(me.team).remove(id)) await comments().removeForPlay(id);

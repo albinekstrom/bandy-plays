@@ -18,6 +18,7 @@ import { base32Encode, otpauthUri, verifyTotp } from "@/lib/totp";
 import { backupHash, checkSecondFactor, newBackupCodes, newTotpSecret, openSecret, sealSecret } from "@/lib/mfa";
 import { getT } from "@/lib/i18n/server";
 import { removalProblem } from "@/lib/accounts";
+import { readOnlyTeam } from "@/lib/access";
 import type { Dict } from "@/lib/i18n/sv";
 
 export type Result = { ok: boolean; msg: string } | null;
@@ -199,8 +200,11 @@ async function closeTeamLogin(): Promise<Result> {
   return { ok: true, msg: t.accounts.teamClosed };
 }
 
-/* The team login form: open, renew or close (each checks admin itself). */
+/* The team login form: open, renew or close (each checks admin itself). Not while the team
+   has no valid access (access.ts): the team link stays as it is. */
 export async function teamLogin(_prev: Result, form: FormData): Promise<Result> {
+  const me = await currentAdmin();
+  if (me && (await readOnlyTeam(me.team))) return { ok: false, msg: (await getT()).access.readOnlyAction };
   const what = form.get("do");
   return what === "renew" ? renewTeamLink() : what === "close" ? closeTeamLogin() : openTeamLogin();
 }
@@ -212,6 +216,7 @@ export async function shareWithTeam(_prev: Result, form: FormData): Promise<Resu
   const t = await getT();
   const me = await currentAdmin();
   if (!me) return { ok: false, msg: t.errors.onlyAdmin };
+  if (await readOnlyTeam(me.team)) return { ok: false, msg: t.access.readOnlyAction };
   // only plays of his own team
   const exists = new Set((await store(me.team).list()).map(p => p.id));
   const ids = [...new Set(form.getAll("play").map(String))].filter(id => exists.has(id));
@@ -235,6 +240,7 @@ export async function createInvite(): Promise<InviteResult> {
   const t = await getT();
   const me = await currentUser();
   if (me?.role !== "admin") return { ok: false, msg: t.errors.onlyAdmin };
+  if (await readOnlyTeam(me.team)) return { ok: false, msg: t.access.readOnlyAction };
   const inv = await invites().create(me.name, me.team); // into his own team
   const url = await siteUrl(`/inbjudan/${inv.token}`);
   const qr = await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" });

@@ -712,6 +712,9 @@ details.adv[open] summary{margin-bottom:6px}
   .editor .top .bar{flex:1 1 100%;justify-content:flex-start;flex-wrap:wrap}
 }
 .notice{margin:0;padding:6px 10px;border-left:4px solid var(--rosa);background:var(--frost);color:var(--natt)}
+.access-notice{font-size:var(--fs-sm)}
+.access-notice.off{border-left-color:var(--rod)}
+.access-notice a{color:var(--morkrosa);font-weight:600}
 .sport-unknown{margin:0 0 10px;padding:8px 12px;border:2px solid var(--gul);background:var(--gul-bg);font-size:var(--fs-sm)}
 
 /* ========== board redesign (#31): play and edit mode, Visning, presentation, remote ==========
@@ -1007,6 +1010,32 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .lead-date{margin-left:auto;font-size:var(--fs-sm);color:var(--skiffer)}
 .lead-msg{margin:0;white-space:pre-wrap}
 .lead form .btn{align-self:flex-start}
+/* /platform's pages: plain tables (.plog), a filter row, the team page's facts and actions */
+.admin.wide{max-width:1100px}
+.admin h2{margin:0}
+.pf-sec{display:flex;flex-direction:column;gap:10px}
+.pf-narrow{max-width:420px}
+.plog th.num,.plog td.num{text-align:right;font-variant-numeric:tabular-nums}
+.plog a{color:var(--morkrosa);font-weight:600}
+.plog form{margin:0}
+.pf-off{color:var(--rod);font-weight:600}
+.pf-name{font:700 var(--fs-label) var(--head);letter-spacing:.04em}
+.pf-filter{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px}
+.pf-filter label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.pf-filter .field{min-width:0}
+.pf-facts{margin:0;display:flex;flex-wrap:wrap;gap:8px 32px}
+.pf-facts dt{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
+.pf-facts dd{margin:0;font-weight:600}
+.pf-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff}
+.pf-act-h{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
+.pf-act .btn{white-space:nowrap;padding:0 10px}
+.pf-row-acts{display:flex;gap:8px}
+.pf-notes{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:8px}
+.pf-notes li{border-left:4px solid var(--isgra);padding:2px 0 2px 10px}
+.pf-notes p{margin:2px 0 0;white-space:pre-wrap;overflow-wrap:anywhere}
+.pf-pages{display:flex;align-items:center;justify-content:space-between;gap:12px}
+@media (max-width:600px){.pf-filter > label{flex:1 1 140px}.pf-actions{grid-template-columns:1fr}}
 
 /* ---------- the open demo (/demo): banner, locked trial features ---------- */
 .phone-only{display:none}
