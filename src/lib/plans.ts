@@ -36,6 +36,8 @@ export interface PlanStore {
 }
 
 const SYSTEM = "system";
+// serialises init() across concurrent cold starts (users.ts has 7_331_001 and 7_331_002)
+const INIT_LOCK = 7_331_004;
 const FIRST: Plan = { status: "free", ends: null };
 
 /* ---------- file store (dev) ---------- */
@@ -102,17 +104,20 @@ const toRow = (r: Row): PlanRow => ({ status: r.status, ends: r.ends_on, changed
 function neonStore(url: string): PlanStore {
   const sql = neon(url);
   let ready: Promise<unknown> | null = null;
-  // new tables only; the one write is the first team's row (and its history), once
-  const init = () => (ready ??= (async () => {
-    await sql`
+  // new tables only; the one write is the first team's row (and its history), once. One
+  // transaction behind a lock, so concurrent cold starts run it one after another (two parallel
+  // CREATE ... IF NOT EXISTS can still collide on the catalog's unique index)
+  const init = () => (ready ??= sql.transaction([
+    sql`SELECT pg_advisory_xact_lock(${INIT_LOCK})`,
+    sql`
       CREATE TABLE IF NOT EXISTS team_status (
         team_id text PRIMARY KEY,
         status text NOT NULL,
         ends_on date,
         changed_at timestamptz NOT NULL DEFAULT now(),
         changed_by text
-      )`;
-    await sql`
+      )`,
+    sql`
       CREATE TABLE IF NOT EXISTS team_status_history (
         id bigserial PRIMARY KEY,
         team_id text NOT NULL,
@@ -121,27 +126,27 @@ function neonStore(url: string): PlanStore {
         ends_on date,
         changed_by text,
         reason text
-      )`;
-    await sql`CREATE INDEX IF NOT EXISTS team_status_history_team ON team_status_history (team_id, id)`;
-    await sql`
+      )`,
+    sql`CREATE INDEX IF NOT EXISTS team_status_history_team ON team_status_history (team_id, id)`,
+    sql`
       CREATE TABLE IF NOT EXISTS team_notes (
         id bigserial PRIMARY KEY,
         team_id text NOT NULL,
         at timestamptz NOT NULL DEFAULT now(),
         changed_by text NOT NULL,
         body text NOT NULL
-      )`;
-    await sql`CREATE INDEX IF NOT EXISTS team_notes_team ON team_notes (team_id, id)`;
+      )`,
+    sql`CREATE INDEX IF NOT EXISTS team_notes_team ON team_notes (team_id, id)`,
     // one statement: the history row only for a status this insert made (a second run, or a
     // team that already has a status, writes nothing)
-    await sql`
+    sql`
       WITH made AS (
         INSERT INTO team_status (team_id, status, ends_on, changed_by) VALUES (${FIRST_TEAM}, ${FIRST.status}, NULL, ${SYSTEM})
         ON CONFLICT (team_id) DO NOTHING RETURNING team_id, status, ends_on
       )
       INSERT INTO team_status_history (team_id, status, ends_on, changed_by, reason)
-      SELECT team_id, status, ends_on, ${SYSTEM}, 'first-team' FROM made`;
-  })().catch(e => { ready = null; throw e; }));
+      SELECT team_id, status, ends_on, ${SYSTEM}, 'first-team' FROM made`,
+  ]).catch(e => { ready = null; throw e; }));
   return {
     async get(team) {
       await init();

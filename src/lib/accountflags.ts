@@ -57,14 +57,21 @@ const fileStore: AccountFlags = {
   },
 };
 
+// serialises init() across concurrent cold starts (users.ts: 7_331_001/2, plans.ts: 7_331_004)
+const INIT_LOCK = 7_331_005;
+
 function neonStore(url: string): AccountFlags {
   const sql = neon(url);
   let ready: Promise<unknown> | null = null;
-  // two new nullable columns on users (after users.ts has made the table)
+  // two new nullable columns on users (after users.ts has made the table), in one transaction
+  // behind a lock so concurrent cold starts don't collide in the catalog
   const init = () => (ready ??= (async () => {
     await usersReady();
-    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz`;
-    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at timestamptz`;
+    await sql.transaction([
+      sql`SELECT pg_advisory_xact_lock(${INIT_LOCK})`,
+      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS last_login_at timestamptz`,
+      sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS locked_at timestamptz`,
+    ]);
   })().catch(e => { ready = null; throw e; }));
   const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
   return {

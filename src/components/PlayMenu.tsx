@@ -4,6 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/lib/i18n/client";
 import Icon from "./Icon";
 
+// a 402 from the API: the team has no valid access (access.ts)
+const READ_ONLY = "readOnly";
+
 /* The ⋯ menu on a play in the list, its only action button: open it, its tags, duplicate it,
    or delete it (two taps, no confirm() dialog). The open demo passes href and onRemove: its
    plays live in the browser, and it has no tags or duplicate. */
@@ -47,9 +50,9 @@ export default function PlayMenu({ id, name, href, onTags, onRemove }: {
     setBusy(true); setErr("");
     try {
       const res = await fetch("/api/plays", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ copyOf: id }) });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(res.status === 402 ? READ_ONLY : "");
       router.push(`/spel/${(await res.json()).id}`);
-    } catch { setBusy(false); setErr(t.list.duplicateFailed); }
+    } catch (e) { setBusy(false); setErr((e as Error).message === READ_ONLY ? t.access.readOnlyAction : t.list.duplicateFailed); }
   }
 
   async function remove() {
@@ -58,10 +61,10 @@ export default function PlayMenu({ id, name, href, onTags, onRemove }: {
     setBusy(true); setErr("");
     try {
       const res = await fetch(`/api/plays/${id}`, { method: "DELETE" });
-      if (!res.ok) throw new Error();
+      if (!res.ok) throw new Error(res.status === 402 ? READ_ONLY : "");
       close();
       router.refresh();
-    } catch { setErr(t.list.removeFailed); }
+    } catch (e) { setErr((e as Error).message === READ_ONLY ? t.access.readOnlyAction : t.list.removeFailed); }
     setBusy(false);
   }
 

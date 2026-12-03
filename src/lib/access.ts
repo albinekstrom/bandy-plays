@@ -12,11 +12,14 @@
    A trial or cancellation without a date is read-only (never full access by mistake).
 
    Read-only ("no valid access"): the team opens and plays back its plays, comments, and its
-   people look after their own accounts (password, two-factor, e-mail, sign-out); nothing of
-   the team's changes: no new, changed or removed plays, share links, tags, lineup, invites or
-   team link. Nothing is ever deleted. Every such route and server action asks readOnlyTeam()
-   (a route answers READ_ONLY_STATUS, which the editor shows without dropping the coach's
-   unsaved changes). */
+   people look after their own accounts (password, two-factor, e-mail, sign-out, removing
+   their own account); an invite already sent can still be accepted. Taking access away also
+   stays allowed: removing a play's share link, a new team link or closing the team login,
+   withdrawing an invite. Nothing of the team changes otherwise: no new, changed or removed
+   plays, new share links, tags, lineup, new invites, opening the team login, sharing plays
+   with it, the team's name or removing another trainer. Nothing is ever deleted. Every such
+   route and server action asks readOnlyTeam() (a route answers READ_ONLY_STATUS; the editor
+   then turns read-only in place, and what it hadn't saved is given up). */
 import "server-only";
 import { NextResponse } from "next/server";
 import { plans } from "./plans";
@@ -96,25 +99,40 @@ export const STATUS_ACTIONS = ["extend", "trial-date", "paid", "due", "cancel", 
 export type StatusAction = (typeof STATUS_ACTIONS)[number];
 export const EXTEND_DAYS = [7, 14, 30] as const;
 
-/** The plan after `action` on `current` (today: todayIn()), or null for input that doesn't fit.
-    extend: the trial gets `days` more, from its last day if that is still ahead, else from
-    today. due: GRACE_DAYS of full access from today. free: no date = for good. */
-export function nextPlan(action: string, current: Plan, input: { days?: number; date?: string | null }, today: string): Plan | null {
+/** Why a status action was refused: input that doesn't fit, an end date before today, "extend"
+    on a status without an end date, or "due" on a team that is already due. */
+export type StatusProblem = "invalid" | "past" | "noEnd" | "alreadyDue";
+export type NextPlan = { ok: true; plan: Plan } | { ok: false; problem: StatusProblem };
+
+/** The plan after `action` on `current` (today: todayIn()).
+    extend: `days` more of the current status, from its last day if that is still ahead, else
+    from today; a trial or an ended team gets (more) trial, any other status keeps its status
+    and needs an end date (paid/free without one is already open-ended). due: GRACE_DAYS of
+    full access from today, once (again on a due team would restart the grace). An end date
+    set by hand is today or later. free: no date = for good. */
+export function nextPlan(action: string, current: Plan, input: { days?: number; date?: string | null }, today: string): NextPlan {
+  const ok = (plan: Plan): NextPlan => ({ ok: true, plan });
+  const no = (problem: StatusProblem): NextPlan => ({ ok: false, problem });
   const date = input.date || null;
+  // a date the operator typed: a real one, not before today
+  const dated = (status: Status): NextPlan => !isDate(date) ? no("invalid") : date < today ? no("past") : ok({ status, ends: date });
   switch (action) {
     case "extend": {
       const days = input.days ?? 0;
-      if (!(EXTEND_DAYS as readonly number[]).includes(days)) return null;
-      const base = current.status === "trial" && current.ends && current.ends >= today ? current.ends : today;
-      return { status: "trial", ends: addDays(base, days) };
+      if (!(EXTEND_DAYS as readonly number[]).includes(days)) return no("invalid");
+      const ends = current.ends && isDate(current.ends) ? current.ends : null;
+      const base = ends && ends >= today ? ends : today;
+      if (current.status === "trial" || current.status === "ended") return ok({ status: "trial", ends: addDays(base, days) });
+      if (!ends) return no("noEnd");
+      return ok({ status: current.status, ends: addDays(base, days) });
     }
-    case "trial-date": return isDate(date) ? { status: "trial", ends: date } : null;
-    case "paid": return isDate(date) ? { status: "paid", ends: date } : null;
-    case "due": return { status: "due", ends: addDays(today, GRACE_DAYS) };
-    case "cancel": return isDate(date) ? { status: "cancelled", ends: date } : null;
-    case "end": return { status: "ended", ends: null };
-    case "free": return date === null ? { status: "free", ends: null } : isDate(date) ? { status: "free", ends: date } : null;
-    default: return null;
+    case "trial-date": return dated("trial");
+    case "paid": return dated("paid");
+    case "due": return current.status === "due" ? no("alreadyDue") : ok({ status: "due", ends: addDays(today, GRACE_DAYS) });
+    case "cancel": return dated("cancelled");
+    case "end": return ok({ status: "ended", ends: null });
+    case "free": return date === null ? ok({ status: "free", ends: null }) : dated("free");
+    default: return no("invalid");
   }
 }
 

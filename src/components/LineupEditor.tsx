@@ -40,7 +40,8 @@ function benchSpot(i: number, n: number): [number, number] {
 
 type Tab = "ice" | "bench";
 
-export default function LineupEditor({ initial, canEdit, team = false, teamName }: { initial: Lineup; canEdit: boolean; team?: boolean; teamName: string }) {
+// teamReadOnly: a trainer whose team has no valid access (access.ts): told why editing is off
+export default function LineupEditor({ initial, canEdit, team = false, teamReadOnly = false, teamName }: { initial: Lineup; canEdit: boolean; team?: boolean; teamReadOnly?: boolean; teamName: string }) {
   const t = useT();
   const [players, setRaw] = useState<LineupPlayer[]>(initial.players);
   const [saved, setSaved] = useState(JSON.stringify(initial.players));
@@ -311,7 +312,7 @@ export default function LineupEditor({ initial, canEdit, team = false, teamName 
         </button>
       </div>
     </header>
-    {!canEdit && <p className="lu-note">{t.lineup.viewerNote}</p>}
+    {!canEdit && <p className="lu-note">{teamReadOnly ? t.lineup.readOnlyNote : t.lineup.viewerNote}</p>}
     <div className={"lineup" + (panel ? "" : " full") + (portrait ? " standing" : "")}>
       <figure className="lu-rink">
         <svg ref={svgRef} viewBox={portrait ? `-3 -4 ${viewH} ${L + 12}` :`-4 -3 ${L + 8} ${viewH}`} role="img" aria-label={t.lineup.rinkAria}

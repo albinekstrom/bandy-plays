@@ -38,7 +38,7 @@ export default async function Settings() {
   const tf = team ? null : await u.twoFactor(me.name);
   const email = team ? null : await u.email(me.name);
   const waiting = team ? null : await confirmations().pending(me.name);
-  const access = admin ? await teamAccess(me.team) : null; // no valid access: no new invites (the action refuses too)
+  const access = admin ? await teamAccess(me.team) : null; // no valid access: no new invites or team name (the actions refuse too)
   const tag = intlTag(await locale());
   const day = new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
@@ -96,7 +96,7 @@ export default async function Settings() {
           <section className="acc">
             <h3 className="acc-h3">{t.accounts.teamNameTitle}</h3>
             <p className="acc-note">{t.accounts.teamNameNote}</p>
-            <TeamNameForm name={teamName} />
+            {access?.write ? <TeamNameForm name={teamName} /> : <p className="acc-note">{t.access.readOnlyAction}</p>}
           </section>
         </section>
       )}

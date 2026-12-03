@@ -72,24 +72,36 @@ test("access: today and day arithmetic in Stockholm, across DST and month ends",
 
 test("status actions: extend, dates, due with its grace, cancel, end, free", () => {
   const trial = { status: "trial" as const, ends: "2026-12-10" };
+  const plan = (...a: Parameters<typeof A.nextPlan>) => { const r = A.nextPlan(...a); return r.ok ? r.plan : r.problem; };
   // extend from the trial's last day while it is ahead, else from today
-  assert.deepEqual(A.nextPlan("extend", trial, { days: 14 }, TODAY), { status: "trial", ends: "2026-12-24" });
-  assert.deepEqual(A.nextPlan("extend", { status: "trial", ends: "2026-11-01" }, { days: 7 }, TODAY), { status: "trial", ends: "2026-12-10" });
-  assert.deepEqual(A.nextPlan("extend", { status: "ended", ends: null }, { days: 30 }, TODAY), { status: "trial", ends: "2027-01-02" });
-  assert.equal(A.nextPlan("extend", trial, { days: 5 }, TODAY), null); // only 7, 14, 30
-  assert.deepEqual(A.nextPlan("trial-date", trial, { date: "2027-01-15" }, TODAY), { status: "trial", ends: "2027-01-15" });
-  assert.deepEqual(A.nextPlan("paid", trial, { date: "2027-06-30" }, TODAY), { status: "paid", ends: "2027-06-30" });
-  assert.equal(A.nextPlan("paid", trial, { date: null }, TODAY), null);
-  assert.equal(A.nextPlan("paid", trial, { date: "30/6" }, TODAY), null);
-  assert.deepEqual(A.nextPlan("due", trial, {}, TODAY), { status: "due", ends: A.addDays(TODAY, A.GRACE_DAYS) });
-  assert.deepEqual(A.nextPlan("cancel", trial, { date: "2026-12-31" }, TODAY), { status: "cancelled", ends: "2026-12-31" });
-  assert.equal(A.nextPlan("cancel", trial, {}, TODAY), null);
-  assert.deepEqual(A.nextPlan("end", trial, {}, TODAY), { status: "ended", ends: null });
-  assert.deepEqual(A.nextPlan("free", trial, { date: null }, TODAY), { status: "free", ends: null });
-  assert.deepEqual(A.nextPlan("free", trial, { date: "2027-01-01" }, TODAY), { status: "free", ends: "2027-01-01" });
-  assert.equal(A.nextPlan("delete", trial, {}, TODAY), null);
+  assert.deepEqual(plan("extend", trial, { days: 14 }, TODAY), { status: "trial", ends: "2026-12-24" });
+  assert.deepEqual(plan("extend", { status: "trial", ends: "2026-11-01" }, { days: 7 }, TODAY), { status: "trial", ends: "2026-12-10" });
+  assert.deepEqual(plan("extend", { status: "ended", ends: null }, { days: 30 }, TODAY), { status: "trial", ends: "2027-01-02" });
+  assert.equal(plan("extend", trial, { days: 5 }, TODAY), "invalid"); // only 7, 14, 30
+  // extend keeps any other status and moves its own end date; without one there is nothing to extend
+  assert.deepEqual(plan("extend", { status: "paid", ends: "2027-06-30" }, { days: 30 }, TODAY), { status: "paid", ends: "2027-07-30" });
+  assert.deepEqual(plan("extend", { status: "free", ends: "2026-11-30" }, { days: 7 }, TODAY), { status: "free", ends: "2026-12-10" });
+  assert.deepEqual(plan("extend", { status: "cancelled", ends: "2026-12-05" }, { days: 7 }, TODAY), { status: "cancelled", ends: "2026-12-12" });
+  assert.equal(plan("extend", { status: "paid", ends: null }, { days: 7 }, TODAY), "noEnd");
+  assert.equal(plan("extend", { status: "free", ends: null }, { days: 7 }, TODAY), "noEnd");
+  assert.deepEqual(plan("trial-date", trial, { date: "2027-01-15" }, TODAY), { status: "trial", ends: "2027-01-15" });
+  assert.deepEqual(plan("paid", trial, { date: "2027-06-30" }, TODAY), { status: "paid", ends: "2027-06-30" });
+  assert.equal(plan("paid", trial, { date: null }, TODAY), "invalid");
+  assert.equal(plan("paid", trial, { date: "30/6" }, TODAY), "invalid");
+  // a date by hand: today is fine, yesterday is not
+  assert.deepEqual(plan("paid", trial, { date: TODAY }, TODAY), { status: "paid", ends: TODAY });
+  for (const a of ["trial-date", "paid", "cancel", "free"]) assert.equal(plan(a, trial, { date: A.addDays(TODAY, -1) }, TODAY), "past", a);
+  assert.deepEqual(plan("due", trial, {}, TODAY), { status: "due", ends: A.addDays(TODAY, A.GRACE_DAYS) });
+  // due again would restart the grace
+  assert.equal(plan("due", { status: "due", ends: A.addDays(TODAY, 3) }, {}, TODAY), "alreadyDue");
+  assert.deepEqual(plan("cancel", trial, { date: "2026-12-31" }, TODAY), { status: "cancelled", ends: "2026-12-31" });
+  assert.equal(plan("cancel", trial, {}, TODAY), "invalid");
+  assert.deepEqual(plan("end", trial, {}, TODAY), { status: "ended", ends: null });
+  assert.deepEqual(plan("free", trial, { date: null }, TODAY), { status: "free", ends: null });
+  assert.deepEqual(plan("free", trial, { date: "2027-01-01" }, TODAY), { status: "free", ends: "2027-01-01" });
+  assert.equal(plan("delete", trial, {}, TODAY), "invalid");
   // marked due: full access through the grace, then read-only
-  const due = A.nextPlan("due", trial, {}, TODAY)!;
+  const due = plan("due", trial, {}, TODAY) as { status: "due"; ends: string };
   assert.equal(A.accessOf(due, A.addDays(TODAY, A.GRACE_DAYS)).write, true);
   assert.equal(A.accessOf(due, A.addDays(TODAY, A.GRACE_DAYS + 1)).write, false);
 });

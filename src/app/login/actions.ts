@@ -38,7 +38,7 @@ export async function login(_prev: string | null, form: FormData): Promise<strin
     redirect("/login/kod");
   }
   // the version read with the hash we checked: a password changed meanwhile makes this cookie stale
-  await startSession(name, cred.version);
+  if (!(await startSession(name, cred.version))) { await slow(); return t.errors.wrongLogin; } // locked meanwhile
   redirect("/");
 }
 
@@ -65,7 +65,8 @@ export async function verifyCode(_prev: string | null, form: FormData): Promise<
   if (!ok) { await slow(); return t.errors.wrongCode; } // gate() already counted it
   await g.passed(forget);
   jar.delete(PENDING_COOKIE);
-  await startSession(p.name, a.version);
+  // locked on /platform meanwhile: the same answer as a failed login
+  if (!(await startSession(p.name, a.version))) { await slow(); return t.errors.wrongLogin; }
   redirect("/");
 }
 
@@ -80,7 +81,8 @@ export async function joinTeam(_prev: string | null, form: FormData): Promise<st
   const a = team ? await u.teamAccount(team) : null;
   if (!team || !a || (await u.teamOf(a.name)) !== team) { await slow(); return t.errors.teamLinkInvalid; } // gate() already counted it
   await g.passed([]);
-  await startSession(a.name, a.version);
+  // the team account locked on /platform: the same answer as a link that doesn't work
+  if (!(await startSession(a.name, a.version))) { await slow(); return t.errors.teamLinkInvalid; }
   redirect("/");
 }
 

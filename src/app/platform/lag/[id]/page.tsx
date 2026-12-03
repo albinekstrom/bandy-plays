@@ -5,7 +5,7 @@ import { currentOperator } from "@/lib/platform";
 import { accountList } from "@/lib/platformdata";
 import { plans } from "@/lib/plans";
 import { invites } from "@/lib/invites";
-import { EXTEND_DAYS, GRACE_DAYS } from "@/lib/access";
+import { EXTEND_DAYS, GRACE_DAYS, todayIn } from "@/lib/access";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import PlatformTop from "../../PlatformTop";
@@ -20,10 +20,11 @@ export async function generateMetadata(): Promise<Metadata> {
   return { title: `${t.platform.title} · ${t.app.name}`, robots: { index: false, follow: false } };
 }
 
-export default async function TeamPage({ params }: PageProps<"/platform/lag/[id]">) {
+export default async function TeamPage({ params, searchParams }: PageProps<"/platform/lag/[id]">) {
   const op = await currentOperator();
   if (!op) notFound();
   const { id } = await params;
+  const fel = (await searchParams).fel; // a refused status change (changeStatus)
   const team = (await teamsWithAccess()).find(x => x.id === id);
   if (!team) notFound();
   const t = await getT();
@@ -35,6 +36,8 @@ export default async function TeamPage({ params }: PageProps<"/platform/lag/[id]
   ]);
   const a = team.access;
   const hidden = <input type="hidden" name="team" value={id} />;
+  const today = todayIn(); // an end date set by hand is today or later (changeStatus checks too)
+  const problem = typeof fel === "string" && Object.hasOwn(P.statusProblems, fel) ? P.statusProblems[fel as keyof typeof P.statusProblems] : null;
   const sportName = t.sports[team.sport as keyof typeof t.sports]?.name ?? team.sport;
 
   return (
@@ -61,6 +64,7 @@ export default async function TeamPage({ params }: PageProps<"/platform/lag/[id]
 
       <section className="pf-sec" aria-labelledby="pf-set">
         <h2 id="pf-set">{P.setStatus}</h2>
+        {problem && <p className="msg" role="alert">{problem}</p>}
         <div className="pf-actions">
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="extend" />
@@ -72,12 +76,12 @@ export default async function TeamPage({ params }: PageProps<"/platform/lag/[id]
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="trial-date" />
             <label className="pf-act-h" htmlFor="d-trial">{P.trialTo}</label>
-            <div className="code-row"><input id="d-trial" name="date" type="date" className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
+            <div className="code-row"><input id="d-trial" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="paid" />
             <label className="pf-act-h" htmlFor="d-paid">{P.paidTo}</label>
-            <div className="code-row"><input id="d-paid" name="date" type="date" className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
+            <div className="code-row"><input id="d-paid" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="due" />
@@ -87,12 +91,12 @@ export default async function TeamPage({ params }: PageProps<"/platform/lag/[id]
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="cancel" />
             <label className="pf-act-h" htmlFor="d-cancel">{P.cancelTo}</label>
-            <div className="code-row"><input id="d-cancel" name="date" type="date" className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
+            <div className="code-row"><input id="d-cancel" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="free" />
             <label className="pf-act-h" htmlFor="d-free">{P.freeTo}</label>
-            <div className="code-row"><input id="d-free" name="date" type="date" className="field" /><button className="btn ghost sm" type="submit">{P.save}</button></div>
+            <div className="code-row"><input id="d-free" name="date" type="date" min={today} className="field" /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
             {hidden}<input type="hidden" name="do" value="end" />

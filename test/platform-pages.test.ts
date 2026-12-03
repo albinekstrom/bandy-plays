@@ -124,7 +124,14 @@ test("a team without valid access: every write route and action refuses, nothing
   const ro = (await import("../src/lib/i18n/sv")).sv.access.readOnlyAction;
   assert.deepEqual(await lineup.saveLineup({ players: [] }), { ok: false, msg: ro });
   assert.deepEqual(await konton.createInvite(), { ok: false, msg: ro });
-  for (const what of ["open", "renew", "close"]) assert.deepEqual(await konton.teamLogin(null, form({ do: what })), { ok: false, msg: ro }, what);
+  assert.deepEqual(await konton.teamLogin(null, form({ do: "open" })), { ok: false, msg: ro });
+  // a new link or closing only takes access away: allowed (here no team login is open)
+  assert.notDeepEqual(await konton.teamLogin(null, form({ do: "renew" })), { ok: false, msg: ro });
+  assert.equal((await konton.teamLogin(null, form({ do: "close" })))?.ok, true);
+  assert.deepEqual(await konton.setTeamName(null, form({ name: "Nytt namn" })), { ok: false, msg: ro });
+  assert.deepEqual(await konton.removeAccount(null, form({ name: "bo" })), { ok: false, msg: ro }); // another trainer
+  assert.ok(await u.account("bo"));
+  assert.equal(await u.teamName(B), "Andra laget");
   assert.deepEqual(await konton.shareWithTeam(null, form({ play: PLAY })), { ok: false, msg: ro });
   // nothing changed
   assert.equal(JSON.stringify(await lib.store(B).list()), before);
@@ -231,11 +238,17 @@ test("operator: status changes keep a history, a new team starts on a trial, an 
   const a = await import("../src/app/platform/actions");
   await asOperator();
   const today = access.todayIn();
-  await a.changeStatus(form({ team: B, do: "paid", date: "2027-06-30" }));
+  // back to the team's page; a refused change says why there (?fel=)
+  const page = (q = "") => `/platform/lag/${encodeURIComponent(B)}${q}`;
+  const status = async (o: Record<string, string>) => decodeURIComponent(await thrown(() => a.changeStatus(form(o))));
+  assert.ok((await status({ team: B, do: "paid", date: "2027-06-30" })).includes(page() + ";"));
   assert.deepEqual(await access.teamPlan(B), { status: "paid", ends: "2027-06-30" });
-  await a.changeStatus(form({ team: B, do: "paid", date: "30 juni" })); // not a date: nothing
-  await a.changeStatus(form({ team: "nope", do: "end" })); // no such team: nothing
-  await a.changeStatus(form({ team: B, do: "due" }));
+  assert.ok((await status({ team: B, do: "paid", date: "30 juni" })).includes(page("?fel=invalid"))); // not a date: nothing
+  assert.ok((await status({ team: B, do: "paid", date: access.addDays(today, -1) })).includes(page("?fel=past")));
+  assert.equal(await status({ team: "nope", do: "end" }), ""); // no such team: nothing
+  assert.ok((await status({ team: B, do: "due" })).includes(page() + ";"));
+  assert.deepEqual(await access.teamPlan(B), { status: "due", ends: access.addDays(today, access.GRACE_DAYS) });
+  assert.ok((await status({ team: B, do: "due" })).includes(page("?fel=alreadyDue"))); // the grace doesn't restart
   assert.deepEqual(await access.teamPlan(B), { status: "due", ends: access.addDays(today, access.GRACE_DAYS) });
   assert.equal((await access.teamAccess(B)).banner, "due");
   const h = await plansLib.plans().history(B);
@@ -269,7 +282,7 @@ test("operator: lock (no sign-in, sessions ended), unlock, log out everywhere; n
   assert.equal(await auth.sessionUser(await session.checkToken(old), u), null);
   assert.equal(await auth.coachLogin(u, "bo", PASS), null);
   clear();
-  await auth.startSession("bo", (await u.account("bo"))!.version);
+  assert.equal(await auth.startSession("bo", (await u.account("bo"))!.version), false);
   assert.equal(jar.has(session.COOKIE), false);
   // unlocked: he signs in again (his old session stays ended), and the sign-in is recorded
   await asOperator();
@@ -277,7 +290,7 @@ test("operator: lock (no sign-in, sessions ended), unlock, log out everywhere; n
   assert.equal((await auth.coachLogin(u, "bo", PASS))?.role, "admin");
   assert.equal(await auth.sessionUser(await session.checkToken(old), u), null);
   clear();
-  await auth.startSession("bo", (await u.account("bo"))!.version);
+  assert.equal(await auth.startSession("bo", (await u.account("bo"))!.version), true);
   assert.ok(jar.has(session.COOKIE));
   assert.ok((await flags.accountFlags().all()).get("bo")?.lastLogin);
   // log out everywhere: the session just made is refused
@@ -293,6 +306,17 @@ test("operator: lock (no sign-in, sessions ended), unlock, log out everywhere; n
   assert.equal(await flags.accountFlags().locked("olof"), false);
   assert.equal((await u.account("olof"))!.version, opVer);
   assert.equal(await flags.accountFlags().lock("olof"), false); // the store refuses it too
+  // a locked team account: its link answers like a link that doesn't work (never "locked")
+  await asCoach("anna");
+  assert.equal((await (await import("../src/app/konton/actions")).teamLogin(null, form({ do: "open" })))?.ok, true);
+  const teamAcc = (await u.teamAccount("first"))!.name;
+  assert.equal(await flags.accountFlags().lock(teamAcc), true);
+  clear();
+  const { joinTeam } = await import("../src/app/login/actions");
+  const { sv } = await import("../src/lib/i18n/sv");
+  assert.equal(await joinTeam(null, form({ token: (await u.teamLink("first"))! })), sv.errors.teamLinkInvalid);
+  assert.equal(jar.has(session.COOKIE), false);
+  await flags.accountFlags().unlock(teamAcc);
   const log = await plog.platformLog().query({ name: "bo" }, 10);
   assert.deepEqual(log.map(e => e.event), ["account-logout-all", "account-unlock", "account-lock"]);
   clear();

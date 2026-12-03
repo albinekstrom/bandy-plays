@@ -108,6 +108,8 @@ export async function removeAccount(_prev: Result, form: FormData): Promise<Resu
   const a = me && me.role !== "team" && inTeam ? await u.account(name) : null;
   const problem = removalProblem(me, a && { name, role: a.role });
   if (problem) return { ok: false, msg: problem === "notLoggedIn" ? t.errors.notLoggedIn : problem === "missing" ? t.errors.noSuchAccount : t.errors.onlyAdmin };
+  // removing another trainer changes the team: not while it is read-only (my own account I may always remove)
+  if (name !== me!.name && (await readOnlyTeam(me!.team))) return { ok: false, msg: t.access.readOnlyAction };
   const r = await u.remove(name, { version: a!.version, role: a!.role });
   if (!r.ok) return { ok: false, msg: r.why === "missing" ? t.errors.noSuchAccount : r.why === "changed" ? t.errors.accountChanged : t.errors.lastAdmin };
   await forgetName(name);
@@ -127,6 +129,7 @@ export async function setTeamName(_prev: Result, form: FormData): Promise<Result
   const t = await getT();
   const me = await currentAdmin();
   if (!me) return { ok: false, msg: t.errors.onlyAdmin };
+  if (await readOnlyTeam(me.team)) return { ok: false, msg: t.access.readOnlyAction };
   const name = String(form.get("name") ?? "").replace(/\s+/g, " ").trim();
   if (!name || name.length > MAX_TEAM_NAME || /[\u0000-\u001f\u007f]/.test(name)) return { ok: false, msg: t.errors.teamNameRule(MAX_TEAM_NAME) };
   await (await usersReady()).setTeamName(me.team, name);
@@ -200,12 +203,15 @@ async function closeTeamLogin(): Promise<Result> {
   return { ok: true, msg: t.accounts.teamClosed };
 }
 
-/* The team login form: open, renew or close (each checks admin itself). Not while the team
-   has no valid access (access.ts): the team link stays as it is. */
+/* The team login form: open, renew or close (each checks admin itself). While the team has
+   no valid access (access.ts) only "open" is refused: a new link or closing the login only
+   takes access away (like removing a play's share link). */
 export async function teamLogin(_prev: Result, form: FormData): Promise<Result> {
-  const me = await currentAdmin();
-  if (me && (await readOnlyTeam(me.team))) return { ok: false, msg: (await getT()).access.readOnlyAction };
   const what = form.get("do");
+  if (what !== "renew" && what !== "close") {
+    const me = await currentAdmin();
+    if (me && (await readOnlyTeam(me.team))) return { ok: false, msg: (await getT()).access.readOnlyAction };
+  }
   return what === "renew" ? renewTeamLink() : what === "close" ? closeTeamLogin() : openTeamLogin();
 }
 

@@ -100,18 +100,20 @@ export async function createTeam(_prev: string | null, form: FormData): Promise<
   redirect(teamPage(team.id));
 }
 
-/* Set a team's status (the form's "do": extend, trial-date, paid, due, cancel, end, free). */
+/* Set a team's status (the form's "do": extend, trial-date, paid, due, cancel, end, free).
+   Back to the team's page; a refused change says why there (?fel=<StatusProblem>). */
 export async function changeStatus(form: FormData) {
   const op = await currentOperator();
   if (!op) return;
   const id = String(form.get("team") ?? "");
   if (!id || !(await (await usersReady()).team(id))) return;
   const action = String(form.get("do") ?? "");
-  const plan = nextPlan(action, await teamPlan(id), { days: Number(form.get("days")) || undefined, date: String(form.get("date") ?? "").trim() || null }, todayIn());
-  if (!plan) return;
-  await plans().set(id, plan, op.name, action);
-  await log(op, "team-status", { team: id, do: action, ...plan });
+  const r = nextPlan(action, await teamPlan(id), { days: Number(form.get("days")) || undefined, date: String(form.get("date") ?? "").trim() || null }, todayIn());
+  if (!r.ok) redirect(`${teamPage(id)}?fel=${r.problem}`);
+  await plans().set(id, r.plan, op.name, action);
+  await log(op, "team-status", { team: id, do: action, ...r.plan });
   revalidatePath(teamPage(id));
+  redirect(teamPage(id)); // clears an earlier ?fel
 }
 
 export async function addNote(form: FormData) {
