@@ -22,6 +22,9 @@ function arrival(p: ReturnType<typeof prepare>, x: number, y: number) {
   return d / SPEED + ((1 - cos) / 2) * TURN;
 }
 
+/** Seconds a skater standing at `p` needs to reach (x, y), turning included. */
+export const reachTime = (p: Pos, x: number, y: number) => arrival(prepare(p), x, y);
+
 /** Grid of margins in seconds: > 0 = we arrive first, < 0 = they do. Row-major, cols × rows. */
 export function spaceControl(pieces: Piece[], pos: Record<string, Pos>, sport: Sport = DEFAULT_SPORT) {
   const cols = Math.ceil(sport.length / CELL), rows = Math.ceil(sport.width / CELL);

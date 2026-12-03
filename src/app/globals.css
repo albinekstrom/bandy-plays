@@ -489,6 +489,19 @@ select.field{appearance:auto}
 .lg-closed{color:var(--rod)}
 .lg-us{color:var(--bla)}
 
+/* ---------- space ahead and pass suggestions ---------- */
+.ahead circle{fill:none;stroke-width:.25;stroke-dasharray:.45 .35;pointer-events:none}
+.ahead-us{stroke:var(--bla)}
+.ahead-them{stroke:var(--skiffer)}
+.sug-line{stroke:var(--natt);stroke-width:.3;stroke-linecap:round;pointer-events:none}
+.ah-sug{fill:var(--natt)}
+.sug-2{opacity:.6}
+.sug-badge circle{fill:#fff;stroke:var(--natt);stroke-width:.2}
+.sug-badge text{font:700 1.3px var(--body);fill:var(--natt);text-anchor:middle;pointer-events:none}
+.vm-ahead{margin:-2px 0 8px 34px}
+.vm-ahead button{min-width:52px}
+.sug-hint b{font-weight:700}
+
 /* ---------- settings popover rows ---------- */
 .more-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .more-row input[type=range]{flex:1;min-width:120px;accent-color:var(--rosa)}

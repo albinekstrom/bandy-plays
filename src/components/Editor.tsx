@@ -23,6 +23,8 @@ import { choicesAt, everyStep, lineName, lineSteps, ownFrom, receiverAt, settleL
 import { laneStatus, type Lane } from "@/lib/lanes";
 import { autoPlace } from "@/lib/auto";
 import { spaceControl, CELL } from "@/lib/space";
+import { AHEAD, frameAhead, holderAhead, timeline } from "@/lib/future";
+import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
@@ -34,6 +36,8 @@ import type { ScreenState } from "./RemoteControl";
 // three.js is only loaded when someone opens the 3D view
 const View3D = dynamic(() => import("./View3D"), { ssr: false });
 const VideoExport = dynamic(() => import("./VideoExport"), { ssr: false });
+
+let mapCanvas: HTMLCanvasElement | undefined; // the space map is painted here, then shown as an image
 
 type Tool = "move" | "run" | "pass" | "lob" | "dir" | "erase";
 type Mode = "play" | "edit";
@@ -119,6 +123,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     { open: false, token: initial.shareToken ?? null, copied: false, busy: false });
   const [speed, setSpeed] = useState(1);
   const [space, setSpace] = useState(false);
+  const [ahead, setAhead] = useState(0); // the space map this many seconds ahead
+  const [suggest, setSuggest] = useState(false); // the two best passes from the ball carrier
   const [viewMenu, setViewMenu] = useState(false); // "Visning": tempo, size, opponents, analysis, video, TV
   const [askRemove, setAskRemove] = useState(false); // "Vill du ta bort?" before the last step goes
   const viewRef = useRef<HTMLDivElement>(null);
@@ -467,11 +473,27 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   }, [lanes, mode, anim, step, data.pieces, pieceById]);
   const laneCount = (s: Lane) => laneList.filter(l => l.status === s).length;
 
-  // who gets there first: a soft blue (ours) / grey (theirs) map, drawn once per still step
+  // the moment on screen: a still step, or how far playback has come into the move from it
+  // (only planned when an overlay needs it, so drags and typing don't pay for it)
+  const plans = useMemo(() => (space || suggest ? timeline(steps, data.pieces) : []), [space, suggest, steps, data.pieces]);
+  const baseK = anim ? anim.from : kk;
+  const baseT = anim ? anim.u * anim.plan.T : 0;
+
+  // the space map's moment: now, or 1–3 s ahead along the planned motion. During playback it
+  // moves on in tenths of a second (it is an image; ten a second is smooth enough and cheap).
+  // Never ahead during a quiz: it would show the runs the quiz hides.
+  const lookAhead = quiz ? 0 : ahead;
+  const aheadT = Math.round((baseT + lookAhead) * 10) / 10;
+  const aheadPos = useMemo(() => {
+    if (!space) return null;
+    return aheadT === 0 ? step.pos : frameAhead(plans, steps, baseK, aheadT, 0).pos;
+  }, [space, aheadT, step.pos, plans, steps, baseK]);
+
+  // who gets there first: a soft blue (ours) / grey (theirs) map
   const spaceImg = useMemo(() => {
-    if (!space || mode !== "play" || anim || typeof document === "undefined") return null;
-    const { cols, rows, grid } = spaceControl(data.pieces, step.pos, sportById(data.sport));
-    const c = document.createElement("canvas");
+    if (!aheadPos || typeof document === "undefined") return null;
+    const { cols, rows, grid } = spaceControl(data.pieces, aheadPos, sportById(data.sport));
+    const c = mapCanvas ??= document.createElement("canvas"); // one, reused: playback redraws it ten times a second
     c.width = cols; c.height = rows;
     const g = c.getContext("2d");
     if (!g) return null;
@@ -488,8 +510,22 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     }
     g.putImageData(img, 0, 0);
     return { href: c.toDataURL(), w: cols * CELL, h: rows * CELL, ourShare: Math.round(100 * ours / grid.length) };
-  }, [space, mode, anim, data.pieces, step.pos, data.sport]);
+  }, [aheadPos, data.pieces, data.sport]);
   const ourShare = spaceImg?.ourShare ?? 0;
+
+  // the two best passes for whoever has the ball at this moment (not while the quiz asks: it
+  // would give the answer away); cheap enough (~0.2 ms) to follow playback frame by frame
+  // an opponent's passes only while the opponents are shown (else they'd point at hidden players)
+  const holderNow = anim ? holderAhead(plans, steps, anim.from, baseT) : step.ball.holder;
+  const holderShown = !!holderNow && (showThem || pieceById[holderNow]?.side === "us");
+  const suggestions = suggest && !quizAsking && holderNow && holderShown
+    ? suggestPasses({
+      pieces: data.pieces, holder: holderNow, ball: frame.ball, now: frame.pos,
+      at: s => frameAhead(plans, steps, baseK, baseT, s).pos, sport,
+    })
+    : [];
+  const suggestText = suggestions.map((sg, i) =>
+    t.editor.suggestItem(i + 1, labelOf(sg.id), sg.reasons.map(r => t.editor.reasons[r]).join(", ")));
 
   /* ---------- pointer → rink coordinates ---------- */
   const toWorld = (e: React.PointerEvent): Pt => {
@@ -902,16 +938,24 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     ? t.board.hintPlay
     : t.editor.tools[tool].hint;
   if (mode === "edit" && line && kk < own) hint = t.editor.hintShared;
-  if (mode === "play" && space && !anim) {
-    const h = t.editor.spaceHint(ourShare);
-    hint = <>{h.pre}<b className="lg-us">{h.blue}</b>{h.post}</>;
-  }
+  const spaceText = space && !anim && (() => {
+    const h = t.editor.spaceHint(ourShare, lookAhead);
+    return <>{h.pre}<b className="lg-us">{h.blue}</b>{h.post}</>;
+  })();
+  if (mode === "play" && spaceText) hint = spaceText;
   if (mode === "play" && lanes && !anim) {
     const h = t.editor.lanesHint(laneCount("open"), laneCount("risky"), laneCount("closed"));
     hint = step.ball.holder
       ? <>{h.pre}<b className="lg-open">{h.open}</b>, <b className="lg-risky">{h.risky}</b>, <b className="lg-closed">{h.closed}</b></>
       : t.editor.noBall;
   }
+
+  // the suggestions and why, in words (a hover title never shows on touch)
+  const suggestLine = suggest && !quizAsking && (holderShown || !step.ball.holder) && (
+    <p className="hint cap-hint sug-hint">
+      <span><b>{t.editor.suggestLabel}</b> {!step.ball.holder ? t.editor.noBall : suggestText.length ? suggestText.join(" · ") : t.editor.suggestNone}</span>
+    </p>
+  );
 
   const quizBox = quiz ? (
     <div className={"quiz" + (quiz.feedback ? (quiz.feedback.ok ? " ok" : " wrong") : "")} role="status" aria-live="polite">
@@ -973,10 +1017,18 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       )}
       <div className="vm-checks">
         <label className="vm-check"><input type="checkbox" checked={showThem} onChange={() => setShowThem(v => !v)} /><span>{t.editor.showOpponents}</span></label>
-        {mode === "play" && <>
+        {mode === "play" && (
           <label className="vm-check"><input type="checkbox" checked={lanes} onChange={() => setLanes(v => !v)} /><span>{t.editor.lanes}<small>{t.editor.lanesNote}</small></span></label>
-          <label className="vm-check"><input type="checkbox" checked={space} onChange={() => setSpace(v => !v)} /><span>{t.editor.space}<small>{t.editor.spaceNote}</small></span></label>
-        </>}
+        )}
+        <label className="vm-check"><input type="checkbox" checked={space} onChange={() => setSpace(v => !v)} /><span>{t.editor.space}<small>{t.editor.spaceNote}</small></span></label>
+        {space && (
+          <div className="seg vm-ahead" role="group" aria-label={t.editor.aheadAria}>
+            {AHEAD.map(v => (
+              <button key={v} type="button" aria-pressed={ahead === v} onClick={() => setAhead(v)}>{t.editor.ahead(v)}</button>
+            ))}
+          </div>
+        )}
+        <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
       </div>
       <div className="vm-legend">
         <span><i className="vm-sq" aria-hidden="true" />{t.board.legendRun}</span>
@@ -1019,7 +1071,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   );
   const viewButton = (
     <div className="view-wrap">
-      <button ref={viewBtn} type="button" className={"btn light view-btn" + (mode === "play" && (lanes || space) ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
+      <button ref={viewBtn} type="button" className={"btn light view-btn" + ((mode === "play" && lanes) || space || suggest ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
         onClick={() => setViewMenu(v => !v)} disabled={!!quiz}>
         <Icon name="eye" />{t.board.view}<Icon name={viewMenu ? "down" : "up"} size={18} className="view-chev" />
       </button>
@@ -1161,6 +1213,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 <path d="M0 0 L10 5 L0 10 Z" className={"ah ah-" + kind} />
               </marker>
             ))}
+            <marker id="ah-sug" viewBox="0 0 10 10" refX="7" refY="5" markerWidth="2.4" markerHeight="2.4" markerUnits="userSpaceOnUse" orient="auto">
+              <path d="M0 0 L10 5 L0 10 Z" className="ah ah-sug" />
+            </marker>
           </defs>
           <g ref={worldRef} transform={portrait ? `matrix(0 -1 1 0 0 ${L})` : undefined}>
             <Rink portrait={portrait} sport={sport} zone={zone} />
@@ -1183,12 +1238,43 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             {spaceImg && (
               <image href={spaceImg.href} x={0} y={0} width={spaceImg.w} height={spaceImg.h} preserveAspectRatio="none" className="space-map" clipPath="url(#rink-clip)" />
             )}
+            {/* looking ahead: faint marks where everyone will be, so the map can be read */}
+            {spaceImg && lookAhead > 0 && aheadPos && (
+              <g className="ahead">
+                {visible.map(pc => aheadPos[pc.id] && (
+                  <circle key={pc.id} className={"ahead-" + pc.side} cx={aheadPos[pc.id].x} cy={aheadPos[pc.id].y} r={0.8} />
+                ))}
+              </g>
+            )}
 
             {laneList.length > 0 && (
               <g className="lanes">
                 {laneList.map(l => {
                   const b = ballPoint(step.ball, step.pos);
                   return <line key={l.id} x1={b[0]} y1={b[1]} x2={l.to[0]} y2={l.to[1]} className={"lane-" + l.status} />;
+                })}
+              </g>
+            )}
+
+            {suggestions.length > 0 && (
+              <g className="sug">
+                {suggestions.map((sg, i) => {
+                  const b = frame.ball;
+                  const len = dist(b, sg.to);
+                  // stop short of the receiver, and put the rank on the line just before him
+                  const u = Math.max(0, (len - 2.2) / len), ub = Math.max(0, (len - 4.6) / len);
+                  const e: Pt = [b[0] + (sg.to[0] - b[0]) * u, b[1] + (sg.to[1] - b[1]) * u];
+                  const m: Pt = [b[0] + (sg.to[0] - b[0]) * ub, b[1] + (sg.to[1] - b[1]) * ub];
+                  return (
+                    <g key={sg.id} className={"sug-" + (i + 1)}>
+                      <line x1={b[0]} y1={b[1]} x2={e[0]} y2={e[1]} className="sug-line" markerEnd="url(#ah-sug)" />
+                      <g transform={`translate(${m[0].toFixed(2)} ${m[1].toFixed(2)})`} className="sug-badge">
+                        <title>{suggestText[i]}</title>
+                        <circle r={1.05} />
+                        <text dy="0.36em" transform={lbl}>{i + 1}</text>
+                      </g>
+                    </g>
+                  );
                 })}
               </g>
             )}
@@ -1261,6 +1347,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           {line && kk < own
             ? <p className="hint cap-hint"><Icon name="info" size={18} /><span>{hint}</span></p>
             : <p className="hint cap-hint tool-hint"><Icon name={tool} /><span><b>{t.editor.tools[tool].label}.</b> {hint}</span></p>}
+          {spaceText && <p className="hint cap-hint"><span>{spaceText}</span></p>}
+          {!anim && suggestLine}
           <div className="cap-fields">
             <label className="cap-field cap-step">
               <span className="cap-lbl">{t.board.stepTextLabel(kk + 1, steps.length)}</span>
@@ -1308,6 +1396,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           )}
           {/* the lanes/space legend shows on the TV too; the generic hints do not */}
           {!anim && ((lanes || space) || (!present && !viewer)) && <p className="hint cap-hint"><Icon name="info" size={18} /><span>{hint}</span></p>}
+          {!anim && suggestLine}
         </>)}
       </div>
 
