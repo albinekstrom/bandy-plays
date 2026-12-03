@@ -12,7 +12,8 @@ import AccessNotice from "@/components/AccessNotice";
 import { teamAccess } from "@/lib/access";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
-import { ChangePasswordForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
+import { ChangePasswordForm, DisplayNameForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
+import { shownNames } from "@/lib/clubLogin";
 
 /* Inställningar in two groups: "Laget" (trainers, invites, old player accounts, the team's
    name; admins only) and "Mitt konto" (language, password, two-factor, logging out, removing
@@ -39,11 +40,15 @@ export default async function Settings() {
   const email = team ? null : await u.email(me.name);
   const waiting = team ? null : await confirmations().pending(me.name);
   const access = admin ? await teamAccess(me.team) : null; // no valid access: no new invites or team name (the actions refuse too)
+  // display names (coachNames.ts) of everyone shown here
+  const shown = await shownNames(u, [me.name, ...all.map(x => x.name), ...pending.map(i => i.createdBy)]);
+  const clubId = team ? null : (await u.team(me.team))?.clubId;
+  const clubName = (clubId && (await u.loginClubs()).find(c => c.id === clubId)?.name) || teamName;
   const tag = intlTag(await locale());
   const day = new Intl.DateTimeFormat(tag, { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} current="settings" />
+      <AppHeader t={t} team={teamName} me={me} shown={shown.get(me.name)!} current="settings" />
       <AccessNotice t={t} access={access} tag={tag} />
       {admin && (
         <section className="acc-group" aria-labelledby="g-team">
@@ -54,9 +59,9 @@ export default async function Settings() {
             <ul className="acc-rows">
               {trainers.map(x => (
                 <li key={x.name}>
-                  <span className="acc-name">{x.name.toUpperCase()}{x.name === me.name ? ` ${t.accounts.you}` : ""}</span>
+                  <span className="acc-name">{shown.get(x.name)}{x.name === me.name ? ` ${t.accounts.you}` : ""}</span>
                   {/* your own account is removed under Mitt konto */}
-                  {x.name !== me.name && trainers.length > 1 && <RemoveAccount name={x.name} />}
+                  {x.name !== me.name && trainers.length > 1 && <RemoveAccount name={x.name} shown={shown.get(x.name)!} />}
                 </li>
               ))}
             </ul>
@@ -69,7 +74,7 @@ export default async function Settings() {
               <ul className="acc-rows">
                 {pending.map(i => (
                   <li key={i.id}>
-                    <span className="acc-note">{t.invite.pending(i.createdBy.toUpperCase(), day.format(new Date(i.expiresAt)))}</span>
+                    <span className="acc-note">{t.invite.pending(shown.get(i.createdBy)!, day.format(new Date(i.expiresAt)))}</span>
                     <form action={withdrawInvite}>
                       <input type="hidden" name="id" value={i.id} />
                       <button className="btn ghost sm" type="submit">{t.invite.withdraw}</button>
@@ -86,8 +91,8 @@ export default async function Settings() {
               <ul className="acc-rows">
                 {players.map(x => (
                   <li key={x.name}>
-                    <span className="acc-name">{x.name.toUpperCase()}</span>
-                    <RemoveAccount name={x.name} />
+                    <span className="acc-name">{shown.get(x.name)}</span>
+                    <RemoveAccount name={x.name} shown={shown.get(x.name)!} />
                   </li>
                 ))}
               </ul>
@@ -103,13 +108,20 @@ export default async function Settings() {
       <section className="acc-group" aria-labelledby="g-me">
         <h2 id="g-me" className="acc-group-h">{t.accounts.groupMe}</h2>
         {/* the team name is stored text: always plain, never through <Rich> */}
-        <p className="acc-note">{t.accounts.signedInAs} <b>{team ? teamName : me.name.toUpperCase()}</b>, {t.home.roleWord[me.role] ?? me.role}</p>
+        <p className="acc-note">{t.accounts.signedInAs} <b>{team ? teamName : shown.get(me.name)}</b>, {t.home.roleWord[me.role] ?? me.role}</p>
         {team && <p className="acc-note">{t.accounts.teamUserNote}</p>}
         <section className="acc">
           <h3 className="acc-h3">{t.lang.label}</h3>
           <p className="acc-note">{t.accounts.languageNote}</p>
           <LangSwitch />
         </section>
+        {!team && (
+          <section className="acc">
+            <h3 className="acc-h3">{t.accounts.displayTitle}</h3>
+            <p className="acc-note">{t.accounts.displayNote(clubName)}</p>
+            <DisplayNameForm name={shown.get(me.name)!} />
+          </section>
+        )}
         {!team && (
           <section className="acc">
             <h3 className="acc-h3">{t.accounts.changeTitle}</h3>
@@ -143,7 +155,7 @@ export default async function Settings() {
           <section className="acc">
             <h3 className="acc-h3">{t.accounts.removeMine}</h3>
             <p className="acc-note">{t.accounts.removeMineNote}</p>
-            <RemoveAccount name={me.name} mine />
+            <RemoveAccount name={me.name} shown={shown.get(me.name)!} mine />
           </section>
         )}
       </section>

@@ -10,6 +10,8 @@ import type { Dict } from "./i18n/sv";
 import { RESET_MINUTES } from "./resets";
 import { CONFIRM_HOURS, type EmailMails } from "./emails";
 import { mailUrl } from "./siteUrl";
+import { usersReady } from "./users";
+import { shownAs } from "./clubLogin";
 
 const API = "https://api.resend.com/emails";
 const REPLY_TO = "info@lovtac.se";
@@ -30,22 +32,22 @@ function compose(t: T, to: string, subject: string, paras: string[], link?: { ur
   return { to, subject, text: text.join("\n\n") + "\n", html };
 }
 
-/** The reset mail for account `name` (shown in capitals) with its link, in the language of `t`. */
+/** The reset mail for the account shown as `name` (its display name) with its link, in the language of `t`. */
 export function resetMail(t: T, to: string, name: string, link: string): Mail {
   const m = t.mail;
-  return compose(t, to, m.resetSubject, [m.resetIntro(name.toUpperCase()), m.resetAction, m.resetExpiry(RESET_MINUTES), m.resetIgnore], { url: link, before: 2 });
+  return compose(t, to, m.resetSubject, [m.resetIntro(name), m.resetAction, m.resetExpiry(RESET_MINUTES), m.resetIgnore], { url: link, before: 2 });
 }
 
-/** The confirmation link for a new address of account `name`. */
+/** The confirmation link for a new address of the account shown as `name`. */
 export function confirmMail(t: T, to: string, name: string, link: string): Mail {
   const m = t.mail;
-  return compose(t, to, m.confirmSubject, [m.confirmIntro(name.toUpperCase()), m.confirmAction, m.confirmExpiry(CONFIRM_HOURS), m.confirmIgnore], { url: link, before: 2 });
+  return compose(t, to, m.confirmSubject, [m.confirmIntro(name), m.confirmAction, m.confirmExpiry(CONFIRM_HOURS), m.confirmIgnore], { url: link, before: 2 });
 }
 
 /** To a confirmed address that is being replaced or removed. No link. */
 export function noticeMail(t: T, to: string, name: string): Mail {
   const m = t.mail;
-  return compose(t, to, m.noticeSubject, [m.noticeBody(name.toUpperCase()), m.noticeIgnore]);
+  return compose(t, to, m.noticeSubject, [m.noticeBody(name), m.noticeIgnore]);
 }
 
 /** Send `mail`; true if Resend took it. Never throws. Production never logs the text (it may hold a link). */
@@ -88,7 +90,7 @@ async function linkTo(path: string) {
 /** Send the reset mail with the link for `token` (call inside later()). */
 export async function deliverReset(t: T, to: { name: string; email: string }, token: string) {
   const url = await linkTo(`/login/aterstall/${token}`);
-  if (url) await sendMail(resetMail(t, to.email, to.name, url));
+  if (url) await sendMail(resetMail(t, to.email, await shownAs(await usersReady(), to.name), url));
 }
 
 /** The mails of an address change (emails.ts), each sent after the response. */
@@ -97,9 +99,9 @@ export function emailMails(t: T): EmailMails {
     async confirm(to, name, token) {
       later("confirmation", async () => {
         const url = await linkTo(`/login/bekrafta/${token}`);
-        if (url) await sendMail(confirmMail(t, to, name, url));
+        if (url) await sendMail(confirmMail(t, to, await shownAs(await usersReady(), name), url));
       });
     },
-    async notice(to, name) { later("notice", () => sendMail(noticeMail(t, to, name))); },
+    async notice(to, name) { later("notice", async () => sendMail(noticeMail(t, to, await shownAs(await usersReady(), name)))); },
   };
 }

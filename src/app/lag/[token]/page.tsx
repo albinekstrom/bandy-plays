@@ -5,6 +5,7 @@ import { currentUser } from "@/lib/auth";
 import { usersReady } from "@/lib/users";
 import { getT } from "@/lib/i18n/server";
 import Rich from "@/components/Rich";
+import { shownAs } from "@/lib/clubLogin";
 import Gate from "@/components/Gate";
 import JoinTeamForm from "./JoinTeamForm";
 
@@ -33,7 +34,7 @@ export default async function JoinTeam({ params }: PageProps<"/lag/[token]">) {
         <p className="gate-sub">{t.team.join}</p>
       </div>
       <p className="gate-lead">{t.team.intro}</p>
-      {me && me.role !== "team" && <p className="notice" role="note"><Rich text={t.team.switchNote(me.name.toUpperCase())} /></p>}
+      {me && me.role !== "team" && <p className="notice" role="note"><Rich text={t.team.switchNote(await shownAs(u, me.name))} /></p>}
       <JoinTeamForm token={token} />
     </Gate>
   );

@@ -26,6 +26,7 @@ import { usersReady, hashPassword, normalEmail, NAME_RE, TEAM_NAME, OPERATOR, ty
 import { passwordProblem } from "./password";
 import { checkSecondFactor } from "./mfa";
 import { coachLogin } from "./auth";
+import { shownAs } from "./clubLogin";
 import { coachNeedsCode } from "./platform";
 import { gate, quota, ipHash, ownerGuards, LIMITS } from "./ratelimit";
 import type { Dict } from "./i18n/sv";
@@ -213,7 +214,7 @@ export async function completeReset(f: ResetInput, ip: string, t: Dict): Promise
   const a = name ? await u.account(name) : null;
   if (!name || !resettable(name, a)) { await slow(); return invalid; } // gate() already counted it
   await g.passed([]);
-  const bad = passwordProblem(f.pass, name, t);
+  const bad = passwordProblem(f.pass, [name, await shownAs(u, name)], t);
   if (bad) return { ok: false, msg: bad };
   if (f.pass !== f.pass2) return { ok: false, msg: t.errors.passwordsDiffer };
   const twoFactor = !!(await u.twoFactor(name))?.on;

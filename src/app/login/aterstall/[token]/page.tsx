@@ -4,6 +4,7 @@ import ResetForm from "./ResetForm";
 import { resets, RESET_TOKEN_RE } from "@/lib/resets";
 import { usersReady, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { getT } from "@/lib/i18n/server";
+import { shownAs } from "@/lib/clubLogin";
 import Gate from "@/components/Gate";
 import Icon from "@/components/Icon";
 
@@ -26,7 +27,7 @@ export default async function ResetPage({ params }: PageProps<"/login/aterstall/
     <Gate brand={t.app.name}>
       <div className="gate-head">
         <h1>{t.auth.resetTitle}</h1>
-        <p className="gate-lead">{ok ? t.auth.resetIntro(name!.toUpperCase()) : t.errors.resetInvalid}</p>
+        <p className="gate-lead">{ok ? t.auth.resetIntro(await shownAs(u, name!)) : t.errors.resetInvalid}</p>
       </div>
       {ok
         ? <ResetForm token={token} name={name!} code={code} />

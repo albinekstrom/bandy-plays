@@ -2,7 +2,8 @@
 import { useActionState, useState } from "react";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { changePassword, setEmail, removeAccount, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
+import { MAX_DISPLAY } from "@/lib/coachNames";
+import { changePassword, setEmail, removeAccount, setTeamName, setDisplayName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
 
 const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
@@ -106,11 +107,10 @@ function TwoFactorOff({ left, onOff }: { left: number; onOff: (msg: string) => v
 
 /* Remove an account (second click confirms): another trainer or an old player account
    (admins), or your own (`mine`). The server checks who may, and never removes the last trainer. */
-export function RemoveAccount({ name, mine = false }: { name: string; mine?: boolean }) {
+export function RemoveAccount({ name, shown, mine = false }: { name: string; shown: string; mine?: boolean }) {
   const t = useT();
   const [removed, removeAction, removing] = useActionState(removeAccount, null);
   const [armed, setArmed] = useState(false);
-  const shown = name.toUpperCase();
   if (removed?.ok) return <p className="msg ok" role="status">{removed.msg}</p>;
   return (
     <form action={removeAction} className="acc-rm">
@@ -158,6 +158,23 @@ export function InviteForm() {
 }
 
 /* Admin: the team's name. */
+/* My display name (unique in the club): what the team sees and what I sign in with. */
+export function DisplayNameForm({ name }: { name: string }) {
+  const t = useT();
+  const [res, action, pending] = useActionState(setDisplayName, null);
+  return (
+    <form action={action} className="acc-form">
+      <label>{t.accounts.displayLabel}
+        <span className="code-row">
+          <input name="name" className="field" defaultValue={name} minLength={2} maxLength={MAX_DISPLAY} required autoComplete="name" autoCapitalize="words" spellCheck={false} />
+          <button className="btn" type="submit" disabled={pending}>{t.accounts.displaySave}</button>
+        </span>
+      </label>
+      {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+    </form>
+  );
+}
+
 export function TeamNameForm({ name }: { name: string }) {
   const t = useT();
   const [res, action, pending] = useActionState(setTeamName, null);
