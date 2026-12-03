@@ -96,6 +96,9 @@ interface AttemptStore {
   /** Take one counted attempt back (it succeeded, or another key refused it). */
   giveBack(keys: string[]): Promise<void>;
   clear(keys: string[]): Promise<void>;
+  /** A fixed window (see quota()): count one more use of `key`, atomically; a window older
+      than `window` seconds starts over at 1. The count in the current window. */
+  count(key: string, window: number): Promise<number>;
 }
 
 const FILE = join(process.cwd(), ".data", "attempts.json");
@@ -130,6 +133,17 @@ const fileStore: AttemptStore = {
       if (!keys.some(k => k in all)) return;
       for (const k of keys) delete all[k];
       await writeJson(FILE, all);
+    });
+  },
+  count(key, window) {
+    return locked(FILE, async () => {
+      const all = await readAll(), now = Date.now() / 1000;
+      const r = all[key];
+      // here `last` is when the window started, not the latest use
+      all[key] = r && now - r.last < window ? { fails: r.fails + 1, last: r.last } : { fails: 1, last: now };
+      for (const k of Object.keys(all)) if (now - all[k].last > KEEP) delete all[k];
+      await writeJson(FILE, all);
+      return all[key].fails;
     });
   },
 };
@@ -172,6 +186,17 @@ function neonStore(url: string): AttemptStore {
       await sql`UPDATE auth_attempts SET fails = greatest(fails - 1, 0) WHERE key = ANY(${keys})`;
     },
     async clear(keys) { await init(); await sql`DELETE FROM auth_attempts WHERE key = ANY(${keys})`; },
+    async count(key, window) {
+      await init();
+      // one statement per key (row lock); last_fail holds the window's start for these keys
+      const rows = (await sql`
+        INSERT INTO auth_attempts AS a (key, fails, last_fail) VALUES (${key}, 1, now())
+        ON CONFLICT (key) DO UPDATE SET
+          fails = CASE WHEN a.last_fail <= now() - make_interval(secs => ${window}::float8) THEN 1 ELSE a.fails + 1 END,
+          last_fail = CASE WHEN a.last_fail <= now() - make_interval(secs => ${window}::float8) THEN now() ELSE a.last_fail END
+        RETURNING fails`) as { fails: number }[];
+      return rows[0].fails;
+    },
   };
 }
 
@@ -221,8 +246,16 @@ export async function gate(guards: Guard[]) {
   };
 }
 
+/** A quota, not a failure count: at most `max` uses of `key` in a fixed window of `window`
+    seconds (default 15 min) from the window's first use; then refused until the window
+    ends, however often it is tried (refused uses are counted but don't extend the window).
+    Its keys are separate from gate()'s: use a prefix of its own. true: allowed now. */
+export async function quota(key: string, max: number, window = 15 * MIN): Promise<boolean> {
+  return (await attempts().count(key, window)) <= max;
+}
+
 /** Forget the per-name counts of an account (when the account is removed). Per name+IP
     pairs are left to expire (a day). */
 export async function forgetName(name: string) {
-  await attempts().clear(["login:name:" + name, "pw:name:" + name, "totp:name:" + name]);
+  await attempts().clear(["login:name:" + name, "pw:name:" + name, "totp:name:" + name, "reset:mail:" + name, "email:mail:" + name]);
 }

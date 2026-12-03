@@ -2,7 +2,7 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { startSession, endSession, coachLogin } from "@/lib/auth";
-import { usersReady, hashPassword, needsRehash, NAME_RE, TEAM_NAME, OPERATOR } from "@/lib/users";
+import { usersReady, hashPassword, needsRehash, normalEmail, NAME_RE, TEAM_NAME, OPERATOR } from "@/lib/users";
 import { passwordProblem } from "@/lib/password";
 import { invites, INVITE_TOKEN_RE } from "@/lib/invites";
 import { same, COOKIE_OPTIONS } from "@/lib/session";
@@ -11,6 +11,9 @@ import { checkSecondFactor } from "@/lib/mfa";
 import { reservedName, coachEnvKey, coachNeedsCode } from "@/lib/platform";
 import { gate, clientKey, accountGuards, ownerGuards, LIMITS } from "@/lib/ratelimit";
 import { getT } from "@/lib/i18n/server";
+import { resetAllowed, sendReset, completeReset, signInAfterReset } from "@/lib/resets";
+import { changeEmail, confirmEmail } from "@/lib/emails";
+import { deliverReset, emailMails, later } from "@/lib/mail";
 
 const slow = () => new Promise(r => setTimeout(r, 600)); // makes guessing slower
 
@@ -95,6 +98,9 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const bad = passwordProblem(pass, name, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
+  const rawEmail = String(form.get("email") ?? "").trim();
+  const email = rawEmail ? normalEmail(rawEmail) : null;
+  if (rawEmail && !email) return t.errors.emailInvalid;
   const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   const token = String(form.get("token") ?? "");
@@ -109,7 +115,51 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
     throw e;
   }
   if (version == null) { await invites().release(taken); return t.errors.nameTaken; }
+  // the address only counts once confirmed: a link goes to it (never says if it's taken)
+  if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
   await startSession(name, version);
+  redirect("/");
+}
+
+/* "Glömt lösenordet?" (/login/glomt): the same answer at the same pace whether or not the
+   account or address exists. Before the answer only the per-IP and per-text limits run
+   (the same for every input); finding the account, the token and the mail all happen
+   after the response (resets.ts), and their errors are only logged. */
+export type ForgotResult = { ok: boolean; msg: string } | null;
+export async function forgotPassword(_prev: ForgotResult, form: FormData): Promise<ForgotResult> {
+  const t = await getT();
+  const who = String(form.get("who") ?? "");
+  if (!(await resetAllowed(who, await clientKey()))) return { ok: false, msg: t.errors.tooMany };
+  later("reset", () => sendReset(who, (to, token) => deliverReset(t, to, token)));
+  return { ok: true, msg: t.auth.forgotSent };
+}
+
+/* The confirmation link for an address (/login/bekrafta/<token>), by its button (a POST, so
+   a mail scanner opening the link confirms nothing). */
+export type ConfirmResult = { ok: boolean; msg: string } | null;
+export async function confirmAddress(_prev: ConfirmResult, form: FormData): Promise<ConfirmResult> {
+  const t = await getT();
+  const r = await confirmEmail(String(form.get("token") ?? ""), await clientKey());
+  if (!r.ok) { await slow(); return { ok: false, msg: r.limited ? t.errors.tooMany : t.errors.confirmInvalid }; }
+  return { ok: true, msg: t.auth.confirmDone };
+}
+
+/* The link from the mail (/login/aterstall/<token>): a new password, and his code if his own
+   two-factor is on. Every session ends; then this browser signs in the way /login does with
+   the new password (signInAfterReset: coachLogin, coachNeedsCode), so the operator never gets
+   a coaches' session and a coach SUPER_ADMIN names still gives the env code at /login/kod. */
+export async function resetPassword(_prev: string | null, form: FormData): Promise<string | null> {
+  const t = await getT();
+  const f = (k: string) => String(form.get(k) ?? "");
+  const r = await completeReset({ token: f("token"), pass: f("pass"), pass2: f("pass2"), code: f("code") }, await clientKey(), t);
+  if (!r.ok) return r.msg;
+  const s = await signInAfterReset(r.name, f("pass"), r.codeChecked);
+  if (!s) redirect("/login"); // the password is set; the account changed meanwhile: an ordinary login
+  if (s.codeStep) {
+    (await cookies()).set(PENDING_COOKIE, makePending(r.name, s.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
+    redirect("/login/kod");
+  }
+  await startSession(r.name, s.version);
   redirect("/");
 }
 

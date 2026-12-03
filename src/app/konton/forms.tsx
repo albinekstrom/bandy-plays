@@ -2,7 +2,7 @@
 import { useActionState, useState } from "react";
 import { MIN_PASSWORD } from "@/lib/password";
 import { useT } from "@/lib/i18n/client";
-import { changePassword, removeAccount, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
+import { changePassword, setEmail, removeAccount, setTeamName, teamLogin, createInvite, startTwoFactor, enableTwoFactor, disableTwoFactor, type TwoFactorResult } from "./actions";
 
 const MAX_TEAM_NAME = 60; // as in lib/users (server-only)
 
@@ -15,6 +15,22 @@ export function ChangePasswordForm() {
       <label>{t.accounts.newPassword(MIN_PASSWORD)}<input name="pass" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
       <label>{t.accounts.newPasswordAgain}<input name="pass2" type="password" className="field" autoComplete="new-password" minLength={MIN_PASSWORD} required /></label>
       <button className="btn" type="submit" disabled={pending}>{t.accounts.change}</button>
+      {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
+    </form>
+  );
+}
+
+/* My e-mail address, only for "Glömt lösenordet?": empty removes it. Needs my password. */
+export function EmailForm({ email, confirmed, pending: waiting }: { email: string | null; confirmed: boolean; pending: string | null }) {
+  const t = useT();
+  const [res, action, pending] = useActionState(setEmail, null);
+  return (
+    <form action={action} className="acc-form" key={res?.ok ? res.msg : "email"}>
+      {email && <p className="acc-note">{confirmed ? t.accounts.emailConfirmed(email) : t.accounts.emailUnconfirmed(email)}</p>}
+      {waiting && <p className="acc-note">{t.accounts.emailPending(waiting)}</p>}
+      <label>{t.accounts.emailLabel}<input name="email" type="email" className="field" defaultValue={waiting ?? email ?? ""} autoComplete="email" autoCapitalize="none" spellCheck={false} maxLength={254} /></label>
+      <label>{t.twoFactor.password}<input name="pass" type="password" className="field" autoComplete="current-password" required /></label>
+      <button className="btn" type="submit" disabled={pending}>{t.accounts.emailSave}</button>
       {res && <p className={"msg" + (res.ok ? " ok" : "")} role="status">{res.msg}</p>}
     </form>
   );
