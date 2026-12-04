@@ -6,7 +6,9 @@
    the visitor's browser instead of the API, and shows what needs an account locked.
    premium (access.ts, decided by the page: the team's plan, or the demo's days): the 3D view,
    video export, presentation and the analysis tools (passing lanes, space map and space
-   ahead, pass suggestions). Without it they show locked, with a link to /premium. */
+   ahead, pass suggestions). Without it they show locked, with a link to /premium.
+   offline (the offline page, OfflineView): a copy kept on the device, read only, with no
+   comments; a coach can still present it (Premium as the copy was saved). */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { pollWhileVisible } from "@/lib/poll";
@@ -31,13 +33,14 @@ import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
+import { load3d } from "./load3d";
 import { DemoBanner, Locked, LockIcon, GET_URL } from "./Demo";
 import { useClub } from "@/lib/club";
 import type { Role } from "@/lib/users";
 import type { ScreenState } from "./RemoteControl";
 
 // three.js is only loaded when someone opens the 3D view
-const View3D = dynamic(() => import("./View3D"), { ssr: false });
+const View3D = dynamic(load3d, { ssr: false });
 const VideoExport = dynamic(() => import("./VideoExport"), { ssr: false });
 
 let mapCanvas: HTMLCanvasElement | undefined; // the space map is painted here, then shown as an image
@@ -86,7 +89,7 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false, offline = false }: {
   initial: Play;
   // the open demo: saves stay in this browser, no API calls; daysLeft: of its premium (0 = over)
   demo?: { save: (play: { name: string } & PlayData) => void; daysLeft: number };
@@ -97,6 +100,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
   remote?: boolean;  // presentation with the phone remote (trainers only; the API refuses others)
+  offline?: boolean; // a copy kept on the device, shown without network (see above)
 }) {
   const t = useT();
   const club = useClub(); // the team's name, on a shared link
@@ -1087,7 +1091,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             : <Locked kind="opt" label={t.editor.exportVideo} {...upsell} />}
           {/* the demo's plays are in this browser only: presenting needs an account */}
           {demo ? <Locked kind="opt" label={t.editor.present} onClick={leave} />
-            : !readOnly && (premium ? <Link className="vm-item" href={`/presentera/${initial.id}`} onClick={leave}><Icon name="tv" />{t.editor.present}</Link>
+            : (!readOnly || (offline && me?.role === "admin")) && (premium ? <Link className="vm-item" href={`/presentera/${initial.id}`} onClick={leave}><Icon name="tv" />{t.editor.present}</Link>
               : <Locked kind="opt" label={t.editor.present} {...upsell} />)}
         </div>
       </>}
@@ -1105,8 +1109,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const backText = demo ? t.board.back.demo : me?.role === "team" ? t.board.back.team : t.board.back.mine;
   const backHref = demo ? "/demo" : "/";
 
-  /* ---------- comments (logged-in viewers; never on a shared link or on the big screen) ---------- */
-  const comments = me && !shared && !present && (
+  /* ---------- comments (logged-in viewers; never on a shared link, on the big screen or offline) ---------- */
+  const comments = me && !shared && !present && !offline && (
     <Comments
       playId={initial.id}
       team={me.role === "team"}

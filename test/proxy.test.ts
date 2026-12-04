@@ -64,6 +64,19 @@ test("/premium is open to visitors; Stripe's webhook skips the proxy (it is sign
   assert.equal(await outcome("/api/stripex"), 401);
 });
 
+test("offline viewing: the service worker, the offline page, the manifest and icons skip the proxy (no session, no cookie)", () => {
+  for (const path of ["/sw.js", "/offline", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/maskable-512.png", "/icon.svg", "/apple-icon.png"]) {
+    assert.ok(!matched(path), path);
+  }
+  // what the offline page reads is behind a session
+  assert.ok(matched("/api/offline"));
+});
+
+test("/api/offline needs a session", async () => {
+  assert.equal(await outcome("/api/offline"), 401);
+  assert.equal(await outcome("/api/offline?ids=a,b"), 401);
+});
+
 const setCookie = (r: Response) => r.headers.get("set-cookie") ?? "";
 
 test("rolling sign-in: a session older than a day is re-issued for a year, same name and version", async () => {

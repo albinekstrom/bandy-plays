@@ -123,8 +123,10 @@ test("Gratis: every write works as before; Premium's routes (presentation, the p
   assert.deepEqual(await lineup.saveLineup((await import("../src/lib/lineup")).defaultLineup()), { ok: true });
   assert.equal((await konton.createInvite())?.ok, true);
   // Premium: the editor gets premium=false, /presentera sends to /premium, the remote's API answers 403
-  const el = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as { props: { children: { props: { premium: boolean } } } };
-  assert.equal(el.props.children.props.premium, false);
+  // the page's children: the editor and the offline copy (KeepPlay); both get the plan
+  type El = { props: { children: { props: { premium: boolean } }[] } };
+  const el = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as El;
+  assert.deepEqual(el.props.children.map(c => c.props.premium), [false, false]);
   assert.match(decodeURIComponent(await thrown(() => present({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) }))), /;\/premium;/);
   const open = await remote.POST(json("POST", { playId: PLAY }));
   assert.equal(open.status, 403);
@@ -134,8 +136,8 @@ test("Gratis: every write works as before; Premium's routes (presentation, the p
   // with Premium (the operator's trial): the same requests are let through
   await plansLib.plans().set(B, { status: "trial", ends: access.addDays(access.todayIn(), 10) }, "olof", "trial");
   assert.equal(await access.hasPremium(B), true);
-  const el2 = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as { props: { children: { props: { premium: boolean } } } };
-  assert.equal(el2.props.children.props.premium, true);
+  const el2 = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as El;
+  assert.deepEqual(el2.props.children.map(c => c.props.premium), [true, true]);
   assert.equal(await thrown(() => present({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })), "");
   const made = await remote.POST(json("POST", { playId: PLAY }));
   assert.equal(made.status, 201);
