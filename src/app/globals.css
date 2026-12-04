@@ -485,6 +485,23 @@ select.field{appearance:auto}
 .pop-yn .btn{min-height:var(--h-lg)}
 @media (prefers-reduced-motion:reduce){.pop-card{animation:none}}
 
+/* ---------- AI-förslag (AiCoach.tsx): the description, then the proposal playing on a preview rink ---------- */
+.pop-card.ai-card{max-width:640px;max-height:calc(100dvh - 32px);overflow-y:auto}
+.ai-card p{margin:0}
+.ai-intro{color:var(--skiffer)}
+.ai-field{display:flex;flex-direction:column;gap:4px}
+.ai-field textarea{width:100%;font:inherit}
+.ai-note{padding:8px 12px;border-left:4px solid var(--barnsten);background:var(--gul-bg)}
+.ai-busy{font-weight:600}
+.ai-count{font-size:var(--fs-sm);color:var(--skiffer)}
+.ai-confirm{display:flex;flex-direction:column;gap:8px;padding:12px;border-left:4px solid var(--rosa);background:#fff}
+.ai-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ai-preview{display:flex;flex-direction:column;gap:6px}
+.ai-privacy{font-size:var(--fs-xs);color:var(--skiffer)}
+.ai-privacy a{color:inherit}
+.steps-bar .ai-btn{white-space:nowrap}
+@media (max-width:480px){.ai-actions .btn{flex:1 1 100%}}
+
 /* ---------- quiz ---------- */
 .quiz{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-left:4px solid var(--bla);background:var(--frost);font-size:var(--fs-md)}
 .quiz.ok{border-left-color:var(--gron);background:var(--gron-bg)}

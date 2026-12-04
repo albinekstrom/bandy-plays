@@ -31,6 +31,7 @@ import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
+import AiCoach from "./AiCoach";
 import { DemoBanner, Locked, LockIcon, GET_URL } from "./Demo";
 import { useClub } from "@/lib/club";
 import type { Role } from "@/lib/users";
@@ -86,11 +87,12 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false, ai = false }: {
   initial: Play;
   // the open demo: saves stay in this browser, no API calls; daysLeft: of its premium (0 = over)
   demo?: { save: (play: { name: string } & PlayData) => void; daysLeft: number };
   premium?: boolean; // the team has Premium (or the demo's premium days are left): see above
+  ai?: boolean; // the team has the AI coach (aiAllowed): "AI-förslag" in edit mode
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -162,6 +164,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const [autoOpts, setAutoOpts] = useState({ us: true, them: true });
   const [sel, setSel] = useState<string | null>(null);
   const [selArrow, setSelArrow] = useState<string | null>(null); // run tapped to reshape
+  const [aiOpen, setAiOpen] = useState(false); // "AI-förslag": next steps proposed from the last step
   const [notice, setNotice] = useState<string | null>(null); // why something can't be done // player picked in edit mode (for his task)
   const lastTap = useRef<{ id: string; at: number } | null>(null);
   const quizTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -740,6 +743,16 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     if (step.arrows.length && next && !next.arrows.length && !next.text) { setK(kk + 1); return; }
     commitLine((s, doc) => { const c = s.slice(); c.splice(kk + 1, 0, stepAfter(c, kk, doc.pieces)); return c; });
     setK(kk + 1);
+  };
+  /** An accepted AI proposal: the line from step `base` (its last) on, through the same commit
+      and autosave as any edit. false if the line changed since it was asked for. */
+  const acceptAi = (base: number, add: Step[]) => {
+    const cur = lineSteps(dataRef.current, line);
+    if (cur.length - 1 !== base || cur[base]?.id !== add[0]?.id) return false;
+    stop();
+    commit(d => writeLine(d, line, [...lineSteps(d, line).slice(0, base), ...add]));
+    setK(base);
+    return true;
   };
   const removeStep = () => {
     if (steps.length < 2) return;
@@ -1447,6 +1460,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             {viewButton}
           </> : <>
             {viewButton}
+            {ai && !demo && (
+              <button className="btn light ai-btn" type="button" onClick={() => { stop(); setAiOpen(true); }} disabled={playing}>{t.ai.button}</button>
+            )}
             <button className="btn light step-rm" type="button" onClick={() => setAskRemove(true)} disabled={playing || steps.length < 2 || kk !== steps.length - 1 || (line !== null && kk <= own)} aria-label={t.editor.removeLast} title={t.editor.removeLastTitle}>
               <Icon name="trash" /><span className="btn-text">{t.editor.removeLast}</span>
             </button>
@@ -1486,6 +1502,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             </div>
           </div>
         </div>
+      )}
+
+      {aiOpen && (
+        <AiCoach open={{ playId: initial.id, name, pieces: data.pieces, steps, ...(data.sport !== undefined ? { sport: data.sport } : {}) }}
+          onClose={() => setAiOpen(false)} onAccept={acceptAi} />
       )}
 
       {video && <VideoExport name={name} pieces={data.pieces} steps={steps} sport={sport} zone={zone ?? undefined} showThem={showThem} onClose={() => setVideo(false)} />}
