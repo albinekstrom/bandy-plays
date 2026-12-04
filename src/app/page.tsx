@@ -23,6 +23,7 @@ import PremiumNotice from "@/components/PremiumNotice";
 import { needsEmail } from "@/lib/emails";
 import EmailPrompt from "@/components/EmailPrompt";
 import { hasPremium, teamPremium } from "@/lib/access";
+import { clubAdminOf } from "@/lib/clubadmin";
 import { ForgetOffline, OfflineBar } from "@/components/OfflineKeep";
 import { accountOf } from "@/lib/offline/copies";
 
@@ -69,6 +70,7 @@ export default async function Home() {
   const shared = admin ? await u.teamPlays(me.team) : [];
   const counts = await comments().counts(plays.map(p => p.id));
   const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
+  const clubAdmin = admin && !!(await clubAdminOf(me)); // the club page is a tab for him
   // a trainer without an address must give one (EmailPrompt); an old unconfirmed one is offered
   const askEmail = admin && (await needsEmail(me));
   const oldEmail = askEmail ? (await u.email(me.name))?.email ?? null : null;
@@ -76,7 +78,7 @@ export default async function Home() {
   const now = new Date();
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" actions={admin && <>
+      <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" club={clubAdmin} actions={admin && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
         <NewPlayButton />
       </>} />

@@ -444,3 +444,157 @@ test("pg: the audit log filters by event, name (or the account acted on), time; 
   assert.equal((await L.query({ to: new Date(Date.now() - 86400_000).toISOString() }, 10)).length, 0);
   assert.deepEqual((await L.query({}, 1, 1)).map(e => e.event), ["account-lock"]);
 });
+
+test("pg: clubs (#60): init only adds; club admins are coaches of the club; requests, one-time links, licences and Stripe order", async () => {
+  const before1 = JSON.stringify([
+    (await pg.query("SELECT id, name, country, created_at FROM clubs ORDER BY id")).rows,
+    (await pg.query("SELECT * FROM teams ORDER BY id")).rows,
+    (await pg.query("SELECT * FROM memberships ORDER BY name, team_id")).rows,
+  ]);
+  const snap0 = await snapshot();
+  const CL = await import("../src/lib/clubs");
+  const C = CL.clubs();
+  await Promise.all([C.admins("none"), CL.clubStore().admins("none")]); // two inits (a second instance runs its own)
+  // nothing existing changed: clubs keep their rows (the new column is null), no play, setting or account touched
+  assert.equal(JSON.stringify([
+    (await pg.query("SELECT id, name, country, created_at FROM clubs ORDER BY id")).rows,
+    (await pg.query("SELECT * FROM teams ORDER BY id")).rows,
+    (await pg.query("SELECT * FROM memberships ORDER BY name, team_id")).rows,
+  ]), before1);
+  assert.equal(await snapshot(), snap0);
+  assert.equal((await one("SELECT count(*)::int AS n FROM clubs WHERE official_domain IS NOT NULL")).n, 0);
+
+  // a club with two teams and its coaches
+  const X = await u.createClub("Klubb X");
+  const X1 = (await u.createTeam({ name: "X1", clubId: X })).id;
+  const X2 = (await u.createTeam({ name: "X2", clubId: X })).id;
+  await u.add("xa", "h", "admin", X1);
+  await u.add("xb", "h", "admin", X2);
+  await u.add("xp", "h", "player", X1);
+  // only a coach (role admin) in one of the club's teams: never the operator, a team account,
+  // a player account or another club's coach
+  for (const n of ["olof", "laget", "xp", "cia", "nobody"]) assert.equal(await C.addAdmin(X, n, "t"), false, n);
+  assert.equal(await C.addAdmin(X, "xa", "t"), true);
+  assert.equal(await C.addAdmin(X, "xa", "t"), false); // already
+  assert.equal(await C.isAdmin(X, "xa"), true);
+  assert.equal(await C.isAdmin(F, "xa"), false);
+  // the last one stays; replaced in one step
+  assert.equal(await C.removeAdmin(X, "xa"), "last");
+  assert.equal(await C.replaceAdmin(X, "xa", "cia", "t"), "not-allowed");
+  assert.deepEqual((await C.admins(X)).map(a => a.name), ["xa"]); // the refused one deleted nothing
+  assert.equal(await C.replaceAdmin(X, "xa", "xa", "t"), "not-allowed");
+  assert.equal(await C.replaceAdmin(X, "nobody", "xb", "t"), "missing");
+  assert.equal(await C.replaceAdmin(X, "xa", "xb", "t"), "ok");
+  assert.deepEqual((await C.admins(X)).map(a => a.name), ["xb"]);
+  // a demoted account is no admin (checked on every read), and doesn't count for "the last"
+  await C.addAdmin(X, "xa", "t");
+  await u.add("xf", "h", "admin", X1); // so xa is not the team's last admin
+  assert.equal((await u.setRole("xa", "player")).ok, true);
+  assert.equal(await C.isAdmin(X, "xa"), false);
+  assert.equal(await C.removeAdmin(X, "xb"), "last");
+  await u.setRole("xa", "admin");
+  assert.equal(await C.removeAdmin(X, "xb"), "ok");
+  await C.addAdmin(X, "xb", "t");
+
+  // the official domain
+  await C.setDomain(X, "klubbx.se");
+  assert.equal(await C.domain(X), "klubbx.se");
+  assert.deepEqual([...(await C.domains())], [[X, "klubbx.se"]]);
+
+  // requests: one pending per coach and club (the partial unique index); approving adds him in the same statement
+  await u.add("xc", "h", "admin", X2);
+  const r1 = await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv", role: "coach", phone: "070-1234567" });
+  assert.equal(r1.ok, true);
+  assert.deepEqual(await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv", role: "coach", phone: "070-1234567" }), { ok: false, why: "pending" });
+  const id1 = (r1 as { id: string }).id;
+  const d = await C.decide(id1, "approved", "xb", "admin");
+  assert.deepEqual([d?.status, d?.decidedBy, d?.how], ["approved", "xb", "admin"]);
+  assert.deepEqual([d?.role, d?.phone], ["coach", "070-1234567"]);
+  assert.equal(await C.isAdmin(X, "xc"), true);
+  assert.equal(await C.decide(id1, "denied", "xb", "admin"), null); // decided once
+  // a request from a coach who has since left the club is not approved (denying still works)
+  await u.add("xd", "h", "admin", X2);
+  const r2 = (await C.createRequest({ club: X, name: "xd", email: "xd@gmail.com", note: "hej", locale: "en", role: "chair", phone: "+46 70 123 45 67" })) as { id: string };
+  await pg.query("DELETE FROM memberships WHERE name = 'xd'");
+  assert.equal(await C.decide(r2.id, "approved", "olof", "operator"), null);
+  assert.equal((await C.decide(r2.id, "denied", "olof", "operator"))?.status, "denied");
+  assert.equal(await C.isAdmin(X, "xd"), false);
+  assert.deepEqual((await C.requests({ club: X })).map(r => r.status).sort(), ["approved", "denied"]);
+  assert.equal(await C.request("not-a-uuid"), null);
+
+  // verification links: only the hash stored, one use, an expired one nothing; a new one ends older unused ones
+  await u.add("xe", "h", "admin", X1);
+  const r3 = (await C.createRequest({ club: X, name: "xe", email: "xe@gmail.com", note: null, locale: "sv", role: "coach", phone: "070-1234567" })) as { id: string };
+  const t1 = await C.createVerification(r3.id, "kansli@klubbx.se");
+  assert.equal((await one(`SELECT count(*)::int AS n FROM club_admin_verifications WHERE token_hash = '${t1}'`)).n, 0);
+  const t2 = await C.createVerification(r3.id, "kansli@klubbx.se");
+  assert.equal(await C.verification(t1), null);
+  assert.deepEqual(await C.verification(t2), { requestId: r3.id, email: "kansli@klubbx.se" });
+  assert.deepEqual(await C.useVerification(t2), { requestId: r3.id, email: "kansli@klubbx.se" });
+  assert.equal(await C.useVerification(t2), null);
+  const t3 = await C.createVerification(r3.id, "kansli@klubbx.se");
+  await pg.query(`UPDATE club_admin_verifications SET expires_at = now() - interval '1 second' WHERE used_at IS NULL`);
+  assert.equal(await C.verification(t3), null);
+  assert.equal(await C.useVerification(t3), null);
+
+  // billing: Stripe events in (created, id) order; licences never beyond the quantity
+  const ch = (eventAt: number, eventId: string, o: Partial<import("../src/lib/clubs").ClubStripeChange>) =>
+    ({ plan: null, qty: null, collection: null, customer: null, subscription: null, reason: "x", ...o, eventAt, eventId });
+  await C.linkCustomer(X, "cus_x");
+  await C.linkCustomer(X, "cus_other");
+  assert.equal((await C.billing(X))!.customer, "cus_x");
+  // no running subscription: no licence is given (the SQL checks it too)
+  assert.equal(await C.assign(X, X1, "premium", "xb"), "not-running");
+  assert.deepEqual(await C.applyStripe(X, ch(100, "evt_100", { plan: { status: "premium", ends: null }, subscription: "sub_x", qty: { premium: 2, premium_unlimited: 0 }, collection: "invoice" })), { applied: true, dropped: [] });
+  assert.equal(await C.assign(X, X1, "premium", "xb"), "ok");
+  assert.equal(await C.assign(X, X2, "premium_unlimited", "xb"), "full");
+  assert.equal(await C.assign(X, X2, "premium", "xb"), "ok");
+  const X3 = (await u.createTeam({ name: "X3", clubId: X })).id;
+  assert.equal(await C.assign(X, X3, "premium", "xb"), "full");
+  assert.equal(await C.assign(X, B, "premium", "xb"), "not-in-club");
+  assert.equal(await C.move(X, X2, X1, "xb"), "taken");
+  assert.equal(await C.move(X, X2, B, "xb"), "not-in-club");
+  // a subscription that has ended: nothing is given or moved
+  await pg.query(`UPDATE club_billing SET status = 'cancelled', ends_on = current_date - 1 WHERE club_id = '${X}'`);
+  assert.equal(await C.move(X, X2, X3, "xb", "sub_own"), "not-running");
+  await pg.query(`UPDATE club_billing SET status = 'premium', ends_on = NULL WHERE club_id = '${X}'`);
+  assert.equal(await C.move(X, X2, X3, "xb", "sub_own"), "ok");
+  assert.equal((await C.licenceOf(X3))?.replaced, "sub_own");
+  assert.deepEqual((await C.licenceOf(X3))?.billing?.qty, { premium: 2, premium_unlimited: 0 });
+  // an older event: nothing; the same second: the id decides
+  assert.deepEqual(await C.applyStripe(X, ch(90, "evt_090", { qty: { premium: 0, premium_unlimited: 0 } })), { applied: false, dropped: [] });
+  assert.deepEqual(await C.applyStripe(X, ch(100, "evt_099", { plan: { status: "basic", ends: null } })), { applied: false, dropped: [] });
+  assert.equal((await C.billing(X))!.status, "premium");
+  // lowered to 1: the newest (X3's, moved from X2's later assignment) goes, in the same transaction
+  await pg.query(`UPDATE club_licences SET assigned_at = now() - interval '1 hour' WHERE team_id = '${X1}'`);
+  assert.deepEqual(await C.applyStripe(X, ch(101, "evt_101", { qty: { premium: 1, premium_unlimited: 0 } })), { applied: true, dropped: [X3] });
+  assert.deepEqual((await C.licences(X)).map(l => l.team), [X1]);
+  assert.deepEqual((await C.billing(X))!, {
+    club: X, status: "premium", ends: null, qty: { premium: 1, premium_unlimited: 0 }, collection: "invoice",
+    customer: "cus_x", subscription: "sub_x", eventAt: 101, eventId: "evt_101", qtyAt: 101, qtyId: "evt_101", paidAt: null,
+  });
+  // an event without quantities (an invoice, paid) moves only the status cursor: a
+  // later-arriving older event with quantities still sets them; paid_at is set once
+  assert.deepEqual(await C.applyStripe(X, ch(110, "evt_110", { paid: true })), { applied: true, dropped: [] });
+  const paidAt = (await C.billing(X))!.paidAt;
+  assert.ok(paidAt);
+  assert.deepEqual(await C.applyStripe(X, ch(105, "evt_105", { plan: { status: "basic", ends: null }, qty: { premium: 3, premium_unlimited: 0 }, collection: "card" })), { applied: true, dropped: [] });
+  let bx = (await C.billing(X))!;
+  assert.deepEqual([bx.status, bx.qty, bx.collection, bx.eventAt, bx.qtyAt], ["premium", { premium: 3, premium_unlimited: 0 }, "card", 110, 105]);
+  assert.deepEqual(await C.applyStripe(X, ch(104, "evt_104", { qty: { premium: 9, premium_unlimited: 0 } })), { applied: false, dropped: [] });
+  await C.applyStripe(X, ch(111, "evt_111", { paid: true }));
+  bx = (await C.billing(X))!;
+  assert.deepEqual([bx.qty.premium, bx.paidAt], [3, paidAt]);
+  await C.applyStripe(X, ch(112, "evt_112", { qty: { premium: 1, premium_unlimited: 0 }, collection: "invoice" }));
+  assert.equal(await C.clubOfStripe({ customer: null, subscription: "sub_x" }), X);
+  assert.equal(await C.clubOfStripe({ customer: "cus_x", subscription: "sub_unknown" }), X);
+  assert.equal(await C.clubOfStripe({ customer: "cus_none", subscription: null }), null);
+  // Premium through the licence, read from SQL; a team's own plan is untouched
+  const A = await import("../src/lib/access");
+  assert.deepEqual([(await A.teamPremium(X1)).source, await A.premiumTier(X1)], ["club", "premium"]);
+  assert.equal(await A.hasPremium(X3), false);
+  assert.equal((await one(`SELECT count(*)::int AS n FROM team_status WHERE team_id IN ('${X1}', '${X2}', '${X3}')`)).n, 0);
+  assert.equal(await C.unassign(X, X1), true);
+  assert.equal(await C.unassign(X, X1), false);
+  assert.equal((await C.allLicences()).size, 0);
+});

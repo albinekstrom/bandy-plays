@@ -267,6 +267,7 @@ select.field{appearance:auto}
 .play-meta:empty{display:none}
 .play-shared,.play-comments{display:inline-flex;align-items:center;gap:6px;color:var(--natt)}
 .play-shared{font-weight:600}
+.newplay{position:relative;display:inline-flex}
 .pmenu-btn{display:flex;align-items:center;justify-content:center;width:var(--h-md);min-width:var(--h-md);padding:0;background:#fff;text-indent:0}
 .pmenu-btn[aria-expanded="true"]{background:var(--natt);color:#fff}
 .pmenu-list{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:240px;display:flex;flex-direction:column;padding:6px 0;
@@ -513,6 +514,20 @@ select.field{appearance:auto}
 .optin input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--rosa);cursor:pointer}
 .gate-form label.optin{margin:2px 0 14px}
 
+/* ---------- AI-förslag (AiCoach.tsx): the description, then the proposal playing on a preview rink ---------- */
+.pop-card.ai-card{max-width:640px;max-height:calc(100dvh - 32px);overflow-y:auto}
+.ai-card p{margin:0}
+.ai-intro{color:var(--skiffer)}
+.ai-field{display:flex;flex-direction:column;gap:4px}
+.ai-field textarea{width:100%;font:inherit}
+.ai-note{padding:8px 12px;border-left:4px solid var(--barnsten);background:var(--gul-bg)}
+.ai-busy{font-weight:600}
+.ai-count{font-size:var(--fs-sm);color:var(--skiffer)}
+.ai-confirm{display:flex;flex-direction:column;gap:8px;padding:12px;border-left:4px solid var(--rosa);background:#fff}
+.ai-actions{display:flex;flex-wrap:wrap;gap:8px}
+.ai-preview{display:flex;flex-direction:column;gap:6px}
+@media (max-width:480px){.ai-actions .btn{flex:1 1 100%}}
+
 /* ---------- quiz ---------- */
 .quiz{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;padding:8px 12px;border-left:4px solid var(--bla);background:var(--frost);font-size:var(--fs-md)}
 .quiz.ok{border-left-color:var(--gron);background:var(--gron-bg)}
@@ -530,6 +545,20 @@ select.field{appearance:auto}
 .lane-open{stroke:var(--gron-ljus);stroke-width:.4}
 .lane-risky{stroke:var(--barnsten-ljus);stroke-width:.35;stroke-dasharray:1 .8}
 .lane-closed{stroke:var(--rod);stroke-width:.2;stroke-dasharray:.3 .9;opacity:.6}
+.keep{pointer-events:none}
+.keep-path{fill:none;stroke:var(--natt);stroke-width:.3;stroke-dasharray:.9 .7;stroke-linecap:round}
+.keep-me{fill:#fff;stroke-width:.35}
+.keep-opp{fill:none;stroke-width:.3;stroke-dasharray:.5 .35}
+.keep-t{font:700 1.5px var(--body);fill:var(--natt);text-anchor:middle}
+g.keep-free circle{stroke:var(--gron)}
+g.keep-pressed circle{stroke:var(--barnsten)}
+g.keep-closed circle{stroke:var(--rod)}
+.keep-chip{display:inline-block;margin-right:12px;padding-left:8px;border-left:4px solid;white-space:nowrap;font-variant-numeric:tabular-nums}
+.keep-chip i{font-style:normal;font-weight:600}
+span.keep-free{border-color:var(--gron)}span.keep-free i{color:var(--gron)}
+span.keep-pressed{border-color:var(--barnsten)}span.keep-pressed i{color:var(--barnsten)}
+span.keep-closed{border-color:var(--rod)}span.keep-closed i{color:var(--rod)}
+.keep-hint b{font-weight:700}
 .lg-open{color:var(--gron)}
 .lg-risky{color:var(--barnsten)}
 .lg-closed{color:var(--rod)}
@@ -739,6 +768,8 @@ body:has(.v3d) .offline-pill{display:none}
 /* edit mode: the tools in one row above the rink, then whether it is saved and Ångra */
 .tools-bar{grid-area:tools;display:flex;align-items:center;gap:4px;min-width:0;overflow-x:auto}
 .tools-bar .tool{flex:1 1 0;min-width:96px;max-width:none}
+.tools-auto{display:flex;gap:4px;flex:none;margin-left:8px}
+.tools-auto .tg{white-space:nowrap}
 .tools-end{display:flex;align-items:center;gap:10px;flex:none;margin-left:8px}
 .tools-end .save{min-width:72px;text-align:right}
 
@@ -831,10 +862,6 @@ body:has(.v3d) .offline-pill{display:none}
 .vm-check input{width:22px;height:22px;margin:0;flex:none;accent-color:var(--natt)}
 .vm-check input:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
 .vm-check small{display:block;font:400 13px/1.3 var(--body);color:var(--skiffer)}
-.vm-legend{display:flex;flex-direction:column;gap:6px;font-size:var(--fs-sm);line-height:1.3;color:var(--skiffer)}
-.vm-legend span{display:flex;align-items:center;gap:10px}
-.vm-sq,.vm-rd{flex:none;width:18px;height:18px;border:2px solid var(--natt)}
-.vm-rd{border-radius:50%}
 .vm-sep{margin:0 -18px;border:0;border-top:2px solid var(--frost)}
 .vm-items{display:flex;flex-direction:column;margin:-6px -18px 0}
 .vm-item{display:flex;align-items:center;gap:12px;width:100%;min-height:var(--h-md);padding:0 18px;border:0;background:transparent;cursor:pointer;
@@ -886,6 +913,8 @@ body:has(.v3d) .offline-pill{display:none}
   .editor.editing .tools-h{display:block}
   .editor.editing .tools-list{flex:none;flex-direction:column;gap:0}
   .editor.editing .tools-bar .tool{flex:none;min-width:0;min-height:48px;justify-content:flex-start;gap:12px;padding:0 14px;font-size:17px;margin-top:-2px}
+  .editor.editing .tools-auto{flex-direction:column;gap:0;margin:0}
+  .editor.editing .tools-auto .tg{min-height:48px;padding:6px 14px;text-align:left;white-space:normal;line-height:1.2;margin-top:-2px}
   .editor.editing .tools-end{margin:auto 0 0;flex-direction:column;align-items:stretch;gap:8px}
   .editor.editing .tools-end .btn{justify-content:flex-start}
   .editor.editing .tools-end .save{min-width:0;min-height:32px;text-align:left}
@@ -1100,7 +1129,8 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .pf-facts dt{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
 .pf-facts dd{margin:0;font-weight:600}
 .pf-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff}
+.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff;min-width:0}
+.pf-act .code-row .field{flex:1 1 0;min-width:0}
 .pf-act-h{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
 .pf-act .btn{white-space:nowrap;padding:0 10px}
 .pf-row-acts{display:flex;gap:8px}
@@ -1344,3 +1374,25 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .prem-state{font-weight:600;font-size:var(--fs-lg)}
 .prem-act{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:auto;padding-top:6px}
 .prem-yours{margin:auto 0 0;padding-top:6px;font:800 var(--fs-label) var(--head);text-transform:uppercase;letter-spacing:.06em;color:var(--rod)}
+
+/* /klubb (club admins) and the request on Inställningar */
+.club-fs{margin:0;padding:0;border:0;min-width:0;display:contents}
+.club-qty{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.club-qty label{min-width:0}
+.club-qty .field{width:100%}
+.club-pay{display:flex;flex-wrap:wrap;gap:6px 20px}
+.club-pay label{flex-direction:row;align-items:center;gap:8px;color:var(--natt);font-size:var(--fs-md)}
+.club-pay input{width:20px;height:20px;margin:0;accent-color:var(--natt)}
+.club-note{min-height:64px;padding:8px 12px;resize:vertical}
+.club-teams{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.club-team{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-bottom:1px solid var(--isgra)}
+.club-team-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px}
+.club-chip{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
+.club-chip.on{color:var(--gron)}
+.club-team-acts{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.club-act{display:flex;flex-direction:column;gap:4px}
+.club-act:has(.field) .club-fs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.club-inline{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--skiffer);font-weight:600}
+.club-quote{white-space:pre-wrap;border-left:3px solid var(--isgra);padding-left:8px}
+.pf-signals{margin:0;padding-left:18px;font-size:var(--fs-sm);display:flex;flex-direction:column;gap:2px}
+.pf-domain{flex-wrap:wrap;max-width:420px}

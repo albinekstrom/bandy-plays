@@ -10,7 +10,7 @@
 import type { PlayData } from "./types";
 import { SPORTS } from "./sports";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 type Data = PlayData & Record<string, unknown> & { v?: number };
 
@@ -23,6 +23,11 @@ const MIGRATIONS: Record<number, (d: Data) => Data> = {
   // 2 → 3: optional `sport` (an id in src/lib/sports). Plays without it are bandy
   // (sportOf), so nothing is filled in here and nothing is rewritten.
   2: d => d,
+  // 3 → 4: a step's optional `autoThem` / `autoUs` (the opponents / our other players are
+  // placed in it automatically: src/lib/defence.ts, auto.ts) and `glide` (curved ways for
+  // players who move without a drawn run). Steps without them read as off / straight, so
+  // nothing is filled in and nothing is rewritten.
+  3: d => d,
 };
 
 /** The play's data in the current format. Plays from a newer version are left as they are. */
@@ -76,7 +81,9 @@ const isStep = (v: unknown) => isObj(v) && isId(v.id) && opt(v.text, t => isStr(
   isObj(v.pos) && Object.keys(v.pos).length <= 60 && Object.values(v.pos).every(isPos) &&
   isObj(v.ball) && (v.ball.holder === null || isId(v.ball.holder)) && isNum(v.ball.x) && isNum(v.ball.y) &&
   list(v.arrows, 100, isArrow) && opt(v.passAt, isNum) &&
-  opt(v.notes, n => isObj(n) && Object.keys(n).length <= 60 && Object.values(n).every(t => isStr(t, 500)));
+  opt(v.notes, n => isObj(n) && Object.keys(n).length <= 60 && Object.values(n).every(t => isStr(t, 500))) &&
+  opt(v.glide, g => isObj(g) && Object.keys(g).length <= 60 && Object.values(g).every(w => list(w, 8, isPt))) &&
+  opt(v.autoThem, a => typeof a === "boolean") && opt(v.autoUs, a => typeof a === "boolean");
 
 /** The play data if every known field is valid, else null. Unknown fields are kept and
     missing optional fields get their defaults (a step's text is always a string). */

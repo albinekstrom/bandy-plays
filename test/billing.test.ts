@@ -104,6 +104,36 @@ test("the quota counts only proposals made on paid Premium: a team moving to Pre
   assert.deepEqual(await Bl.reportAiUsage("ptq", 3, now), { used: 6, included: 3, billed: 0 });
 });
 
+test("aiQuotaState: paid Premium counts what was made on it, a trial every proposal; none for the unlimited tiers and Gratis", async () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  await stripeTeam("pq", "premium_unlimited");
+  await Bl.reportAiUsage("pq", 2, now); // not on paid Premium: not against the quota
+  assert.equal(await Bl.aiQuotaState("pq", now), null);
+  await stripeTeam("pq", "premium");
+  assert.deepEqual(await Bl.aiQuotaState("pq", now), { used: 0, included: 3, billed: true });
+  await Bl.reportAiUsage("pq", 3, now);
+  assert.deepEqual(await Bl.aiQuotaState("pq", now), { used: 3, included: 3, billed: true });
+  assert.deepEqual(await Bl.aiQuotaState("pq", new Date("2027-01-02T12:00:00Z")), { used: 0, included: 3, billed: true }); // a new month
+  await P.plans().set("pqt", { status: "trial", ends: "2099-01-01" }, "olof", "trial");
+  await Bl.reportAiUsage("pqt", 2, now);
+  assert.deepEqual(await Bl.aiQuotaState("pqt", now), { used: 2, included: 3, billed: false }); // can't be billed
+  assert.equal(await Bl.aiQuotaState("nobody", now), null);
+});
+
+test("past the quota without the coach's yes: counted, never billed", async () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  await stripeTeam("pn", "premium");
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await Bl.reportAiUsage("pn", 3, now);
+    assert.deepEqual(await Bl.reportAiUsage("pn", 1, now, { confirmed: false }), { used: 4, included: 3, billed: 0 });
+    assert.equal(sent.length, 0);
+    assert.deepEqual(await Bl.reportAiUsage("pn", 1, now, { confirmed: true }), { used: 5, included: 3, billed: 1 });
+    assert.deepEqual(sent.map(x => x.identifier), ["ai:pn:2026-12:p5"]);
+  } finally { console.warn = warn; }
+});
+
 test("a failed meter event is tried again once; failing twice it is kept, shown and resent with the same identifier", async () => {
   const now = new Date("2026-12-04T12:00:00Z");
   await stripeTeam("pr", "premium");

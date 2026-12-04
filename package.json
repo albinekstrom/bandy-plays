@@ -10,9 +10,11 @@
     "check": "tsc --noEmit && eslint",
     "test": "node --conditions react-server --import tsx --test \"test/**/*.test.ts\"",
     "totp:new": "tsx scripts/totp-new.ts",
-    "operator:new": "node --conditions react-server --import tsx scripts/operator-new.ts"
+    "operator:new": "node --conditions react-server --import tsx scripts/operator-new.ts",
+    "ai:eval": "tsx scripts/ai-eval.ts"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.17.0",
     "@neondatabase/serverless": "^1.2.1",
     "next": "16.4.6",
     "qrcode": "^1.5.4",

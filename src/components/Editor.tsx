@@ -6,7 +6,7 @@
    the visitor's browser instead of the API, and shows what needs an account locked.
    premium (access.ts, decided by the page: the team's plan, or the demo's days): the 3D view,
    video export, presentation and the analysis tools (passing lanes, space map and space
-   ahead, pass suggestions). Without it they show locked, with a link to /premium.
+   ahead, pass suggestions, "if he keeps the ball"). Without it they show locked, with a link to /premium.
    offline (the offline page, OfflineView): a copy kept on the device, read only, with no
    comments; a coach can still present it (Premium as the copy was saved). */
 import Link from "next/link";
@@ -26,13 +26,16 @@ import {
 } from "@/lib/play";
 import { choicesAt, everyStep, lineName, lineSteps, ownFrom, receiverAt, settleLines, writeLine, type Line } from "@/lib/lines";
 import { laneStatus, type Lane } from "@/lib/lanes";
-import { autoPlace } from "@/lib/auto";
+import { autoPlacedBy, setStepAuto, withAuto } from "@/lib/defence";
+import { appendProposal } from "@/lib/aiCoach/draft";
 import { spaceControl, CELL } from "@/lib/space";
 import { AHEAD, frameAhead, holderAhead, timeline } from "@/lib/future";
+import { keepBall } from "@/lib/keep";
 import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
+import AiCoach from "./AiCoach";
 import { load3d } from "./load3d";
 import { DemoBanner, Locked, LockIcon, GET_URL } from "./Demo";
 import { useClub } from "@/lib/club";
@@ -89,11 +92,12 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false, offline = false }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false, ai = false, offline = false }: {
   initial: Play;
   // the open demo: saves stay in this browser, no API calls; daysLeft: of its premium (0 = over)
   demo?: { save: (play: { name: string } & PlayData) => void; daysLeft: number };
   premium?: boolean; // the team has Premium (or the demo's premium days are left): see above
+  ai?: boolean; // a trainer: "AI-förslag" in edit mode (without Premium its panel says so, with a link)
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -109,7 +113,14 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const readOnly = readOnlyProp || unknownSport;
   const [name, setName] = useState(initial.name);
   // all of the play's data, fields this version doesn't know included, so saving never drops them
-  const [data, setData] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
+  const [data, setDataRaw] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
+  // every change goes through here: the steps that have "Motståndare automatiskt" or "Placera
+  // egna övriga automatiskt" on are placed again after it (src/lib/defence.ts). Opening a play
+  // never comes here, so it is never rewritten.
+  const setData = useCallback((fn: (d: PlayData) => PlayData) => setDataRaw(prev => {
+    const next = fn(prev);
+    return next === prev ? prev : withAuto(next);
+  }), []);
   const [past, setPast] = useState<PlayData[]>([]);
   const [line, setLine] = useState<Line>(null);
   const [k, setK] = useState(0);
@@ -137,6 +148,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const [ahead, setAhead] = useState(0); // the space map this many seconds ahead
   const [suggestOn, setSuggest] = useState(false); // the two best passes from the ball carrier
   const suggest = premium && suggestOn;
+  const [keepOn, setKeep] = useState(false); // "Om han behåller bollen"
+  const keep = premium && keepOn;
   const [viewMenu, setViewMenu] = useState(false); // "Visning": tempo, size, opponents, analysis, video, TV
   const [askRemove, setAskRemove] = useState(false); // "Vill du ta bort?" before the last step goes
   const viewRef = useRef<HTMLDivElement>(null);
@@ -163,9 +176,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   }, [sizeKey]);
   const pickSize = (v: number) => { setBigness(v); try { localStorage.setItem(sizeKey, String(v)); } catch { /* storage blocked */ } };
   const [video, setVideo] = useState(false);
-  const [autoOpts, setAutoOpts] = useState({ us: true, them: true });
   const [sel, setSel] = useState<string | null>(null);
   const [selArrow, setSelArrow] = useState<string | null>(null); // run tapped to reshape
+  const [aiOpen, setAiOpen] = useState(false); // "AI-förslag": next steps proposed from the last step
   const [notice, setNotice] = useState<string | null>(null); // why something can't be done // player picked in edit mode (for his task)
   const lastTap = useRef<{ id: string; at: number } | null>(null);
   const quizTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -208,7 +221,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const commit = useCallback((fn: (d: PlayData) => PlayData) => {
     setPast(p => [...p.slice(-49), dataRef.current]);
     setData(fn);
-  }, []);
+  }, [setData]);
   /** Change the steps of the line being edited (shared steps land in the main line). */
   // an edit in step kk is carried through the later steps (and branches sharing it), so nobody teleports
   const commitLine = (fn: (s: Step[], d: PlayData) => Step[]) => commit(d => settleLines(d, writeLine(d, line, fn(lineSteps(d, line), d)), line, kk));
@@ -216,7 +229,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const undo = useCallback(() => {
     if (!past.length) return;
     const prev = past[past.length - 1];
-    setData(prev);
+    setDataRaw(prev);
     setPast(past.slice(0, -1));
     const ln = prev.variants?.some(v => v.id === lineRef.current) ? lineRef.current : null;
     setLine(ln);
@@ -487,7 +500,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   // the moment on screen: a still step, or how far playback has come into the move from it
   // (only planned when an overlay needs it, so drags and typing don't pay for it)
-  const plans = useMemo(() => (space || suggest ? timeline(steps, data.pieces) : []), [space, suggest, steps, data.pieces]);
+  const plans = useMemo(() => (space || suggest || keep ? timeline(steps, data.pieces) : []), [space, suggest, keep, steps, data.pieces]);
   const baseK = anim ? anim.from : kk;
   const baseT = anim ? anim.u * anim.plan.T : 0;
 
@@ -536,6 +549,17 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       at: s => frameAhead(plans, steps, baseK, baseT, s).pos, sport,
     })
     : [];
+  // "Om han behåller bollen": the holder keeps skating instead of passing, the opponents close in
+  // (src/lib/keep.ts). In playback his heading and turn come from the last fifth of a second.
+  // On a still step he sets off the way his drawn run from it starts.
+  const keepBack = anim ? Math.min(0.2, baseT) : 0;
+  const keepInfo = (() => {
+    if (!keep || quiz || !holderNow || !holderShown) return null;
+    if (anim) return keepBall(data.pieces, frame.pos, holderNow, sport, keepBack > 0 ? frameAt(anim.plan, baseT - keepBack).pos : null, keepBack);
+    const soon = plans[kk] ? frameAt(plans[kk], 0.4).pos[holderNow] : undefined, here = step.pos[holderNow];
+    const off = soon && here && dist([soon.x, soon.y], [here.x, here.y]) > 0.15 ? heading([here.x, here.y], [soon.x, soon.y]) : null;
+    return keepBall(data.pieces, frame.pos, holderNow, sport, null, 0, off);
+  })();
   const suggestText = suggestions.map((sg, i) =>
     t.editor.suggestItem(i + 1, labelOf(sg.id), sg.reasons.map(r => t.editor.reasons[r]).join(", ")));
 
@@ -580,7 +604,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       // the ball can't be dragged: it follows its holder and only moves with a pass
       const id = nearestPiece(visible, pos, p, REACH);
       setSelArrow(null);
-      if (id && kk > 0 && skatedBefore(steps, kk, id)) {
+      const placed = id && kk > 0 ? autoPlacedBy(steps, data.pieces, kk, id) : null;
+      if (id && placed) {
+        // placed automatically on the way here: dragging him would only be undone
+        setSel(id);
+        setNotice(placed === "them" ? t.editor.autoThemMove : t.editor.autoUsMove);
+      } else if (id && kk > 0 && skatedBefore(steps, kk, id)) {
         setSel(id);
         setNotice(t.editor.skatedBefore(labelOf(id)));
       } else if (id) { d = { kind: "piece", id }; setSel(id); setNotice(null); }
@@ -745,6 +774,19 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     commitLine((s, doc) => { const c = s.slice(); c.splice(kk + 1, 0, stepAfter(c, kk, doc.pieces)); return c; });
     setK(kk + 1);
   };
+  /** An accepted AI proposal: the line from step `base` (its last) on, through the same commit
+      and autosave as any edit. false if the line changed since it was asked for. */
+  const acceptAi = (base: number, add: Step[]) => {
+    // appended after the line's last step: the steps the play has are never replaced
+    if (!appendProposal(lineSteps(dataRef.current, line), base, add)) return false;
+    stop();
+    commit(d => {
+      const next = appendProposal(lineSteps(d, line), base, add);
+      return next ? writeLine(d, line, next) : d;
+    });
+    setK(base);
+    return true;
+  };
   const removeStep = () => {
     if (steps.length < 2) return;
     commitLine(s => {
@@ -758,9 +800,14 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       s => ({ ...s, pos: { ...s.pos, [id]: { x: L / 2 + 8, y: MIDY, dir: 180 } } })));
     setShowThem(true);
   };
-  const runAuto = () => {
-    commitLine((s, d) => autoPlace(s, d.pieces, autoOpts, sportOf(d)));
-    setViewMenu(false);
+  /** This step's "Motståndare automatiskt" / "Placera egna övriga automatiskt". */
+  const toggleAuto = (side: "us" | "them") => {
+    setNotice(null);
+    setSelArrow(null);
+    const on = !(side === "them" ? step.autoThem : step.autoUs);
+    commitLine((s, d) => setStepAuto(s, d.pieces, kk, side, on));
+    // off: their way here is now runs, drawn in the step before
+    if (side === "them" && !on) setNotice(t.editor.autoThemOff(kk));
   };
   const setNote = (id: string, text: string) =>
     setSteps(s => s.map((x, i) => (i === kk ? { ...x, notes: { ...x.notes, [id]: text.slice(0, 120) } } : x)));
@@ -969,6 +1016,17 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     </p>
   );
 
+  // the same in words and numbers: how near the nearest opponent gets
+  const keepLine = keep && !quiz && (
+    <p className="hint cap-hint keep-hint">
+      <span><b>{keepInfo ? t.editor.keepLabel(labelOf(keepInfo.holder)) : t.editor.keep + ":"}</b>{" "}
+        {keepInfo ? keepInfo.points.map(p => (
+          <span key={p.ahead} className={"keep-chip keep-" + p.state}>{t.editor.keepAt(p.ahead, p.nearest)} <i>{t.editor.keepState[p.state]}</i></span>
+        )) : t.editor.noBall}
+      </span>
+    </p>
+  );
+
   const quizBox = quiz ? (
     <div className={"quiz" + (quiz.feedback ? (quiz.feedback.ok ? " ok" : " wrong") : "")} role="status" aria-live="polite">
       {quiz.done ? <>
@@ -1058,10 +1116,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         )}
         {premium ? <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
           : lockedCheck(t.editor.suggest)}
-      </div>
-      <div className="vm-legend">
-        <span><i className="vm-sq" aria-hidden="true" />{t.board.legendRun}</span>
-        <span><i className="vm-rd" aria-hidden="true" />{t.board.legendPass}</span>
+        {premium ? <label className="vm-check"><input type="checkbox" checked={keep} onChange={() => setKeep(v => !v)} /><span>{t.editor.keep}<small>{t.editor.keepNote}</small></span></label>
+          : lockedCheck(t.editor.keep)}
       </div>
       {mode === "edit" && <>
         <hr className="vm-sep" />
@@ -1076,13 +1132,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             <span className="more-note">{t.editor.zoneNote(zone)}</span>
           </div>
         )}
-        <span className="vm-lbl">{t.editor.others}</span>
-        <div className="more-row">
-          <button className="tg" type="button" aria-pressed={autoOpts.us} onClick={() => setAutoOpts(o => ({ ...o, us: !o.us }))}>{t.editor.ours}</button>
-          <button className="tg" type="button" aria-pressed={autoOpts.them} onClick={() => setAutoOpts(o => ({ ...o, them: !o.them }))}>{t.editor.opponents}</button>
-        </div>
-        <button className="btn ghost" type="button" onClick={runAuto} disabled={playing || steps.length < 2 || (!autoOpts.us && !autoOpts.them)}>{t.editor.autoPlace}</button>
-        <p className="more-note">{t.editor.autoNote}</p>
       </>}
       {mode === "play" && !present && <>
         <hr className="vm-sep" />
@@ -1099,7 +1148,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   );
   const viewButton = (
     <div className="view-wrap">
-      <button ref={viewBtn} type="button" className={"btn light view-btn" + ((mode === "play" && lanes) || space || suggest ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
+      <button ref={viewBtn} type="button" className={"btn light view-btn" + ((mode === "play" && lanes) || space || suggest || keep ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
         onClick={() => setViewMenu(v => !v)} disabled={!!quiz}>
         <Icon name="eye" />{t.board.view}<Icon name={viewMenu ? "down" : "up"} size={18} className="view-chev" />
       </button>
@@ -1284,6 +1333,19 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               </g>
             )}
 
+            {keepInfo && (
+              <g className="keep">
+                <polyline className="keep-path" points={keepInfo.path.map(p => p[0].toFixed(2) + "," + p[1].toFixed(2)).join(" ")} />
+                {keepInfo.points.map(p => (
+                  <g key={p.ahead} className={"keep-" + p.state}>
+                    {showThem && p.chasers.map(c => <circle key={c.id} className="keep-opp" cx={c.at[0]} cy={c.at[1]} r={1} opacity={p.ahead === 1 ? 0.55 : 1} />)}
+                    <circle className="keep-me" cx={p.at[0]} cy={p.at[1]} r={1.3} />
+                    <text className="keep-t" x={p.at[0]} y={p.at[1] + 0.5}>{p.ahead}</text>
+                  </g>
+                ))}
+              </g>
+            )}
+
             {suggestions.length > 0 && (
               <g className="sug">
                 {suggestions.map((sg, i) => {
@@ -1362,6 +1424,13 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               </button>
             ))}
           </div>
+          {/* this step's automatic placement: each step is turned on by itself (not step 1, the start) */}
+          <div className="tools-auto" role="group" aria-label={t.editor.autoStep(kk + 1)}>
+            <button className="tg" type="button" aria-pressed={step.autoThem === true} onClick={() => toggleAuto("them")}
+              disabled={playing || kk === 0 || (!!line && kk < own)} title={kk === 0 ? t.editor.autoFirst : t.editor.autoThemNote}>{t.editor.autoThem}</button>
+            <button className="tg" type="button" aria-pressed={step.autoUs === true} onClick={() => toggleAuto("us")}
+              disabled={playing || kk === 0 || (!!line && kk < own)} title={kk === 0 ? t.editor.autoFirst : t.editor.autoUsNote}>{t.editor.autoUs}</button>
+          </div>
           <span className="tools-end">
             <button className="btn ghost" type="button" onClick={undo} disabled={!past.length || playing}><Icon name="undo" />{t.editor.undo}</button>
             <span className={"save " + save} role="status">{save === "saved" && <Icon name="check" size={18} />}{saveText}</span>
@@ -1377,6 +1446,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             : <p className="hint cap-hint tool-hint"><Icon name={tool} /><span><b>{t.editor.tools[tool].label}.</b> {hint}</span></p>}
           {spaceText && <p className="hint cap-hint"><span>{spaceText}</span></p>}
           {!anim && suggestLine}
+          {keepLine}
           <div className="cap-fields">
             <label className="cap-field cap-step">
               <span className="cap-lbl">{t.board.stepTextLabel(kk + 1, steps.length)}</span>
@@ -1425,6 +1495,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           {/* the lanes/space legend shows on the TV too; the generic hints do not */}
           {!anim && ((lanes || space) || (!present && !viewer)) && <p className="hint cap-hint"><Icon name="info" size={18} /><span>{hint}</span></p>}
           {!anim && suggestLine}
+          {keepLine}
+          {/* one tap: what if the ball holder keeps it (Premium; also under Visning) */}
+          {premium && !quiz && !present && (
+            <button className="tg" type="button" aria-pressed={keep} onClick={() => setKeep(v => !v)}>{t.editor.keep}</button>
+          )}
         </>)}
       </div>
 
@@ -1451,6 +1526,9 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             {viewButton}
           </> : <>
             {viewButton}
+            {ai && !demo && (
+              <button className="btn light" type="button" onClick={() => { stop(); setAiOpen(true); }} disabled={playing}>{t.ai.button}</button>
+            )}
             <button className="btn light step-rm" type="button" onClick={() => setAskRemove(true)} disabled={playing || steps.length < 2 || kk !== steps.length - 1 || (line !== null && kk <= own)} aria-label={t.editor.removeLast} title={t.editor.removeLastTitle}>
               <Icon name="trash" /><span className="btn-text">{t.editor.removeLast}</span>
             </button>
@@ -1490,6 +1568,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             </div>
           </div>
         </div>
+      )}
+
+      {aiOpen && (
+        <AiCoach open={{ playId: initial.id, name, pieces: data.pieces, steps, ...(data.sport !== undefined ? { sport: data.sport } : {}) }}
+          onClose={() => setAiOpen(false)} onAccept={acceptAi} onLeave={leave} />
       )}
 
       {video && <VideoExport name={name} pieces={data.pieces} steps={steps} sport={sport} zone={zone ?? undefined} showThem={showThem} onClose={() => setVideo(false)} />}

@@ -21,9 +21,15 @@
    operator's gift counts as unlimited, a trial as premium (no Stripe customer: never billed).
    Older rows (the first version of this table) are read as: free → gift, paid → gift (both
    through their date, or for good), due → past_due, ended → basic. They are never rewritten
-   until someone changes the team's status. */
+   until someone changes the team's status.
+
+   A club licence (clubs.ts, #60): a team that one of its club's running licences is assigned
+   to has Premium in that licence's tier, paid on the club's invoice (withClub). The
+   operator's running gift still wins; otherwise the licence does, over a trial and over the
+   team's own subscription (which is cancelled when the licence is given: /klubb). */
 import "server-only";
 import { plans } from "./plans";
+import { clubs, type TeamLicence } from "./clubs";
 
 export const STATUSES = ["basic", "premium", "cancelled", "past_due", "gift", "trial"] as const;
 export type Status = (typeof STATUSES)[number];
@@ -104,6 +110,10 @@ export type Premium = Plan & {
   /** Days from today to `ends` (0 = the last day; negative = past), or null without a date. */
   daysLeft: number | null;
   notice: Notice;
+  /** Where Premium comes from: the team's own plan (unset), or its club's licence ("club":
+      status and ends are still the team's own; `club` is the club's id). */
+  source?: "club";
+  club?: string;
 };
 
 /** Premium on `today` (todayIn()) for a stored status (older ids included) and tier. */
@@ -182,8 +192,24 @@ export async function teamPlan(team: string): Promise<Plan> {
   return stored ? { status: normalStatus(stored.status), ends: stored.ends } : DEFAULT_PLAN;
 }
 
+/** Does a club's billing (club_billing: a Stripe status, as a team's) give Premium today? */
+export function clubRunning(b: { status: string; ends: string | null } | null, today: string): boolean {
+  return !!b && STRIPE_STATUSES.includes(normalStatus(b.status)) && premiumOf({ status: b.status, ends: b.ends }, today).premium;
+}
+
+/** The team's Premium with its club licence (if any): the operator's running gift wins; else
+    a licence whose club billing runs gives its tier (no notice: the club pays), also over a
+    trial; else the team's own. */
+export function withClub(own: Premium, lic: TeamLicence | null, today: string): Premium {
+  if (own.premium && own.status === "gift") return own;
+  if (!lic || !clubRunning(lic.billing, today)) return own;
+  return { ...own, premium: true, tier: lic.tier, notice: null, source: "club", club: lic.club };
+}
+
 export async function teamPremium(team: string, now: Date = new Date()): Promise<Premium> {
-  return premiumOf((await plans().get(team)) ?? DEFAULT_PLAN, todayIn(now));
+  const [row, lic] = await Promise.all([plans().get(team), clubs().licenceOf(team)]);
+  const today = todayIn(now);
+  return withClub(premiumOf(row ?? DEFAULT_PLAN, today), lic, today);
 }
 
 /** The team's tier now, or null without Premium (the AI coach's quota). */

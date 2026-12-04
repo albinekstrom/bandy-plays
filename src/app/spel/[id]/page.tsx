@@ -21,7 +21,7 @@ export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   // the play is also kept on the device, for watching it without network (lib/offline)
   return (
     <ClubProvider name={club}>
-      <Editor initial={shown} readOnly={!admin} me={me} premium={premium} />
+      <Editor initial={shown} readOnly={!admin} me={me} premium={premium} ai={admin} />
       <KeepPlay who={{ account: accountOf(me), name: me.name, role: me.role, club }} play={shown} premium={premium} />
     </ClubProvider>
   );
