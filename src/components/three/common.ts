@@ -5,6 +5,7 @@ import * as THREE from "three";
 import { Reflector } from "three/addons/objects/Reflector.js";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import type { Sport } from "@/lib/sports";
+import type { Tier } from "@/lib/quality";
 
 /** The words on the scoreboards, in the viewer's language. */
 export interface BoardWords { home: string; away: string; half: (n: number) => string }
@@ -151,14 +152,19 @@ function iceTex() {
   }, [1, 1]);
 }
 
-/** Phones and tablets: no shadow maps, a smaller mirror, fewer pixels. Set once by the view. */
-export const isLite = (renderer: THREE.WebGLRenderer) => !renderer.shadowMap.enabled;
+/** The view's quality tier (lib/quality), set once per renderer before the scene is built. */
+const tiers = new WeakMap<THREE.WebGLRenderer, Tier>();
+export const setTier = (renderer: THREE.WebGLRenderer, tier: Tier) => { tiers.set(renderer, tier); };
+export const tierOf = (renderer: THREE.WebGLRenderer): Tier => tiers.get(renderer) ?? (renderer.shadowMap.enabled ? "high" : "medium");
+/** Below the high tier (phones, tablets, modest computers): no shadow maps, a smaller mirror. */
+export const isLite = (renderer: THREE.WebGLRenderer) => tierOf(renderer) !== "high";
 
 export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: number, x1: number, z0: number, z1: number,
   { color = 0xf4f8fb, reflect = 0.8, streak = 1, roughness = 0.32, tile = 9 } = {}) {
-  const k = isLite(renderer) ? 0.34 : 0.5; // the mirror is smeared anyway, so it can be small
+  // the mirror is smeared anyway, so it can be small; the low tier has none (a token target)
+  const none = tierOf(renderer) === "low", k = isLite(renderer) ? 0.34 : 0.5;
   const size = new THREE.Vector2();
-  const fit = () => renderer.getDrawingBufferSize(size).set(Math.max(192, Math.round(size.x * k)), Math.max(192, Math.round(size.y * k)));
+  const fit = () => none ? size.set(4, 4) : renderer.getDrawingBufferSize(size).set(Math.max(192, Math.round(size.x * k)), Math.max(192, Math.round(size.y * k)));
   fit();
   const geo = new THREE.PlaneGeometry(x1 - x0, z1 - z0);
   const mirror = new Reflector(geo, {
@@ -180,7 +186,7 @@ export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: nu
   map.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const on = { value: 1 };
   const mat = new THREE.MeshStandardMaterial({ color, map, roughness, metalness: 0 });
-  const taps = isLite(renderer) ? 3 : 6; // samples along the smear
+  const taps = none ? 1 : isLite(renderer) ? 3 : 6; // samples along the smear
   mat.onBeforeCompile = sh => {
     sh.uniforms.tMirror = { value: target.texture };
     sh.uniforms.mirrorMatrix = own.uniforms.textureMatrix; // the Reflector updates it in place
@@ -215,7 +221,7 @@ export function addIce(scene: THREE.Scene, renderer: THREE.WebGLRenderer, x0: nu
   scene.add(ice);
   return {
     mirror,
-    reflect: (yes: boolean) => { mirror.visible = yes; on.value = yes ? 1 : 0; },
+    reflect: (yes: boolean) => { mirror.visible = yes && !none; on.value = yes && !none ? 1 : 0; },
     resize: () => { fit(); target.setSize(size.x, size.y); }, // no-op when the size is the same
   };
 }
