@@ -30,6 +30,8 @@ import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
 import { usersReady, type Role } from "./users";
 import type { Plan, Tier } from "./access"; // types only: access.ts reads this store
+import { isClubRole, type ClubRole } from "./clubroles";
+export { CLUB_ROLES, isClubRole, type ClubRole } from "./clubroles";
 
 /** Days a request waits for the club's own admins before the operator may decide it. */
 export const ADMIN_WINDOW_DAYS = 7;
@@ -37,6 +39,12 @@ export const ADMIN_WINDOW_DAYS = 7;
 export const VERIFY_DAYS = 7;
 export const VERIFY_TOKEN_RE = /^[A-Za-z0-9_-]{43}$/; // 32 bytes in base64url
 export const MAX_REQUEST_NOTE = 500;
+/** A phone number as typed, if it is one: digits with spaces, dashes, brackets and a leading +; 6-15 digits. */
+export function normalPhone(raw: string): string | null {
+  const s = raw.trim().replace(/\s+/g, " ");
+  const digits = s.replace(/\D/g, "").length;
+  return s.length <= 30 && /^\+?[0-9][0-9 ()-]*[0-9]$/.test(s) && digits >= 6 && digits <= 15 ? s : null;
+}
 /** Licences a club can hold per tier. */
 export const MAX_LICENCES = 200;
 
@@ -44,6 +52,8 @@ export type ClubAdmin = { name: string; addedAt: string; addedBy: string | null 
 export type RequestStatus = "pending" | "approved" | "denied";
 export type ClubRequest = {
   id: string; club: string; name: string; email: string; note: string | null; locale: string | null;
+  /** The role in the club and the phone the form asked for (null: a request from before they were asked). */
+  role: ClubRole | null; phone: string | null;
   status: RequestStatus; createdAt: string; decidedAt: string | null; decidedBy: string | null; how: string | null;
 };
 export type Quantities = { premium: number; premium_unlimited: number };
@@ -111,7 +121,7 @@ export interface ClubStore {
   setDomain(club: string, domain: string | null): Promise<void>;
 
   /** A new pending request; "pending": he already has one for this club. */
-  createRequest(r: { club: string; name: string; email: string; note: string | null; locale: string | null }): Promise<{ ok: true; id: string } | { ok: false; why: "pending" }>;
+  createRequest(r: { club: string; name: string; email: string; note: string | null; locale: string | null; role: ClubRole; phone: string }): Promise<{ ok: true; id: string } | { ok: false; why: "pending" }>;
   request(id: string): Promise<ClubRequest | null>;
   /** Newest first; filters are exact. */
   requests(f?: { club?: string; name?: string; status?: RequestStatus }): Promise<ClubRequest[]>;
@@ -163,7 +173,7 @@ type FileData = {
 };
 const readAll = async (): Promise<FileData> => {
   const d = await readJson<Partial<FileData>>(FILE, {});
-  return { admins: d.admins ?? [], domains: d.domains ?? {}, requests: d.requests ?? [], verifications: d.verifications ?? [], billing: d.billing ?? {}, licences: d.licences ?? {} };
+  return { admins: d.admins ?? [], domains: d.domains ?? {}, requests: (d.requests ?? []).map(r => ({ ...r, role: r.role ?? null, phone: r.phone ?? null })), verifications: d.verifications ?? [], billing: d.billing ?? {}, licences: d.licences ?? {} };
 };
 /** Is `name` a coach (role admin) in one of the club's teams? (users.json, teams.json) */
 async function coachOf(club: string, name: string) {
@@ -362,12 +372,13 @@ const toBilling = (r: BillRow): ClubBilling => ({
   eventAt: r.stripe_event_at === null ? null : Number(r.stripe_event_at), eventId: r.stripe_event_id,
 });
 type ReqRow = {
-  id: string; club_id: string; name: string; email: string; note: string | null; locale: string | null; status: string;
+  id: string; club_id: string; name: string; email: string; note: string | null; locale: string | null; role: string | null; phone: string | null; status: string;
   created_at: string | Date; decided_at: string | Date | null; decided_by: string | null; how: string | null;
 };
 const iso = (v: string | Date | null) => (v ? new Date(v).toISOString() : null);
 const toRequest = (r: ReqRow): ClubRequest => ({
-  id: r.id, club: r.club_id, name: r.name, email: r.email, note: r.note, locale: r.locale, status: r.status as RequestStatus,
+  id: r.id, club: r.club_id, name: r.name, email: r.email, note: r.note, locale: r.locale,
+  role: isClubRole(r.role) ? r.role : null, phone: r.phone ?? null, status: r.status as RequestStatus,
   createdAt: iso(r.created_at)!, decidedAt: iso(r.decided_at), decidedBy: r.decided_by, how: r.how,
 });
 type LicRow = { team_id: string; club_id: string; tier: string; assigned_at: string | Date; assigned_by: string | null; replaced_subscription: string | null };
@@ -401,12 +412,17 @@ function neonStore(url: string): ClubStore {
           email text NOT NULL,
           note text,
           locale text,
+          role text,
+          phone text,
           status text NOT NULL DEFAULT 'pending',
           created_at timestamptz NOT NULL DEFAULT now(),
           decided_at timestamptz,
           decided_by text,
           how text
         )`,
+      // for a table made before the form asked for them (a test branch)
+      sql`ALTER TABLE club_admin_requests ADD COLUMN IF NOT EXISTS role text`,
+      sql`ALTER TABLE club_admin_requests ADD COLUMN IF NOT EXISTS phone text`,
       sql`CREATE UNIQUE INDEX IF NOT EXISTS club_admin_requests_open ON club_admin_requests (club_id, name) WHERE status = 'pending'`,
       sql`
         CREATE TABLE IF NOT EXISTS club_admin_verifications (
@@ -538,8 +554,8 @@ function neonStore(url: string): ClubStore {
       await init();
       const id = randomUUID();
       // the partial unique index decides: one pending request per coach and club
-      const rows = (await sql`INSERT INTO club_admin_requests (id, club_id, name, email, note, locale)
-        VALUES (${id}, ${r.club}, ${r.name}, ${r.email}, ${r.note}, ${r.locale})
+      const rows = (await sql`INSERT INTO club_admin_requests (id, club_id, name, email, note, locale, role, phone)
+        VALUES (${id}, ${r.club}, ${r.name}, ${r.email}, ${r.note}, ${r.locale}, ${r.role}, ${r.phone})
         ON CONFLICT (club_id, name) WHERE status = 'pending' DO NOTHING RETURNING id`) as unknown[];
       return rows.length ? { ok: true, id } : { ok: false, why: "pending" };
     },

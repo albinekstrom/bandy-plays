@@ -12,7 +12,7 @@ import { CONFIRM_HOURS, type EmailMails } from "./emails";
 import { mailUrl } from "./siteUrl";
 import { usersReady, normalEmail } from "./users";
 import { shownAs } from "./clubLogin";
-import { VERIFY_DAYS } from "./clubs";
+import { VERIFY_DAYS, type ClubRole } from "./clubs";
 import type { ClubMails } from "./clubadmin";
 import { dictOf, isLocale } from "./i18n";
 
@@ -21,7 +21,7 @@ const REPLY_TO = "info@lovtac.se";
 export const DEFAULT_FROM = "Lovtac <no-reply@lovtac.se>";
 
 export type Mail = { to: string; subject: string; text: string; html: string };
-type T = Pick<Dict, "mail" | "app">;
+type T = Pick<Dict, "mail" | "app" | "club">;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -96,10 +96,12 @@ export async function deliverReset(t: T, to: { name: string; email: string }, to
   if (url) await sendMail(resetMail(t, to.email, await shownAs(await usersReady(), to.name), url));
 }
 
-/** A new club admin request, to the operator (in Swedish) or a club admin (in `t`). */
-export function clubRequestMail(t: T, to: string, o: { shown: string; team: string; club: string }, link: string, operator: boolean): Mail {
+/** A new club admin request, to the operator (in Swedish) or a club admin (in `t`): who, his
+    role in the club and phone, then the link. */
+export function clubRequestMail(t: T, to: string, o: { shown: string; team: string; club: string; role: ClubRole | null; phone: string | null }, link: string, operator: boolean): Mail {
   const m = t.mail;
-  return compose(t, to, m.clubRequestSubject(o.club), [m.clubRequestBody(o.shown, o.team, o.club), operator ? m.clubRequestOperator : m.clubRequestAdmins], { url: link, before: 2 });
+  const who = [m.clubRequestBody(o.shown, o.team, o.club), ...(o.role ? [m.clubRequestRole(t.club.roles[o.role], o.phone ?? "")] : [])];
+  return compose(t, to, m.clubRequestSubject(o.club), [...who, operator ? m.clubRequestOperator : m.clubRequestAdmins], { url: link, before: who.length + 1 });
 }
 /** The decision on a club admin request, to the applicant. */
 export function clubDecisionMail(t: T, to: string, club: string, approved: boolean, link: string): Mail {
@@ -126,10 +128,10 @@ export function clubMails(t: T): ClubMails {
       later("club request", async () => {
         const op = operatorEmail();
         const toOp = await linkTo("/platform/klubbar");
-        if (op && toOp) await sendMail(clubRequestMail(dictOf("sv"), op, o, toOp, true));
+        const who = { ...o, role: r.role, phone: r.phone };
+        if (op && toOp) await sendMail(clubRequestMail(dictOf("sv"), op, who, toOp, true));
         const toClub = await linkTo("/klubb");
-        if (toClub) for (const a of o.admins) await sendMail(clubRequestMail(t, a, o, toClub, false));
-        void r;
+        if (toClub) for (const a of o.admins) await sendMail(clubRequestMail(t, a, who, toClub, false));
       });
     },
     async decision(r, o) {
@@ -142,6 +144,12 @@ export function clubMails(t: T): ClubMails {
       later("club verification", async () => {
         const url = await linkTo(`/login/klubb/${token}`);
         if (url) await sendMail(clubVerifyMail(t, to, o, url));
+      });
+    },
+    async added(to, o) {
+      later("club admin added", async () => {
+        const url = await linkTo("/klubb");
+        if (url) await sendMail(clubDecisionMail(t, to, o.club, true, url));
       });
     },
   };

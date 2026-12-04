@@ -80,7 +80,12 @@ export default async function ClubsPage() {
                   <span>{clubName(r.club)}</span>
                   <time className="lead-date" dateTime={r.createdAt}>{f.when(r.createdAt)}</time>
                 </div>
-                <div className="lead-contact"><a href={`mailto:${r.email}`}>{r.email}</a><span className="plog-ip">{r.name}</span></div>
+                <div className="lead-contact">
+                  {r.role && <span>{t.club.roles[r.role]}</span>}
+                  <a href={`mailto:${r.email}`}>{r.email}</a>
+                  {r.phone && <a href={`tel:${r.phone.replace(/[^0-9+]/g, "")}`}>{r.phone}</a>}
+                  <span className="plog-ip">{r.name}</span>
+                </div>
                 {r.note && <p className="lead-msg">{r.note}</p>}
                 <ul className="pf-signals">
                   {signals(r).map((s, i) => <li key={i} className={s.bad ? "pf-off" : s.ok ? "pf-on" : undefined}>{s.text}</li>)}

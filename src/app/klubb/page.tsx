@@ -14,7 +14,7 @@ import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import AppHeader from "@/components/AppHeader";
 import { ActForm, BuyForm, PortalButton } from "./forms";
-import { decideClubRequest, giveLicence, handOver, moveLicence, removeClubAdmin, removeLicence, setQuantities } from "./actions";
+import { addAdmin, decideClubRequest, giveLicence, handOver, moveLicence, removeClubAdmin, removeLicence, setQuantities } from "./actions";
 
 /* The club page, for the club's admins only (others go to Inställningar): the club's
    licences and how they are paid, its teams (where Premium comes from, the tier, AI use this
@@ -169,6 +169,7 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
                   <div>
                     <span className="acc-name">{shown.get(r.name) ?? r.name}</span>
                     <p className="acc-note">{C.requestFrom(r.email, team ? teamName(team) : "", day.format(new Date(r.createdAt)))}</p>
+                    {r.role && <p className="acc-note">{C.requestRole(C.roles[r.role], r.phone ?? "")}</p>}
                     {r.note && <p className="acc-note club-quote">{r.note}</p>}
                   </div>
                   <div className="code-row">
@@ -195,6 +196,16 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
             </li>
           ))}
         </ul>
+        {coaches.some(c => !admins.some(x => x.name === c.name)) && (
+          <ActForm action={addAdmin} className="acc-form">
+            <label>{C.addAdmin}
+              <select name="name" className="field">
+                {coaches.filter(c => !admins.some(x => x.name === c.name)).map(c => <option key={c.name} value={c.name}>{shown.get(c.name)}</option>)}
+              </select>
+            </label>
+            <button className="btn ghost" type="submit">{C.addAdminButton}</button>
+          </ActForm>
+        )}
         {coaches.some(c => !admins.some(x => x.name === c.name)) && (
           <ActForm action={handOver} className="acc-form">
             <label>{C.handOver}

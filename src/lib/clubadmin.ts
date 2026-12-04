@@ -3,7 +3,8 @@
      club_admins row. The coaches' app works in his team (Me.team), so his club is that
      team's club: every club action checks it here (clubAdminOf), server-side. The operator
      never reaches the coaches' app (currentUser), and a team account is never an admin.
-   - A request needs a confirmed e-mail address (the answer goes there) and is rate-limited.
+   - A request needs a confirmed e-mail address (the answer goes there), the coach's role in
+     the club and a phone number (both for whoever decides), and is rate-limited.
      The club's admins decide it in the app; the operator when the club has none, or after
      ADMIN_WINDOW_DAYS. The operator can instead mail the club's official address a one-time
      link (VERIFY_DAYS, hashed, single use): its POST approves the request.
@@ -12,7 +13,7 @@
    - Everything is written to platform_log (club-*). */
 import "server-only";
 import { usersReady, normalEmail, type UserStore } from "./users";
-import { clubs, requestRoute, MAX_REQUEST_NOTE, VERIFY_TOKEN_RE, type ClubRequest } from "./clubs";
+import { clubs, isClubRole, normalPhone, requestRoute, MAX_REQUEST_NOTE, VERIFY_TOKEN_RE, type ClubRequest } from "./clubs";
 import { clubList } from "./platformdata";
 import { logSafely } from "./platformlog";
 import { gate, quota, LIMITS } from "./ratelimit";
@@ -29,6 +30,8 @@ export type ClubMails = {
   decision(r: ClubRequest, o: { club: string; to: string }): Promise<void>;
   /** The operator's verification link to the club's official address. */
   verify(to: string, token: string, o: { shown: string; club: string }): Promise<void>;
+  /** A club admin made another coach admin: to that coach's confirmed address. */
+  added(to: string, o: { club: string }): Promise<void>;
 };
 
 /** The club `team` belongs to, with its name. */
@@ -61,11 +64,16 @@ async function adminAddresses(club: string, u: UserStore, but?: string) {
   return out;
 }
 
-export type RequestResult = "sent" | "pending" | "noEmail" | "noClub" | "already" | "tooMany" | "notCoach";
+export type RequestResult = "sent" | "pending" | "noEmail" | "noClub" | "already" | "tooMany" | "notCoach" | "badRole" | "badPhone";
+/** What the form asks: the role in the club (CLUB_ROLES), a phone number and a message. */
+export type RequestInput = { role: string; phone: string; note: string };
 
 /** A coach asks to become admin of his team's club. */
-export async function requestClubAdmin(me: Me, rawNote: string, locale: string, mails: ClubMails, ipHash: string | null, shown: string): Promise<RequestResult> {
+export async function requestClubAdmin(me: Me, input: RequestInput, locale: string, mails: ClubMails, ipHash: string | null, shown: string): Promise<RequestResult> {
   if (me.role !== "admin") return "notCoach";
+  const role = input.role, phone = normalPhone(input.phone);
+  if (!isClubRole(role)) return "badRole";
+  if (!phone) return "badPhone";
   const u = await usersReady();
   const c = await clubOfTeam(me.team, u);
   if (!c) return "noClub";
@@ -75,14 +83,24 @@ export async function requestClubAdmin(me: Me, rawNote: string, locale: string, 
   if (!email?.confirmed) return "noEmail";
   if ((await C.requests({ club: c.id, name: me.name, status: "pending" })).length) return "pending";
   if (!(await quota("club-request:" + me.name, REQUESTS_PER_DAY, 86400))) return "tooMany";
-  const note = rawNote.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, MAX_REQUEST_NOTE) || null;
-  const made = await C.createRequest({ club: c.id, name: me.name, email: email.email, note, locale });
+  const note = input.note.replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").trim().slice(0, MAX_REQUEST_NOTE) || null;
+  const made = await C.createRequest({ club: c.id, name: me.name, email: email.email, note, locale, role, phone });
   if (!made.ok) return "pending";
   const r = (await C.request(made.id))!;
   await logSafely({ event: "club-request", name: me.name, ipHash, detail: { club: c.id, request: made.id, account: me.name } });
   const team = (await u.teamName(me.team)) ?? "";
   await mails.request(r, { shown, team, club: c.name, admins: await adminAddresses(c.id, u, me.name) });
   return "sent";
+}
+
+/** A club admin makes another coach of the club admin too (no request needed: he vouches for
+    him). Only a coach in one of the club's teams (the store checks); he is told by mail. */
+export async function addClubAdmin(a: ClubAdminMe, name: string, mails: ClubMails, ipHash: string | null): Promise<boolean> {
+  if (!name || name === a.me.name || !(await clubs().addAdmin(a.club, name, a.me.name))) return false;
+  await logSafely({ event: "club-admin-added", name: a.me.name, ipHash, detail: { club: a.club, account: name } });
+  const e = await (await usersReady()).email(name);
+  if (e?.confirmed) await mails.added(e.email, { club: a.clubName });
+  return true;
 }
 
 /** Approve or deny a request. `by`: a club admin of the request's club (any time), or the

@@ -6,7 +6,8 @@
      subscription ended with a proration credit, or the licence is taken back), remove, move.
    - The club's subscription: buy (card through Checkout, or invoice: send_invoice, 30 days),
      change the numbers (prorated; never below the licences in use), the Billing Portal.
-   - Requests to become club admin: approve, deny. Admins: remove (never the last), hand over.
+   - Requests to become club admin: approve, deny. Admins: add another coach of the club,
+     remove (never the last), hand over.
    Also the coaches' request from Inställningar (askClubAdmin). */
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
@@ -14,7 +15,7 @@ import { currentUser } from "@/lib/auth";
 import { usersReady } from "@/lib/users";
 import { plans } from "@/lib/plans";
 import { clubs, MAX_LICENCES, type Quantities } from "@/lib/clubs";
-import { clubAdminOf, decideRequest, requestClubAdmin, type ClubAdminMe } from "@/lib/clubadmin";
+import { addClubAdmin, clubAdminOf, decideRequest, requestClubAdmin, type ClubAdminMe } from "@/lib/clubadmin";
 import { isTier, normalStatus, STRIPE_STATUSES, type Tier } from "@/lib/access";
 import {
   cancelWithCredit, clubCheckoutUrl, clubInvoiceSubscription, expireOpenSessions, liveSubscriptions, makeClubCustomer, portalUrl,
@@ -233,6 +234,14 @@ export async function removeClubAdmin(_prev: ClubResult, form: FormData): Promis
   return yes(t.club.decided);
 }
 
+/* Another coach of the club becomes club admin too. */
+export async function addAdmin(_prev: ClubResult, form: FormData): Promise<ClubResult> {
+  const t = await getT();
+  const a = await admin();
+  if (!a) return no(t.club.onlyAdmin);
+  return (await addClubAdmin(a, field(form, "name"), clubMails(t), await clientKey())) ? yes(t.club.adminAdded) : no(t.club.onlyAdmin);
+}
+
 /* My place goes to another coach of the club (so the last admin can leave). */
 export async function handOver(_prev: ClubResult, form: FormData): Promise<ClubResult> {
   const t = await getT();
@@ -252,7 +261,8 @@ export async function askClubAdmin(_prev: ClubResult, form: FormData): Promise<C
   const me = await currentUser();
   if (!me || me.role !== "admin") return no(t.club.onlyAdmin);
   const shown = await shownAs(await usersReady(), me.name);
-  const r = await requestClubAdmin(me, field(form, "note"), await locale(), clubMails(t), await clientKey(), shown);
+  const input = { role: field(form, "role"), phone: field(form, "phone"), note: field(form, "note") };
+  const r = await requestClubAdmin(me, input, await locale(), clubMails(t), await clientKey(), shown);
   revalidatePath("/konton");
   switch (r) {
     case "sent": return { ok: true, msg: t.club.sent };
@@ -261,6 +271,8 @@ export async function askClubAdmin(_prev: ClubResult, form: FormData): Promise<C
     case "noClub": return no(t.club.noClub);
     case "tooMany": return no(t.club.tooMany);
     case "already": return { ok: true, msg: t.club.isAdmin };
+    case "badRole": return no(t.club.badRole);
+    case "badPhone": return no(t.club.badPhone);
     default: return no(t.club.onlyAdmin);
   }
 }

@@ -485,7 +485,7 @@ export async function clubCheckoutUrl(cfg: StripeConfig, o: { club: string; qty:
 export type InvoiceDetails = { name: string; email: string; line1: string; postal: string; city: string; country: string; vat: string | null };
 
 /** Payment by invoice: the club's billing details on its customer (name, the address
-    invoices go to, the postal address, the VAT number as an eu_vat tax id), then the
+    invoices go to, the postal address, the VAT number as a tax id: eu_vat, Norway's no_vat), then the
     subscription with collection_method=send_invoice, 30 days to pay, automatic tax. Stripe
     mails each invoice; the subscription is active at once (the webhook gives the licences). */
 export async function clubInvoiceSubscription(cfg: StripeConfig, o: { club: string; customer: string; qty: Quantities; details: InvoiceDetails; locale: "sv" | "en" }): Promise<string> {
@@ -498,9 +498,11 @@ export async function clubInvoiceSubscription(cfg: StripeConfig, o: { club: stri
     "preferred_locales[0]": o.locale,
   }, cfg.secretKey);
   if (d.vat) {
+    // Norway isn't in the EU: Stripe's no_vat is the number without "NO" (123456789MVA)
+    const tax = d.vat.startsWith("NO") ? { type: "no_vat", value: d.vat.slice(2) } : { type: "eu_vat", value: d.vat };
     const ids = list(await call(`${customer}/tax_ids?limit=100`, null, cfg.secretKey));
-    if (!ids.some(x => str(x.value)?.replace(/\s/g, "").toUpperCase() === d.vat)) {
-      await call(`${customer}/tax_ids`, { type: "eu_vat", value: d.vat }, cfg.secretKey);
+    if (!ids.some(x => str(x.value)?.replace(/\s/g, "").toUpperCase() === tax.value)) {
+      await call(`${customer}/tax_ids`, tax, cfg.secretKey);
     }
   }
   const params: Record<string, string> = {

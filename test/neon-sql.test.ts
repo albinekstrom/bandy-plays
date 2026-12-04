@@ -470,17 +470,18 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
 
   // requests: one pending per coach and club (the partial unique index); approving adds him in the same statement
   await u.add("xc", "h", "admin", X2);
-  const r1 = await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv" });
+  const r1 = await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv", role: "coach", phone: "070-1234567" });
   assert.equal(r1.ok, true);
-  assert.deepEqual(await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv" }), { ok: false, why: "pending" });
+  assert.deepEqual(await C.createRequest({ club: X, name: "xc", email: "xc@klubbx.se", note: null, locale: "sv", role: "coach", phone: "070-1234567" }), { ok: false, why: "pending" });
   const id1 = (r1 as { id: string }).id;
   const d = await C.decide(id1, "approved", "xb", "admin");
   assert.deepEqual([d?.status, d?.decidedBy, d?.how], ["approved", "xb", "admin"]);
+  assert.deepEqual([d?.role, d?.phone], ["coach", "070-1234567"]);
   assert.equal(await C.isAdmin(X, "xc"), true);
   assert.equal(await C.decide(id1, "denied", "xb", "admin"), null); // decided once
   // a request from a coach who has since left the club is not approved (denying still works)
   await u.add("xd", "h", "admin", X2);
-  const r2 = (await C.createRequest({ club: X, name: "xd", email: "xd@gmail.com", note: "hej", locale: "en" })) as { id: string };
+  const r2 = (await C.createRequest({ club: X, name: "xd", email: "xd@gmail.com", note: "hej", locale: "en", role: "chair", phone: "+46 70 123 45 67" })) as { id: string };
   await pg.query("DELETE FROM memberships WHERE name = 'xd'");
   assert.equal(await C.decide(r2.id, "approved", "olof", "operator"), null);
   assert.equal((await C.decide(r2.id, "denied", "olof", "operator"))?.status, "denied");
@@ -490,7 +491,7 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
 
   // verification links: only the hash stored, one use, an expired one nothing; a new one ends older unused ones
   await u.add("xe", "h", "admin", X1);
-  const r3 = (await C.createRequest({ club: X, name: "xe", email: "xe@gmail.com", note: null, locale: "sv" })) as { id: string };
+  const r3 = (await C.createRequest({ club: X, name: "xe", email: "xe@gmail.com", note: null, locale: "sv", role: "coach", phone: "070-1234567" })) as { id: string };
   const t1 = await C.createVerification(r3.id, "kansli@klubbx.se");
   assert.equal((await one(`SELECT count(*)::int AS n FROM club_admin_verifications WHERE token_hash = '${t1}'`)).n, 0);
   const t2 = await C.createVerification(r3.id, "kansli@klubbx.se");

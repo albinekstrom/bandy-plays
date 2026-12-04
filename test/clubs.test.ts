@@ -53,6 +53,7 @@ const recorder: import("../src/lib/clubadmin").ClubMails = {
   async request(_r, o) { mails.push({ kind: "request", admins: o.admins }); },
   async decision(r, o) { mails.push({ kind: "decision", to: o.to, status: r.status }); },
   async verify(to, token) { mails.push({ kind: "verify", to, token }); },
+  async added(to) { mails.push({ kind: "added", to }); },
 };
 
 before(async () => {
@@ -90,6 +91,8 @@ beforeEach(() => {
   process.env.STRIPE_WEBHOOK_SECRET = SECRET;
 });
 
+/** The request form's fields. */
+const REQ = { role: "coach", phone: "070-123 45 67", note: "" };
 const me = async (name: string) => ({ name, role: (await u.account(name))!.role, team: (await u.teamOf(name))! });
 async function asCoach(name: string) {
   jar.clear();
@@ -110,25 +113,31 @@ const clubFile = () => join(process.cwd(), ".data", "clubs.json");
 test("request: a confirmed address, one pending at a time, rate-limited; never a team account; the operator is told", async () => {
   // no confirmed address: nothing is stored
   await u.add("ada", await users.hashPassword("rätt häst batteri"), "admin", A2);
-  assert.equal(await CA.requestClubAdmin(await me("ada"), "", "sv", recorder, null, "Ada"), "noEmail");
+  assert.equal(await CA.requestClubAdmin(await me("ada"), REQ, "sv", recorder, null, "Ada"), "noEmail");
   assert.equal((await CL.clubs().requests({ name: "ada" })).length, 0);
   // a team account is no coach
-  assert.equal(await CA.requestClubAdmin({ name: "laget", role: "team", team: F }, "", "sv", recorder, null, "Laget"), "notCoach");
+  assert.equal(await CA.requestClubAdmin({ name: "laget", role: "team", team: F }, REQ, "sv", recorder, null, "Laget"), "notCoach");
+  // the form's role and phone are required and checked
+  assert.equal(await CA.requestClubAdmin(await me("alva"), { ...REQ, role: "kung" }, "sv", recorder, null, "Alva"), "badRole");
+  assert.equal(await CA.requestClubAdmin(await me("alva"), { ...REQ, phone: "ring mig" }, "sv", recorder, null, "Alva"), "badPhone");
+  assert.equal(await CA.requestClubAdmin(await me("alva"), { ...REQ, phone: "123" }, "sv", recorder, null, "Alva"), "badPhone");
+  assert.equal((await CL.clubs().requests({ name: "alva" })).length, 0);
   // a coach with a confirmed address: one request, its note cleaned and capped
-  assert.equal(await CA.requestClubAdmin(await me("alva"), "  Kassör \u0007 i klubben " + "x".repeat(600), "en", recorder, "iphash", "Alva"), "sent");
+  assert.equal(await CA.requestClubAdmin(await me("alva"), { ...REQ, role: "office", note: "  Kassör \u0007 i klubben " + "x".repeat(600) }, "en", recorder, "iphash", "Alva"), "sent");
   const [r] = await CL.clubs().requests({ name: "alva" });
   assert.deepEqual([r.club, r.status, r.email, r.locale, r.note!.length <= CL.MAX_REQUEST_NOTE, r.note!.includes("\u0007")], ["first", "pending", "alva@exempel.se", "en", true, false]);
+  assert.deepEqual([r.role, r.phone], ["office", "070-123 45 67"]);
   assert.deepEqual(mails, [{ kind: "request", admins: [] }]); // no club admins yet: only the operator
-  assert.equal(await CA.requestClubAdmin(await me("alva"), "", "sv", recorder, null, "Alva"), "pending");
+  assert.equal(await CA.requestClubAdmin(await me("alva"), REQ, "sv", recorder, null, "Alva"), "pending");
   // rate-limited per coach: REQUESTS_PER_DAY a day
   await u.add("axel", await users.hashPassword("rätt häst batteri"), "admin", A2);
   await u.setConfirmedEmail("axel", "axel@exempel.se");
   for (let i = 0; i < CA.REQUESTS_PER_DAY; i++) {
-    assert.equal(await CA.requestClubAdmin(await me("axel"), "", "sv", recorder, null, "Axel"), "sent");
+    assert.equal(await CA.requestClubAdmin(await me("axel"), REQ, "sv", recorder, null, "Axel"), "sent");
     const mine = (await CL.clubs().requests({ name: "axel", status: "pending" }))[0];
     await CA.decideRequest(mine.id, false, { kind: "operator", name: "olof" }, recorder, null);
   }
-  assert.equal(await CA.requestClubAdmin(await me("axel"), "", "sv", recorder, null, "Axel"), "tooMany");
+  assert.equal(await CA.requestClubAdmin(await me("axel"), REQ, "sv", recorder, null, "Axel"), "tooMany");
   // the log has the request
   const log = await L.platformLog().query({ event: "club-request" }, 10);
   assert.ok(log.some(e => e.name === "alva" && e.detail?.club === "first"));
@@ -138,8 +147,9 @@ test("request: a confirmed address, one pending at a time, rate-limited; never a
   assert.equal(M.operatorEmail({ OPERATOR_EMAIL: "nej" }), null);
   assert.equal(M.operatorEmail({ OPERATOR_EMAIL: " Olof@Lovtac.se " }), "olof@lovtac.se");
   const { dictOf } = await import("../src/lib/i18n");
-  const mail = M.clubRequestMail(dictOf("sv"), "olof@lovtac.se", { shown: "Alva", team: "P14", club: "Surte BK" }, "https://lovtac.se/platform/klubbar", true);
+  const mail = M.clubRequestMail(dictOf("sv"), "olof@lovtac.se", { shown: "Alva", team: "P14", club: "Surte BK", role: "office", phone: "070-123 45 67" }, "https://lovtac.se/platform/klubbar", true);
   assert.match(mail.text, /Alva, tränare i P14/);
+  assert.match(mail.text, /Roll i klubben: Kansli\. Telefon: 070-123 45 67\./);
   assert.match(mail.text, /https:\/\/lovtac\.se\/platform\/klubbar/);
 });
 
@@ -156,7 +166,7 @@ test("request: the operator decides when the club has no admins; approving makes
   assert.deepEqual(mails.at(-1), { kind: "decision", to: "alva@exempel.se", status: "approved" });
   assert.equal(await CA.decideRequest(r.id, false, { kind: "operator", name: "olof" }, recorder, null), "missing"); // decided once
   // now the club has an admin: a new request is hers to decide, the operator waits
-  assert.equal(await CA.requestClubAdmin(await me("anna"), "", "sv", recorder, null, "Anna"), "sent");
+  assert.equal(await CA.requestClubAdmin(await me("anna"), REQ, "sv", recorder, null, "Anna"), "sent");
   assert.deepEqual(mails.at(-1), { kind: "request", admins: ["alva@exempel.se"] });
   const r2 = (await C.requests({ name: "anna", status: "pending" }))[0];
   assert.equal(await CA.decideRequest(r2.id, true, { kind: "operator", name: "olof" }, recorder, null), "wait");
@@ -182,7 +192,7 @@ test("verification: the club's address gets a one-time link (hashed, 7 days); it
   const T3 = (await u.createTeam({ name: "Tredje", clubId: CC })).id;
   await u.add("cia", await users.hashPassword("rätt häst batteri"), "admin", T3);
   await u.setConfirmedEmail("cia", "cia@gmail.com");
-  assert.equal(await CA.requestClubAdmin(await me("cia"), "", "sv", recorder, null, "Cia"), "sent");
+  assert.equal(await CA.requestClubAdmin(await me("cia"), REQ, "sv", recorder, null, "Cia"), "sent");
   const r = (await C.requests({ name: "cia", status: "pending" }))[0];
   assert.equal(await CA.sendVerification(r.id, "inte en adress", "olof", recorder, null, async n => n), "invalid");
   assert.equal(await CA.sendVerification(r.id, "Kansli@TredjeIF.se", "olof", recorder, "h", async n => n.toUpperCase()), "ok");
@@ -211,7 +221,7 @@ test("verification: the club's address gets a one-time link (hashed, 7 days); it
   // expired: nothing happens, the request stays pending
   await u.add("cleo", await users.hashPassword("rätt häst batteri"), "admin", T3);
   await u.setConfirmedEmail("cleo", "cleo@gmail.com");
-  assert.equal(await CA.requestClubAdmin(await me("cleo"), "", "sv", recorder, null, "Cleo"), "sent");
+  assert.equal(await CA.requestClubAdmin(await me("cleo"), REQ, "sv", recorder, null, "Cleo"), "sent");
   const r3 = (await C.requests({ name: "cleo", status: "pending" }))[0];
   // (the club has an admin now: make the request old enough to be the operator's)
   const d = JSON.parse(readFileSync(clubFile(), "utf8"));
@@ -246,6 +256,7 @@ test("authorization: a coach who isn't club admin, another club's admin, the tea
     [() => act.decideClubRequest(null, form({ id: other, do: "approve" })), true],
     [() => act.removeClubAdmin(null, form({ name: "alva" })), true],
     [() => act.handOver(null, form({ to: "arne" })), true],
+    [() => act.addAdmin(null, form({ name: "arne" })), true],
     [() => act.setQuantities(null, form({ premium: "5", unlimited: "0" })), false],
     [() => act.buyLicences(null, form({ premium: "1", unlimited: "0", pay: "card" })), false],
     [() => act.openPortal(), false],
@@ -255,7 +266,7 @@ test("authorization: a coach who isn't club admin, another club's admin, the tea
     // a pending request in the first club, which nobody here may decide
     await u.add("ylva", await users.hashPassword("rätt häst batteri"), "admin", F);
     await u.setConfirmedEmail("ylva", "ylva@exempel.se");
-    await CA.requestClubAdmin(await me("ylva"), "", "sv", recorder, null, "Ylva");
+    await CA.requestClubAdmin(await me("ylva"), REQ, "sv", recorder, null, "Ylva");
     const pending = (await C.requests({ name: "ylva", status: "pending" }))[0].id;
     const actors: [string, () => Promise<void>][] = [
       ["arne (coach, not club admin)", () => asCoach("arne")],
@@ -306,6 +317,17 @@ test("the last club admin can be replaced but not removed", async () => {
   await C.addAdmin(CB, "bea", "bo");
   assert.equal(await C.removeAdmin(CB, "bea"), "ok");
   assert.equal(await C.removeAdmin(CB, "bo"), "last");
+  // a club admin makes another coach of his club admin (told by mail); never one of another club
+  await asCoach("bo");
+  assert.deepEqual(await act.addAdmin(null, form({ name: "alva" })), { ok: false, msg: T.club.onlyAdmin });
+  mails.length = 0;
+  const bo = (await CA.clubAdminOf(await me("bo")))!;
+  assert.equal(await CA.addClubAdmin(bo, "bea", recorder, null), true);
+  assert.deepEqual(mails, [{ kind: "added", to: "bea@exempel.se" }]);
+  assert.equal(await CA.addClubAdmin(bo, "bea", recorder, null), false); // already one
+  assert.deepEqual((await C.admins(CB)).map(a => a.name), ["bo", "bea"]);
+  assert.ok((await L.platformLog().query({ event: "club-admin-added" }, 5)).some(e => e.name === "bo" && e.detail?.account === "bea"));
+  assert.equal(await C.removeAdmin(CB, "bea"), "ok");
 });
 
 /* ---------- licences ---------- */

@@ -2,6 +2,7 @@
 import { useActionState, useState } from "react";
 import { useT } from "@/lib/i18n/client";
 import { askClubAdmin, buyLicences, openPortal, type ClubResult } from "./actions";
+import { CLUB_ROLES } from "@/lib/clubroles";
 
 type Action = (prev: ClubResult, form: FormData) => Promise<ClubResult>;
 
@@ -71,13 +72,22 @@ export function PortalButton() {
   );
 }
 
-/* Inställningar: ask to become club admin (an optional message). */
+/* Inställningar: ask to become club admin (role in the club, phone, an optional message). */
 export function AskForm() {
   const t = useT();
   const [res, act, pending] = useActionState(askClubAdmin, null);
   if (res?.ok) return <p className="msg ok" role="status">{res.msg}</p>;
   return (
     <form action={act} className="acc-form">
+      <div className="club-qty">
+        <label>{t.club.role}
+          <select name="role" className="field" required defaultValue="">
+            <option value="" disabled>–</option>
+            {CLUB_ROLES.map(r => <option key={r} value={r}>{t.club.roles[r]}</option>)}
+          </select>
+        </label>
+        <label>{t.club.phone}<input name="phone" type="tel" className="field" required maxLength={30} autoComplete="tel" inputMode="tel" /></label>
+      </div>
       <label>{t.club.note}<textarea name="note" className="field club-note" maxLength={500} rows={2} placeholder={t.club.notePlaceholder} /></label>
       <button className="btn" type="submit" disabled={pending}>{t.club.send}</button>
       {res && <p className="msg" role="status">{res.msg}</p>}

@@ -20,9 +20,9 @@ export const LOG_EVENTS = [
   "ai-resend",
   // clubs (#60; detail: { club, ... }); name: the coach, the operator, or "verify" for the
   // club's own address. Requests to become club admin and their decisions, the operator's
-  // verification mail and its use, admins removed or replaced, the club's official domain;
+  // verification mail and its use, admins added, removed or replaced, the club's official domain;
   // a club admin's licences, quantities and purchases
-  "club-request", "club-decision", "club-verify-sent", "club-verified", "club-admin-removed", "club-admin-replaced", "club-domain",
+  "club-request", "club-decision", "club-verify-sent", "club-verified", "club-admin-added", "club-admin-removed", "club-admin-replaced", "club-domain",
   "club-licence", "club-quantity", "club-checkout",
 ] as const;
 export type LogEvent = (typeof LOG_EVENTS)[number];
