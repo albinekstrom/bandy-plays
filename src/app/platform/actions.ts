@@ -21,6 +21,10 @@ import { clubList } from "@/lib/platformdata";
 import { SPORTS } from "@/lib/sports";
 import { getT } from "@/lib/i18n/server";
 import { resendAiFailures } from "@/lib/billing";
+import { clubs, normalDomain } from "@/lib/clubs";
+import { decideRequest, sendVerification } from "@/lib/clubadmin";
+import { clubMails } from "@/lib/mail";
+import { shownAs } from "@/lib/clubLogin";
 
 /** Every failed sign-in takes at least this long, whatever failed (rate limit included). */
 const FAIL_MS = 1500;
@@ -150,6 +154,62 @@ export async function createTeamInvite(_prev: InviteResult, form: FormData): Pro
   await log(op, "team-invite", { team: id, invite: inv.id });
   revalidatePath(teamPage(id));
   return { url: await siteUrl(`/inbjudan/${inv.token}`) };
+}
+
+/* ---------- clubs (#60) ---------- */
+
+const CLUBS_PAGE = `${PLATFORM_PATH}/klubbar`;
+const knownClub = async (id: string) => !!id && (await clubList()).some(c => c.id === id);
+
+/* Approve or deny a request to become club admin ("do"): only one that is the operator's
+   (the club has no admins, or they have had ADMIN_WINDOW_DAYS); the store adds the admin. */
+export async function decideClubRequestOp(form: FormData) {
+  const op = await currentOperator();
+  if (!op) return;
+  await decideRequest(String(form.get("id") ?? ""), form.get("do") === "approve", { kind: "operator", name: op.name }, clubMails(await getT()), await clientKey());
+  revalidatePath(CLUBS_PAGE);
+}
+
+/* "Verify through the club's official address": a one-time link to the address typed. */
+export async function sendClubVerification(_prev: string | null, form: FormData): Promise<string | null> {
+  const op = await currentOperator();
+  if (!op) return null;
+  const t = await getT();
+  const email = String(form.get("email") ?? "");
+  const u = await usersReady();
+  const r = await sendVerification(String(form.get("id") ?? ""), email, op.name, clubMails(t), await clientKey(), name => shownAs(u, name));
+  revalidatePath(CLUBS_PAGE);
+  return r === "ok" ? t.platform.verifySent(email.trim().toLowerCase()) : r === "invalid" ? t.platform.verifyBad : t.club.failed;
+}
+
+/* The club's official mail domain (empty: none), a signal for its requests. */
+export async function setClubDomain(_prev: string | null, form: FormData): Promise<string | null> {
+  const op = await currentOperator();
+  if (!op) return null;
+  const t = await getT();
+  const club = String(form.get("club") ?? "");
+  if (!(await knownClub(club))) return null;
+  const raw = String(form.get("domain") ?? "").trim();
+  const domain = raw ? normalDomain(raw) : null;
+  if (raw && !domain) return t.platform.domainInvalid;
+  await clubs().setDomain(club, domain);
+  await log(op, "club-domain", { club, domain });
+  revalidatePath(CLUBS_PAGE);
+  return null;
+}
+
+/* Replace a club admin with another coach of the club, or remove one (never the last). */
+export async function clubAdminOp(form: FormData) {
+  const op = await currentOperator();
+  if (!op) return;
+  const club = String(form.get("club") ?? ""), name = String(form.get("name") ?? ""), next = String(form.get("next") ?? "");
+  if (!(await knownClub(club)) || !name) return;
+  if (form.get("do") === "replace") {
+    if (next && (await clubs().replaceAdmin(club, name, next, op.name)) === "ok") await log(op, "club-admin-replaced", { club, account: name, to: next });
+  } else if ((await clubs().removeAdmin(club, name)) === "ok") {
+    await log(op, "club-admin-removed", { club, account: name });
+  }
+  revalidatePath(CLUBS_PAGE);
 }
 
 /* ---------- accounts ---------- */

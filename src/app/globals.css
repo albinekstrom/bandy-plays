@@ -1113,7 +1113,8 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .pf-facts dt{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
 .pf-facts dd{margin:0;font-weight:600}
 .pf-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff}
+.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff;min-width:0}
+.pf-act .code-row .field{flex:1 1 0;min-width:0}
 .pf-act-h{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
 .pf-act .btn{white-space:nowrap;padding:0 10px}
 .pf-row-acts{display:flex;gap:8px}
@@ -1357,3 +1358,25 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .prem-state{font-weight:600;font-size:var(--fs-lg)}
 .prem-act{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:auto;padding-top:6px}
 .prem-yours{margin:auto 0 0;padding-top:6px;font:800 var(--fs-label) var(--head);text-transform:uppercase;letter-spacing:.06em;color:var(--rod)}
+
+/* /klubb (club admins) and the request on Inställningar */
+.club-fs{margin:0;padding:0;border:0;min-width:0;display:contents}
+.club-qty{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.club-qty label{min-width:0}
+.club-qty .field{width:100%}
+.club-pay{display:flex;flex-wrap:wrap;gap:6px 20px}
+.club-pay label{flex-direction:row;align-items:center;gap:8px;color:var(--natt);font-size:var(--fs-md)}
+.club-pay input{width:20px;height:20px;margin:0;accent-color:var(--natt)}
+.club-note{min-height:64px;padding:8px 12px;resize:vertical}
+.club-teams{list-style:none;margin:0;padding:0;display:flex;flex-direction:column}
+.club-team{display:flex;flex-direction:column;gap:6px;padding:12px 0;border-bottom:1px solid var(--isgra)}
+.club-team-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px 12px}
+.club-chip{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
+.club-chip.on{color:var(--gron)}
+.club-team-acts{display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center}
+.club-act{display:flex;flex-direction:column;gap:4px}
+.club-act:has(.field) .club-fs{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.club-inline{display:flex;align-items:center;gap:8px;font-size:var(--fs-sm);color:var(--skiffer);font-weight:600}
+.club-quote{white-space:pre-wrap;border-left:3px solid var(--isgra);padding-left:8px}
+.pf-signals{margin:0;padding-left:18px;font-size:var(--fs-sm);display:flex;flex-direction:column;gap:2px}
+.pf-domain{flex-wrap:wrap;max-width:420px}

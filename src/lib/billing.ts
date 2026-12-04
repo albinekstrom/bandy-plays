@@ -7,6 +7,8 @@
    Each proposal beyond it is sent to Stripe as a Billing Meter event (STRIPE_AI_METER_EVENT)
    and lands on the team's next invoice through the metered price on its subscription.
    Premium Obegränsad, Fri premium, a trial (no customer) and Gratis are never billed here.
+   A team with a club's Premium licence (#60) has the same quota per team; what goes beyond
+   it is sent for the club's customer, so it lands on the club's invoice.
    Without STRIPE_SECRET_KEY nothing is sent (usage is still counted).
    A meter event that fails twice is kept in ai_meter_failures with its identifier (Stripe
    drops a second event with the same identifier, so resending is safe); the operator sees
@@ -16,8 +18,9 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
-import { aiQuota, premiumOf, todayIn, DEFAULT_PLAN, STRIPE_STATUSES } from "./access";
+import { aiQuota, premiumOf, todayIn, withClub, DEFAULT_PLAN, STRIPE_STATUSES } from "./access";
 import { plans } from "./plans";
+import { clubs } from "./clubs";
 import { meterEvent, stripeConfig } from "./stripe";
 
 /** A meter event Stripe didn't take: to be resent. */
@@ -170,13 +173,16 @@ export type AiUsage = {
   billed: number;
 };
 
-/** The team's premium now, its Stripe customer, and whether it pays for Premium through Stripe
-    (a trial has no customer, a gift is unlimited): only then is a proposal beyond the quota billed. */
+/** The team's premium now, the Stripe customer that pays for it, and whether it pays for
+    Premium through Stripe (a trial has no customer, a gift is unlimited): only then is a
+    proposal beyond the quota billed. A club licence bills the club's customer (#60), and only
+    counts while the club's billing runs (withClub). */
 async function payerOf(team: string, now: Date) {
-  const row = await plans().get(team);
-  const p = premiumOf(row ?? DEFAULT_PLAN, todayIn(now));
-  const customer = row?.stripe.customer ?? null;
-  const paying = p.premium && p.tier === "premium" && STRIPE_STATUSES.includes(p.status) && !!customer;
+  const [row, lic] = await Promise.all([plans().get(team), clubs().licenceOf(team)]);
+  const today = todayIn(now);
+  const p = withClub(premiumOf(row ?? DEFAULT_PLAN, today), lic, today);
+  const customer = (p.source === "club" ? lic?.billing?.customer : row?.stripe.customer) ?? null;
+  const paying = p.premium && p.tier === "premium" && (p.source === "club" || STRIPE_STATUSES.includes(p.status)) && !!customer;
   return { p, customer, paying };
 }
 

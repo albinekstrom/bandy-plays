@@ -55,7 +55,8 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
     && (!q || x.name.toLowerCase().includes(q) || (x.clubName ?? "").toLowerCase().includes(q)));
 
   // the paid tier with Stripe's statuses (a gift is always unlimited, a trial Premium)
-  const statusCell = (x: TeamView) => P.statuses[x.access.status] + (x.access.tier === "premium_unlimited" && x.stripe?.customer ? ` · ${P.tiers[x.access.tier]}` : "");
+  const statusCell = (x: TeamView) => x.access.source === "club" ? `${t.club.sources.club} · ${P.tiers[x.access.tier!]}`
+    : P.statuses[x.access.status] + (x.access.tier === "premium_unlimited" && x.stripe?.customer ? ` · ${P.tiers[x.access.tier]}` : "");
   const accessCell = (x: TeamView) => <span className={x.access.premium ? "pf-on" : undefined}>{x.access.premium ? P.yes : P.no}</span>;
   const teamLink = (x: TeamView) => <Link href={`/platform/lag/${encodeURIComponent(x.id)}`}>{x.name}</Link>;
 
