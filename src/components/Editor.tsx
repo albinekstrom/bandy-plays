@@ -6,7 +6,7 @@
    the visitor's browser instead of the API, and shows what needs an account locked.
    premium (access.ts, decided by the page: the team's plan, or the demo's days): the 3D view,
    video export, presentation and the analysis tools (passing lanes, space map and space
-   ahead, pass suggestions). Without it they show locked, with a link to /premium. */
+   ahead, pass suggestions, "if he keeps the ball"). Without it they show locked, with a link to /premium. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { pollWhileVisible } from "@/lib/poll";
@@ -28,6 +28,7 @@ import { autoPlacedBy, setStepAuto, withAuto } from "@/lib/defence";
 import { appendProposal } from "@/lib/aiCoach/draft";
 import { spaceControl, CELL } from "@/lib/space";
 import { AHEAD, frameAhead, holderAhead, timeline } from "@/lib/future";
+import { keepBall } from "@/lib/keep";
 import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
@@ -143,6 +144,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const [ahead, setAhead] = useState(0); // the space map this many seconds ahead
   const [suggestOn, setSuggest] = useState(false); // the two best passes from the ball carrier
   const suggest = premium && suggestOn;
+  const [keepOn, setKeep] = useState(false); // "Om han behåller bollen"
+  const keep = premium && keepOn;
   const [viewMenu, setViewMenu] = useState(false); // "Visning": tempo, size, opponents, analysis, video, TV
   const [askRemove, setAskRemove] = useState(false); // "Vill du ta bort?" before the last step goes
   const viewRef = useRef<HTMLDivElement>(null);
@@ -493,7 +496,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   // the moment on screen: a still step, or how far playback has come into the move from it
   // (only planned when an overlay needs it, so drags and typing don't pay for it)
-  const plans = useMemo(() => (space || suggest ? timeline(steps, data.pieces) : []), [space, suggest, steps, data.pieces]);
+  const plans = useMemo(() => (space || suggest || keep ? timeline(steps, data.pieces) : []), [space, suggest, keep, steps, data.pieces]);
   const baseK = anim ? anim.from : kk;
   const baseT = anim ? anim.u * anim.plan.T : 0;
 
@@ -542,6 +545,17 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       at: s => frameAhead(plans, steps, baseK, baseT, s).pos, sport,
     })
     : [];
+  // "Om han behåller bollen": the holder keeps skating instead of passing, the opponents close in
+  // (src/lib/keep.ts). In playback his heading and turn come from the last fifth of a second.
+  // On a still step he sets off the way his drawn run from it starts.
+  const keepBack = anim ? Math.min(0.2, baseT) : 0;
+  const keepInfo = (() => {
+    if (!keep || quiz || !holderNow || !holderShown) return null;
+    if (anim) return keepBall(data.pieces, frame.pos, holderNow, sport, keepBack > 0 ? frameAt(anim.plan, baseT - keepBack).pos : null, keepBack);
+    const soon = plans[kk] ? frameAt(plans[kk], 0.4).pos[holderNow] : undefined, here = step.pos[holderNow];
+    const off = soon && here && dist([soon.x, soon.y], [here.x, here.y]) > 0.15 ? heading([here.x, here.y], [soon.x, soon.y]) : null;
+    return keepBall(data.pieces, frame.pos, holderNow, sport, null, 0, off);
+  })();
   const suggestText = suggestions.map((sg, i) =>
     t.editor.suggestItem(i + 1, labelOf(sg.id), sg.reasons.map(r => t.editor.reasons[r]).join(", ")));
 
@@ -788,6 +802,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     setSelArrow(null);
     const on = !(side === "them" ? step.autoThem : step.autoUs);
     commitLine((s, d) => setStepAuto(s, d.pieces, kk, side, on));
+    // off: their way here is now runs, drawn in the step before
+    if (side === "them" && !on) setNotice(t.editor.autoThemOff(kk));
   };
   const setNote = (id: string, text: string) =>
     setSteps(s => s.map((x, i) => (i === kk ? { ...x, notes: { ...x.notes, [id]: text.slice(0, 120) } } : x)));
@@ -996,6 +1012,17 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
     </p>
   );
 
+  // the same in words and numbers: how near the nearest opponent gets
+  const keepLine = keep && !quiz && (
+    <p className="hint cap-hint keep-hint">
+      <span><b>{keepInfo ? t.editor.keepLabel(labelOf(keepInfo.holder)) : t.editor.keep + ":"}</b>{" "}
+        {keepInfo ? keepInfo.points.map(p => (
+          <span key={p.ahead} className={"keep-chip keep-" + p.state}>{t.editor.keepAt(p.ahead, p.nearest)} <i>{t.editor.keepState[p.state]}</i></span>
+        )) : t.editor.noBall}
+      </span>
+    </p>
+  );
+
   const quizBox = quiz ? (
     <div className={"quiz" + (quiz.feedback ? (quiz.feedback.ok ? " ok" : " wrong") : "")} role="status" aria-live="polite">
       {quiz.done ? <>
@@ -1085,6 +1112,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         )}
         {premium ? <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
           : lockedCheck(t.editor.suggest)}
+        {premium ? <label className="vm-check"><input type="checkbox" checked={keep} onChange={() => setKeep(v => !v)} /><span>{t.editor.keep}<small>{t.editor.keepNote}</small></span></label>
+          : lockedCheck(t.editor.keep)}
       </div>
       {mode === "edit" && <>
         <hr className="vm-sep" />
@@ -1115,7 +1144,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   );
   const viewButton = (
     <div className="view-wrap">
-      <button ref={viewBtn} type="button" className={"btn light view-btn" + ((mode === "play" && lanes) || space || suggest ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
+      <button ref={viewBtn} type="button" className={"btn light view-btn" + ((mode === "play" && lanes) || space || suggest || keep ? " on" : "")} aria-expanded={viewMenu} aria-haspopup="dialog" aria-controls="view-menu"
         onClick={() => setViewMenu(v => !v)} disabled={!!quiz}>
         <Icon name="eye" />{t.board.view}<Icon name={viewMenu ? "down" : "up"} size={18} className="view-chev" />
       </button>
@@ -1300,6 +1329,19 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               </g>
             )}
 
+            {keepInfo && (
+              <g className="keep">
+                <polyline className="keep-path" points={keepInfo.path.map(p => p[0].toFixed(2) + "," + p[1].toFixed(2)).join(" ")} />
+                {keepInfo.points.map(p => (
+                  <g key={p.ahead} className={"keep-" + p.state}>
+                    {showThem && p.chasers.map(c => <circle key={c.id} className="keep-opp" cx={c.at[0]} cy={c.at[1]} r={1} opacity={p.ahead === 1 ? 0.55 : 1} />)}
+                    <circle className="keep-me" cx={p.at[0]} cy={p.at[1]} r={1.3} />
+                    <text className="keep-t" x={p.at[0]} y={p.at[1] + 0.5}>{p.ahead}</text>
+                  </g>
+                ))}
+              </g>
+            )}
+
             {suggestions.length > 0 && (
               <g className="sug">
                 {suggestions.map((sg, i) => {
@@ -1400,6 +1442,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             : <p className="hint cap-hint tool-hint"><Icon name={tool} /><span><b>{t.editor.tools[tool].label}.</b> {hint}</span></p>}
           {spaceText && <p className="hint cap-hint"><span>{spaceText}</span></p>}
           {!anim && suggestLine}
+          {keepLine}
           <div className="cap-fields">
             <label className="cap-field cap-step">
               <span className="cap-lbl">{t.board.stepTextLabel(kk + 1, steps.length)}</span>
@@ -1448,6 +1491,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           {/* the lanes/space legend shows on the TV too; the generic hints do not */}
           {!anim && ((lanes || space) || (!present && !viewer)) && <p className="hint cap-hint"><Icon name="info" size={18} /><span>{hint}</span></p>}
           {!anim && suggestLine}
+          {keepLine}
+          {/* one tap: what if the ball holder keeps it (Premium; also under Visning) */}
+          {premium && !quiz && !present && (
+            <button className="tg" type="button" aria-pressed={keep} onClick={() => setKeep(v => !v)}>{t.editor.keep}</button>
+          )}
         </>)}
       </div>
 
