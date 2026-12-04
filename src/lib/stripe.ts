@@ -16,8 +16,9 @@
    applies the change. Nothing from an event is trusted unless its signature checks out. */
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { GRACE_DAYS, addDays, isTier, premiumOf, todayIn, type Plan, type Tier } from "./access";
+import { GRACE_DAYS, addDays, isTier, normalStatus, premiumOf, todayIn, type Plan, type Tier } from "./access";
 import type { Billing, StripeChange } from "./plans";
+import type { ClubBilling, ClubStripeChange, Quantities } from "./clubs";
 
 export type StripeConfig = {
   secretKey: string; priceId: string; priceUnlimited: string | null; priceOverage: string | null; meterEvent: string; test: boolean;
@@ -221,9 +222,9 @@ export function stripeChange(e: StripeEvent, plan: Plan, billing: Billing, today
 
 const API = "https://api.stripe.com/v1/";
 
-async function call(path: string, params: Record<string, string> | null, key: string, idempotencyKey?: string): Promise<Record<string, unknown>> {
+async function call(path: string, params: Record<string, string> | null, key: string, idempotencyKey?: string, method?: "DELETE"): Promise<Record<string, unknown>> {
   const res = await fetch(API + path, {
-    method: params ? "POST" : "GET",
+    method: method ?? (params ? "POST" : "GET"),
     headers: {
       authorization: `Bearer ${key}`,
       ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}),
@@ -306,8 +307,8 @@ export async function checkoutUrl(cfg: StripeConfig, o: { team: string; tier: Ti
 }
 
 /** A Billing Portal session (cancel, card, receipts) for the team's customer; its URL. */
-export async function portalUrl(cfg: StripeConfig, o: { customer: string; origin: string; locale: "sv" | "en" }): Promise<string> {
-  const url = str((await call("billing_portal/sessions", { customer: o.customer, return_url: `${o.origin}/premium`, locale: o.locale }, cfg.secretKey)).url);
+export async function portalUrl(cfg: StripeConfig, o: { customer: string; origin: string; locale: "sv" | "en"; back?: string }): Promise<string> {
+  const url = str((await call("billing_portal/sessions", { customer: o.customer, return_url: `${o.origin}${o.back ?? "/premium"}`, locale: o.locale }, cfg.secretKey)).url);
   if (!url) throw new Error("stripe portal: no url");
   return url;
 }
@@ -347,4 +348,204 @@ export async function meterEvent(cfg: StripeConfig, o: { customer: string; value
     "payload[value]": String(o.value),
     identifier: o.identifier,
   }, cfg.secretKey);
+}
+
+/* ---------- clubs (#60): one customer and one subscription per club ---------- */
+
+/** The club an event names: our metadata.club (the Checkout Session, the subscription, or an
+    invoice's subscription details), and its customer and subscription. */
+export function clubRefs(e: StripeEvent): { club: string | null; customer: string | null; subscription: string | null } {
+  const o = e.data.object;
+  const club = str(get(o, "metadata", "club")) ?? str(get(o, "subscription_details", "metadata", "club"))
+    ?? str(get(o, "parent", "subscription_details", "metadata", "club"));
+  const refs = eventRefs(e);
+  return { club, customer: refs.customer, subscription: refs.subscription };
+}
+
+/** The licences a club subscription holds per tier (its items' quantities on our two prices). */
+export function quantitiesOf(o: Record<string, unknown>, prices: TierPrices): Quantities {
+  const items = get(o, "items", "data");
+  const q: Quantities = { premium: 0, premium_unlimited: 0 };
+  for (const it of Array.isArray(items) ? items : []) {
+    const price = idOf(get(it, "price")), n = num(get(it, "quantity")) ?? 0;
+    if (price && price === prices.premium) q.premium += Math.max(0, Math.floor(n));
+    else if (price && price === prices.unlimited) q.premium_unlimited += Math.max(0, Math.floor(n));
+  }
+  return q;
+}
+
+/** What `e` does to a club whose billing is `billing` (null: none yet), on `today`; null:
+    nothing. The same rules as a team's (stripeChange) for the status, plus the licences per
+    tier from a subscription's items and how it is paid (card, or invoice). Only Lovtac's own
+    subscriptions count (our metadata.club, or one of our tier prices); an old subscription
+    that isn't the club's own changes nothing unless it is a new running one; invoices count
+    only for the club's own subscription. There is no operator status on a club. */
+export function clubChange(e: StripeEvent, billing: ClubBilling | null, today: string, prices: TierPrices = tierPrices()): ClubStripeChange | null {
+  const o = e.data.object;
+  const refs = clubRefs(e);
+  const sub = billing?.subscription ?? null;
+  const own = !!sub && refs.subscription === sub;
+  const other = !!sub && !!refs.subscription && !own;
+  if (!own && !refs.club && !ours(e, prices)) return null;
+  const plan = { status: normalStatus(billing?.status ?? "basic"), ends: billing?.ends ?? null };
+  const pastDue: Plan = { status: "past_due", ends: plan.status === "past_due" && plan.ends ? plan.ends : addDays(today, GRACE_DAYS) };
+  const subEvent = e.type.startsWith("customer.subscription.");
+  const collection = !subEvent ? null : o.collection_method === "send_invoice" ? "invoice" as const : o.collection_method === "charge_automatically" ? "card" as const : null;
+  const base = { customer: refs.customer, subscription: refs.subscription, eventAt: e.created, eventId: e.id, reason: e.type, collection };
+  let next: Plan | null = null;
+  switch (e.type) {
+    case "checkout.session.completed": {
+      if (o.mode !== "subscription") return null;
+      const paid = o.payment_status === "paid" || o.payment_status === "no_payment_required";
+      next = paid ? { status: "premium", ends: null } : null;
+      break;
+    }
+    case "customer.subscription.created":
+    case "customer.subscription.updated": {
+      const status = str(o.status);
+      if (status === "active" || status === "trialing") {
+        const until = num(o.cancel_at) ?? (o.cancel_at_period_end === true ? num(o.current_period_end) ?? num(get(o, "items", "data", 0, "current_period_end")) : null);
+        next = until !== null ? { status: "cancelled", ends: dateOf(until) } : { status: "premium", ends: null };
+      } else if (other) {
+        return null; // an old subscription that isn't running: not the club's any more
+      } else if (status === "past_due" || status === "unpaid") {
+        next = pastDue;
+      } else if (status === "canceled" || status === "incomplete_expired" || status === "paused") {
+        next = { status: "basic", ends: null };
+      } else {
+        next = null; // incomplete: the first payment isn't done yet
+      }
+      break;
+    }
+    case "customer.subscription.deleted":
+      if (other) return null;
+      next = { status: "basic", ends: null };
+      break;
+    case "invoice.payment_failed":
+      if (!own) return null;
+      next = plan.status === "premium" || plan.status === "cancelled" || plan.status === "past_due" ? pastDue : null;
+      break;
+    case "invoice.paid":
+      if (!own) return null;
+      next = plan.status === "past_due" ? { status: "premium", ends: null } : null;
+      break;
+    default:
+      return null;
+  }
+  // the licences of the subscription this event is about (a deleted one keeps them: they
+  // give nothing while the club's billing doesn't run, and come back if it is renewed)
+  const qty = subEvent && e.type !== "customer.subscription.deleted" ? quantitiesOf(o, prices) : null;
+  return { ...base, plan: next, qty };
+}
+
+/** The subscription items for `qty` licences: each tier's price with its quantity, and
+    Premium's metered AI item when the club has Premium licences (no quantity). */
+function clubItems(cfg: StripeConfig, qty: Quantities): { price: string; quantity?: number }[] {
+  const out: { price: string; quantity?: number }[] = [];
+  if (qty.premium > 0) out.push({ price: cfg.priceId, quantity: qty.premium });
+  if (qty.premium_unlimited > 0) out.push({ price: cfg.priceUnlimited!, quantity: qty.premium_unlimited });
+  if (qty.premium > 0 && cfg.priceOverage) out.push({ price: cfg.priceOverage });
+  return out;
+}
+
+/** The club's Stripe customer, made once (the same idempotency key for the club). */
+export async function makeClubCustomer(cfg: StripeConfig, club: string, name: string): Promise<string> {
+  const id = str((await call("customers", { "metadata[club]": club, name }, cfg.secretKey, `lovtac-club-customer-${club}`)).id);
+  if (!id) throw new Error("stripe club customer: no id");
+  return id;
+}
+
+/** A Checkout Session (card) for the club's subscription with `qty` licences; its URL. The
+    club goes in the metadata of the session and of the subscription. Stripe Tax as a team's. */
+export async function clubCheckoutUrl(cfg: StripeConfig, o: { club: string; qty: Quantities; customer: string; origin: string; locale: "sv" | "en" }): Promise<string> {
+  if (o.qty.premium_unlimited > 0 && !cfg.priceUnlimited) throw new Error("stripe club checkout: no unlimited price");
+  const params: Record<string, string> = {
+    mode: "subscription",
+    "metadata[club]": o.club,
+    "subscription_data[metadata][club]": o.club,
+    success_url: `${o.origin}/klubb?klart=1`,
+    cancel_url: `${o.origin}/klubb`,
+    locale: o.locale,
+    customer: o.customer,
+    "automatic_tax[enabled]": "true",
+    billing_address_collection: "required",
+    "tax_id_collection[enabled]": "true",
+    "customer_update[address]": "auto",
+    "customer_update[name]": "auto",
+  };
+  clubItems(cfg, o.qty).forEach((it, i) => {
+    params[`line_items[${i}][price]`] = it.price;
+    if (it.quantity) params[`line_items[${i}][quantity]`] = String(it.quantity);
+  });
+  const url = str((await call("checkout/sessions", params, cfg.secretKey)).url);
+  if (!url) throw new Error("stripe club checkout: no url");
+  return url;
+}
+
+export type InvoiceDetails = { name: string; email: string; line1: string; postal: string; city: string; country: string; vat: string | null };
+
+/** Payment by invoice: the club's billing details on its customer (name, the address
+    invoices go to, the postal address, the VAT number as an eu_vat tax id), then the
+    subscription with collection_method=send_invoice, 30 days to pay, automatic tax. Stripe
+    mails each invoice; the subscription is active at once (the webhook gives the licences). */
+export async function clubInvoiceSubscription(cfg: StripeConfig, o: { club: string; customer: string; qty: Quantities; details: InvoiceDetails; locale: "sv" | "en" }): Promise<string> {
+  if (o.qty.premium_unlimited > 0 && !cfg.priceUnlimited) throw new Error("stripe club invoice: no unlimited price");
+  const d = o.details;
+  const customer = `customers/${encodeURIComponent(o.customer)}`;
+  await call(customer, {
+    name: d.name, email: d.email,
+    "address[line1]": d.line1, "address[postal_code]": d.postal, "address[city]": d.city, "address[country]": d.country,
+    "preferred_locales[0]": o.locale,
+  }, cfg.secretKey);
+  if (d.vat) {
+    const ids = list(await call(`${customer}/tax_ids?limit=100`, null, cfg.secretKey));
+    if (!ids.some(x => str(x.value)?.replace(/\s/g, "").toUpperCase() === d.vat)) {
+      await call(`${customer}/tax_ids`, { type: "eu_vat", value: d.vat }, cfg.secretKey);
+    }
+  }
+  const params: Record<string, string> = {
+    customer: o.customer,
+    collection_method: "send_invoice",
+    days_until_due: "30",
+    "automatic_tax[enabled]": "true",
+    "metadata[club]": o.club,
+  };
+  clubItems(cfg, o.qty).forEach((it, i) => {
+    params[`items[${i}][price]`] = it.price;
+    if (it.quantity) params[`items[${i}][quantity]`] = String(it.quantity);
+  });
+  const id = str((await call("subscriptions", params, cfg.secretKey)).id);
+  if (!id) throw new Error("stripe club invoice: no subscription");
+  return id;
+}
+
+/** Change the licences on the club's running subscription to `qty` (prorated): an item's
+    quantity changes, a tier that goes to 0 is removed, a new tier is added, and Premium's
+    metered item is added when missing (never removed, as switchTier). At least one licence.
+    Stripe then sends customer.subscription.updated, which stores the quantities. */
+export async function setClubQuantities(cfg: StripeConfig, subscription: string, qty: Quantities): Promise<void> {
+  if (qty.premium + qty.premium_unlimited < 1) throw new Error("stripe club quantities: none");
+  if (qty.premium_unlimited > 0 && !cfg.priceUnlimited) throw new Error("stripe club quantities: no unlimited price");
+  const path = `subscriptions/${encodeURIComponent(subscription)}`;
+  const raw = get(await call(path, null, cfg.secretKey), "items", "data");
+  const items = (Array.isArray(raw) ? raw : []).map(it => ({ id: idOf(it), price: idOf(get(it, "price")) }));
+  const params: Record<string, string> = { proration_behavior: "create_prorations", "automatic_tax[enabled]": "true" };
+  let i = 0;
+  const set = (price: string | null, n: number) => {
+    if (!price) return;
+    const it = items.find(x => x.price === price);
+    if (it?.id && n > 0) { params[`items[${i}][id]`] = it.id; params[`items[${i}][quantity]`] = String(n); i++; }
+    else if (it?.id) { params[`items[${i}][id]`] = it.id; params[`items[${i}][deleted]`] = "true"; i++; }
+    else if (n > 0) { params[`items[${i}][price]`] = price; params[`items[${i}][quantity]`] = String(n); i++; }
+  };
+  set(cfg.priceId, qty.premium);
+  set(cfg.priceUnlimited, qty.premium_unlimited);
+  if (qty.premium > 0 && cfg.priceOverage && !items.some(x => x.price === cfg.priceOverage)) params[`items[${i}][price]`] = cfg.priceOverage;
+  await call(path, params, cfg.secretKey);
+}
+
+/** End a team's own subscription now, with a proration credit for the unused time (invoiced
+    at once, so the credit lands on its customer): the team got a club licence instead. */
+export async function cancelWithCredit(cfg: StripeConfig, subscription: string): Promise<void> {
+  await call(`subscriptions/${encodeURIComponent(subscription)}?prorate=true&invoice_now=true`, null, cfg.secretKey, undefined, "DELETE");
 }

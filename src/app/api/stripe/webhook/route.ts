@@ -4,7 +4,9 @@ import { plans, STRIPE_ACTOR } from "@/lib/plans";
 import { normalStatus, todayIn } from "@/lib/access";
 import { logSafely } from "@/lib/platformlog";
 import { usersReady } from "@/lib/users";
-import { eventRefs, handled, parseEvent, stripeChange, verifySignature, webhookSecret } from "@/lib/stripe";
+import { clubChange, clubRefs, eventRefs, handled, parseEvent, stripeChange, verifySignature, webhookSecret } from "@/lib/stripe";
+import { clubs } from "@/lib/clubs";
+import { clubList } from "@/lib/platformdata";
 
 /* Stripe's webhook (no session: the proxy lets /api/stripe/ through). Nothing is read from the
    body before its signature (STRIPE_WEBHOOK_SECRET) checks out over the raw bytes. Each event
@@ -13,7 +15,11 @@ import { eventRefs, handled, parseEvent, stripeChange, verifySignature, webhookS
    function, is claimable again after CLAIM_STALE_S). The team: for a completed Checkout Session the team it was made for
    (client_reference_id, if that team exists); for anything else the team whose stored
    subscription or customer the event names, else metadata.team. Every applied event goes to
-   the team's history and to platform_log as "stripe". */
+   the team's history and to platform_log as "stripe".
+   A club's subscription (#60) is told apart first: the club whose stored subscription or
+   customer the event names, else our metadata.club (for a completed Checkout Session that
+   first). It gets the same claim, (created, id) order and price check (stripe.ts clubChange,
+   clubs.ts applyStripe), and never touches a team's own plan. */
 const MAX_BYTES = 512 * 1024;
 const answer = (body: Record<string, unknown>, status = 200) => NextResponse.json(body, { status });
 
@@ -32,8 +38,24 @@ export async function POST(req: Request) {
   const P = plans();
   if (!(await P.claimEvent(e.id, e.type))) return answer({ duplicate: true });
   try {
-    const refs = eventRefs(e);
     const u = await usersReady();
+    // a club's subscription (#60): its stored ids, else our metadata.club (a club that exists)
+    const cr = clubRefs(e);
+    const C = clubs();
+    const namedClub = cr.club && (await clubList()).some(c => c.id === cr.club) ? cr.club : null;
+    const storedClub = await C.clubOfStripe(cr);
+    const club = e.type === "checkout.session.completed" ? namedClub ?? storedClub : storedClub ?? namedClub;
+    if (club) {
+      const change = clubChange(e, await C.billing(club), todayIn());
+      const r = change ? await C.applyStripe(club, change) : { applied: false, dropped: [] as string[] };
+      await P.finishEvent(e.id);
+      await logSafely({
+        event: "stripe", name: STRIPE_ACTOR, ipHash: null,
+        detail: { club, type: e.type, id: e.id, ...(change?.plan ?? {}), ...(change?.qty ? { qty: change.qty } : {}), applied: r.applied, ...(r.dropped.length ? { dropped: r.dropped } : {}) },
+      });
+      return answer({ ok: true });
+    }
+    const refs = eventRefs(e);
     const named = refs.team && (await u.team(refs.team)) ? refs.team : null;
     const stored = await P.teamOfStripe(refs);
     // our own Checkout Session says which team paid; later events go by the stored ids
