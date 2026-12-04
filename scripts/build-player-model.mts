@@ -9,14 +9,15 @@
    shirt unwrapped round the body with room for a number on the back, the other parts as
    strips. The cloth is smoothed (no muscles through the shirt), its hems put on level
    lines and pushed out a little from the skin, the pants most. No animations: player.ts
-   poses the bones itself. Meshopt-compressed and quantized. The source files stay out of
-   the repo; see public/media/models/CREDITS.md. */
+   poses the bones itself. Quantized (KHR_mesh_quantization, which GLTFLoader reads without a
+   decoder: the site's CSP allows no WebAssembly). The source files stay out of the repo; see
+   public/media/models/CREDITS.md. */
 import fs from "node:fs/promises";
 import path from "node:path";
 import { NodeIO, type Document, type Primitive } from "@gltf-transform/core";
 import { ALL_EXTENSIONS } from "@gltf-transform/extensions";
-import { dedup, meshopt, prune, simplify, weld } from "@gltf-transform/functions";
-import { MeshoptEncoder, MeshoptSimplifier } from "meshoptimizer";
+import { dedup, prune, quantize, simplify, weld } from "@gltf-transform/functions";
+import { MeshoptSimplifier } from "meshoptimizer";
 import sharp from "sharp";
 import { REGION, SHIRT_MARGIN, SHIRT_U, stripU } from "../src/components/three/kitlayout";
 
@@ -30,8 +31,7 @@ const PUSH = [0, 0.016, 0.011, 0.021, 0.007, 0.012, 0.012, 0];
 /** Rounds of smoothing on the cloth. */
 const SMOOTH = 8;
 
-const io = new NodeIO().registerExtensions(ALL_EXTENSIONS).registerDependencies({ "meshopt.encoder": MeshoptEncoder });
-await MeshoptEncoder.ready;
+const io = new NodeIO().registerExtensions(ALL_EXTENSIONS);
 await MeshoptSimplifier.ready;
 // some textures are named "*_png.png" in the .gltf but "*.png" on disk
 const json = JSON.parse(await fs.readFile(path.join(DIR, "Superhero_Male_FullBody.gltf"), "utf8"));
@@ -292,7 +292,8 @@ for (const p of eyesNode.getMesh()!.listPrimitives()) {
 
 eyesNode.setSkin(skin); // one skeleton for both
 // keepAttributes: the kit has no texture in the file (it is painted at runtime) but needs its UVs
-await doc.transform(prune({ keepAttributes: true }), dedup(), meshopt({ encoder: MeshoptEncoder, level: "medium" }));
+// one quantization volume for both meshes, so they keep one skin (player.ts binds them to one skeleton)
+await doc.transform(prune({ keepAttributes: true }), dedup(), quantize({ quantizationVolume: "scene", quantizeNormal: 8 }));
 const glb = await io.writeBinary(doc);
 await fs.writeFile(out, glb);
 const tris = root.listMeshes().flatMap(m => m.listPrimitives()).reduce((s, p) => s + p.getIndices()!.getCount() / 3, 0);

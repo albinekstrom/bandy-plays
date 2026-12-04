@@ -7,7 +7,7 @@
 import * as THREE from "three";
 import { canvasTex } from "./common";
 import { REGION, SHIRT_MARGIN, SHIRT_U, STRIP_W, stripU } from "./kitlayout";
-import { buildModelBody, joint, loadPlayerModel, playerModel, type Frame, type PlayerModel } from "./player";
+import { buildModelBody, joint, playerModel, whenPlayerModel, type Frame, type PlayerModel } from "./player";
 import { buildStick } from "./stick";
 
 export interface Kit {
@@ -280,18 +280,15 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
   const model = playerModel();
   let body: Body = model ? modelBody(model, kit, opts.number, root, helmet, boots) : simpleBody(kit, opts.number, root, helmet, boots);
   if (!model) {
-    // the view disposes the scene's materials when it closes: then nobody wants the model any more
-    let closed = false;
-    const onClose = () => { closed = true; };
-    steel.addEventListener("dispose", onClose);
-    loadPlayerModel().then(m => {
-      if (closed) return;
-      steel.removeEventListener("dispose", onClose);
+    // the view disposes the scene's materials when it closes: then he no longer waits
+    const cancel = whenPlayerModel(m => {
+      steel.removeEventListener("dispose", cancel);
       body.remove();
       body = modelBody(m, kit, opts.number, root, helmet, boots);
       update(last);
       opts.onReady?.();
-    }, () => { /* keep the simple body */ });
+    });
+    steel.addEventListener("dispose", cancel);
   }
 
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);

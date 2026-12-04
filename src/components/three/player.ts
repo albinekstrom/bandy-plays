@@ -1,13 +1,13 @@
 /* The skater's body from a model (public/media/models/player.glb, built by
    scripts/build-player-model.mts from Quaternius' CC0 base character): loaded once when the
-   3D view first needs it, cloned per player (geometry shared), the kit painted per player.
+   3D view first needs it (nothing loads before), cloned per player (geometry shared), the kit
+   painted per player.
    No animation clips: pose() sets the bones every frame, the legs and arms by two-bone IK
    towards the skates and the hands on the club.
    Frames: "S" is the skater's (x forward, y up, z to his right; skater.ts), "M" the model's
    (glTF: +z forward, y up, +x to his left). Bones point along their own +y. */
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
-import { MeshoptDecoder } from "three/examples/jsm/libs/meshopt_decoder.module.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
 
 const URL = "/media/models/player.glb"; // under /media: open without login (the demo, shared plays)
@@ -49,15 +49,30 @@ export interface PlayerModel {
   headBox: number[];
 }
 
-let loading: Promise<PlayerModel> | null = null;
+let loading = false;
 let ready: PlayerModel | null = null;
+/** When the last load failed: no new try within RETRY_MS (a closed and reopened view). */
+let failedAt = -Infinity;
+const RETRY_MS = 60_000;
+/** Who waits for the model; each skater takes itself off when its view closes. */
+const waiting = new Set<(m: PlayerModel) => void>();
 /** The model if it has loaded. */
 export const playerModel = () => ready;
-/** Load the model once; a failure is forgotten so the next 3D view tries again. */
-export function loadPlayerModel() {
-  return (loading ??= new GLTFLoader().setMeshoptDecoder(MeshoptDecoder).loadAsync(URL)
-    .then(gltf => (ready = prepare(gltf.scene)))
-    .catch(e => { loading = null; throw e; }));
+/** Calls `cb` once when the model has loaded (and starts loading it, once); returns a function
+    that cancels the call. The pending load holds only this set, never a closed view. A failure
+    is remembered: the simple body stays, and the next try waits RETRY_MS. */
+export function whenPlayerModel(cb: (m: PlayerModel) => void): () => void {
+  if (ready) { cb(ready); return () => {}; }
+  if (performance.now() - failedAt < RETRY_MS) return () => {};
+  waiting.add(cb);
+  if (!loading) {
+    loading = true;
+    new GLTFLoader().loadAsync(URL).then(gltf => prepare(gltf.scene)).then(
+      m => { ready = m; for (const w of [...waiting]) w(m); },
+      e => { failedAt = performance.now(); console.warn("player model:", e); },
+    ).finally(() => { loading = false; waiting.clear(); });
+  }
+  return () => { waiting.delete(cb); };
 }
 
 function prepare(scene: THREE.Object3D): PlayerModel {
@@ -106,6 +121,9 @@ function frameQuat(a: THREE.Vector3, f: THREE.Vector3, out: THREE.Quaternion) {
   return out.setFromRotationMatrix(_m.makeBasis(a, f, _w));
 }
 
+/** Round the body in any pose, in M (the ankles, the hands and the club's grip are within it). */
+const BODY_SPHERE = new THREE.Sphere(new THREE.Vector3(0, 0.9, 0), 1.4);
+
 /** One player's body: the model cloned, his kit on it. `kitMap` is his painted kit. */
 export function buildModelBody(m: PlayerModel, kitMap: THREE.Texture) {
   const group = cloneSkinned(m.scene) as THREE.Object3D;
@@ -114,17 +132,27 @@ export function buildModelBody(m: PlayerModel, kitMap: THREE.Texture) {
   wrap.add(group);
 
   const kit = new THREE.MeshStandardMaterial({ map: kitMap, roughness: 0.82 });
-  const skeletons = new Set<THREE.Skeleton>();
-  group.traverse(o => {
-    const s = o as THREE.SkinnedMesh;
-    if (!s.isSkinnedMesh) return;
+  const parts: THREE.SkinnedMesh[] = [];
+  group.traverse(o => { if ((o as THREE.SkinnedMesh).isSkinnedMesh) parts.push(o as THREE.SkinnedMesh); });
+  // one skeleton for all his parts (the clone gives each its own): one bone texture to upload
+  // per render, not one per part. The file has one skin, so bones and inverses are the same.
+  const skeleton = parts[0].skeleton;
+  for (const s of parts.slice(1)) {
+    s.skeleton.dispose();
+    s.bind(skeleton, s.bindMatrix);
+  }
+  // the view disposes every material when it closes: free the bone texture with them
+  kit.addEventListener("dispose", () => skeleton.dispose());
+  group.updateMatrixWorld(true);
+  const toLocal = new THREE.Matrix4();
+  for (const s of parts) {
     s.castShadow = true;
-    s.frustumCulled = false; // the bounds are the rest pose's; he is posed far from it
-    skeletons.add(s.skeleton);
     if ((s.material as THREE.Material).name === "kit") s.material = kit;
-  });
-  // the view disposes every material when it closes: free the bone textures with them
-  kit.addEventListener("dispose", () => skeletons.forEach(s => s.dispose()));
+    // culled by a fixed sphere round any pose (the rest pose's bounds would miss the posed
+    // body; three culls a skinned mesh by its own boundingSphere, in its local frame)
+    toLocal.copy(s.matrixWorld).invert().multiply(group.matrixWorld);
+    s.boundingSphere = new THREE.Sphere(BODY_SPHERE.center.clone().applyMatrix4(toLocal), BODY_SPHERE.radius * toLocal.getMaxScaleOnAxis());
+  }
 
   const bones = BONES.map(n => group.getObjectByName(n) as THREE.Bone);
   const parent = BONES.map(n => {
