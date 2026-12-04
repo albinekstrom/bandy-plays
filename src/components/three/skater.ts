@@ -4,6 +4,7 @@
    stay on the ice). Local frame: x forward, y up, z to the player's right. */
 import * as THREE from "three";
 import { canvasTex } from "./common";
+import { buildStick } from "./stick";
 
 export interface Kit {
   jersey: number; sleeve: number; pants: number; socks: number; helmet: number; glove: number;
@@ -13,7 +14,7 @@ export interface Kit {
 export const KIT_US: Kit = { jersey: 0xf2c100, sleeve: 0xf2c100, pants: 0x1b3f8f, socks: 0xf2c100, helmet: 0x1b3f8f, glove: 0x14171b, trim: 0x1b3f8f };
 export const KIT_THEM: Kit = { jersey: 0x1b3f8f, sleeve: 0x1b3f8f, pants: 0x16233a, socks: 0xeef1f4, helmet: 0xeef1f4, glove: 0x16233a, trim: 0xeef1f4 };
 
-const SKIN = 0xdfb594, BOOT = 0x15181c, BLADE = 0xcfd6dc, SHAFT = 0xcfa76a, TAPE = 0x1c1f24;
+const SKIN = 0xdfb594, BOOT = 0x15181c, BLADE = 0xcfd6dc;
 const THIGH = 0.46, SHIN = 0.46, UPPER = 0.3, FORE = 0.28;
 const mats = new Map<string, THREE.MeshStandardMaterial>();
 const mat = (c: number, roughness = 0.85) => {
@@ -159,12 +160,9 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
     root.add(g);
     return g;
   });
-  // the club: straight shaft and a taped, curved blade, drawn between two points
-  const shaft = limb(0.016, mat(SHAFT, 0.6), root);
-  const bladeCurve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(-0.02, 0, -0.005), new THREE.Vector3(0.13, 0, 0.01), new THREE.Vector3(0.22, 0, 0.13));
-  const stickBlade = new THREE.Mesh(new THREE.TubeGeometry(bladeCurve, 8, 0.02, 6), mat(TAPE, 0.7));
-  stickBlade.scale.y = 1.5; // a flat blade standing on its edge
-  root.add(stickBlade);
+  // the club, with a band in the team's colour: shaft through the top hand, blade on the ice
+  const stick = buildStick(kit.jersey);
+  root.add(stick.group);
 
   root.traverse(o => { o.castShadow = true; });
   const SIZE = 0.96 + 0.08 * ((opts.phase * 7.3) % 1); // not everybody is the same height
@@ -181,7 +179,7 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
   let holder = opts.holder;
   // per-player scratch, reused every frame
   const hip = v(0, 0, 0), foot = v(0, 0, 0), knee = v(0, 0, 0), ankle = v(0, 0, 0);
-  const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0), grip = v(0, 0, 0);
+  const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0);
   const shoulderC = v(0, 0, 0), sh = v(0, 0, 0), elbow = v(0, 0, 0);
   const legBend = [v(1, 0.2, -0.15), v(1, 0.2, 0.15)], armBend = [v(-0.3, -1, -0.8), v(-0.3, -1, 0.8)];
   const lean = v(Math.sin(LEAN), Math.cos(LEAN), 0);
@@ -211,13 +209,9 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
     // club: blade on the ice ahead (at the ball for the ball carrier), swaying a little
     const sweep = holder ? 0.18 * Math.sin(ph * 2) : 0.05 * Math.sin(ph);
     // the club's reach is in metres on the ice whatever his size, so the blade meets the ball
-    heel.set(holder ? 0.95 : 0.75, 0.03, 0.12 + sweep).divideScalar(SIZE);
+    heel.set(holder ? 0.95 : 0.75, 0.006, 0.12 + sweep).divideScalar(SIZE);
     top.set(0.28, hipY + 0.28, -0.12);
-    low.copy(top).lerp(heel, 0.42);
-    grip.copy(top).sub(heel).normalize().multiplyScalar(0.08).add(top);
-    shaft(grip, heel);
-    stickBlade.position.copy(heel);
-    stickBlade.rotation.y = -0.2;
+    stick.place(top, heel, low, 0.42); // the lower hand on the shaft
 
     // arms reach from the shoulders to the hands on the club
     shoulderC.set(0, hipY, 0).addScaledVector(lean, 0.5);
