@@ -21,13 +21,19 @@ function glide(from: Pos, at: Pos, x: number, y: number, budget: number, look: P
   return { ...at, x, y, dir: Math.round(Math.atan2(look[1] - y, look[0] - x) * 180 / Math.PI) };
 }
 
-export function autoPlace(steps: Step[], pieces: Piece[], opts: { us: boolean; them: boolean }, sport: Sport = DEFAULT_SPORT): Step[] {
+/** Who takes part in the drawn play (holds the ball or has a run in any step): never placed automatically. */
+export const involvedIn = (steps: Step[]) => new Set(steps.flatMap(s => [s.ball.holder, ...s.arrows.map(a => a.piece)]));
+
+/** `only`: place just in the steps it says yes to (by index: "Placera egna övriga automatiskt"
+    is set per step). In the other steps a player who stood still stays with wherever the step
+    before now has him, so nobody jumps. */
+export function autoPlace(steps: Step[], pieces: Piece[], opts: { us: boolean; them: boolean }, sport: Sport = DEFAULT_SPORT, only?: (index: number) => boolean): Step[] {
   if (steps.length < 2) return steps;
   const L = sport.length, W = sport.width, MIDY = W / 2;
   const first = steps[0];
   const origin = ballPoint(first.ball, first.pos);
   // Preserve the full paths of passers, receivers and drawn runs, including approach steps.
-  const involved = new Set(steps.flatMap(s => [s.ball.holder, ...s.arrows.map(a => a.piece)]));
+  const involved = involvedIn(steps);
   const sides = new Map(pieces.map(p => [p.id, p.side]));
   const automatic = pieces.filter(p => opts[p.side] && !involved.has(p.id) && first.pos[p.id]);
   if (!automatic.length) return steps;
@@ -45,8 +51,21 @@ export function autoPlace(steps: Step[], pieces: Piece[], opts: { us: boolean; t
   }
   const out = [first];
   let presser: string | undefined;
-  for (const cur of steps.slice(1)) {
+  for (let index = 1; index < steps.length; index++) {
+    const cur = steps[index];
     const prev = out[out.length - 1];
+    if (only && !only(index)) {
+      const was = steps[index - 1];
+      let pos = cur.pos;
+      for (const p of automatic) {
+        const q = cur.pos[p.id], b = was.pos[p.id], now = prev.pos[p.id];
+        if (!q || !b || !now || q.x !== b.x || q.y !== b.y || (now.x === q.x && now.y === q.y)) continue;
+        if (pos === cur.pos) pos = { ...cur.pos };
+        pos[p.id] = { ...q, x: now.x, y: now.y };
+      }
+      out.push(pos === cur.pos ? cur : { ...cur, pos });
+      continue;
+    }
     // Only coach-controlled skates set the clock, even when placement is applied twice.
     const fixed = Object.fromEntries(Object.entries(prev.pos).filter(([id]) => !autoIds.has(id)));
     const motion = plan({ ...prev, pos: fixed }, cur);
