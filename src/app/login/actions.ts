@@ -157,7 +157,7 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const version = made.version;
   // the address only counts once confirmed: a link goes to it (never says if it's taken)
   if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
-  await startSession(name, version);
+  if (!(await startSession(name, version))) redirect("/login"); // locked meanwhile: the account is made, sign in as usual
   redirect("/");
 }
 
@@ -204,7 +204,7 @@ export async function resetPassword(_prev: string | null, form: FormData): Promi
     (await cookies()).set(PENDING_COOKIE, makePending(r.name, s.version), { ...COOKIE_OPTIONS, maxAge: PENDING_MAX_AGE });
     redirect("/login/kod");
   }
-  await startSession(r.name, s.version);
+  if (!(await startSession(r.name, s.version))) { await slow(); return t.errors.wrongLogin; } // locked meanwhile
   redirect("/");
 }
 
