@@ -206,8 +206,8 @@ test("the log: no row for a refused attempt, only the operator's name kept, a fa
   assert.deepEqual(pf.signInLogEntry({ ok: true, name: "olof", version: 1 }, "olof", "h", CFG)?.detail, { ok: true });
   // a write that throws is reported, not thrown; null writes nothing
   const written: unknown[] = [];
-  const broken = { add: async () => { throw new Error("db down"); }, recent: async () => [] };
-  const ok = { add: async (e: unknown) => { written.push(e); }, recent: async () => [] };
+  const broken = { add: async () => { throw new Error("db down"); }, recent: async () => [], query: async () => [] };
+  const ok = { add: async (e: unknown) => { written.push(e); }, recent: async () => [], query: async () => [] };
   const err = console.error; console.error = () => {};
   try { await logSafely({ event: "sign-in", name: "olof", ipHash: "h" }, broken); } finally { console.error = err; }
   await logSafely(null, ok);

@@ -95,6 +95,29 @@ export function newDemoPlay(name: string): Play {
   return { ...newPlayData(bandy), id: uid(), name, updatedAt: new Date().toISOString() };
 }
 
+/* ---------- premium in the demo: 30 days from the first visit in this browser ---------- */
+export const DEMO_START_KEY = "lovtac:demo:start";
+export const DEMO_PREMIUM_DAYS = 30;
+const DAY_MS = 86_400_000;
+
+/** Days of premium left at `now` for a demo first visited at `start` (both ms): 30 on the
+    first day (the first 24 hours), 1 on the 30th, then 0 for good. */
+export function demoDaysLeft(start: number, now: number): number {
+  const gone = Math.floor((now - start) / DAY_MS);
+  return Math.max(0, Math.min(DEMO_PREMIUM_DAYS, DEMO_PREMIUM_DAYS - gone));
+}
+
+/** When this browser first opened the demo (ms), stored on the first call. A missing, damaged
+    or future value starts the count now; blocked storage: every visit is the first. */
+export function demoStart(now = Date.now()): number {
+  try {
+    const at = Date.parse(localStorage.getItem(DEMO_START_KEY) ?? "");
+    if (Number.isFinite(at) && at <= now) return at;
+    localStorage.setItem(DEMO_START_KEY, new Date(now).toISOString());
+  } catch { /* blocked */ }
+  return now;
+}
+
 /* ---------- storage: this browser only ---------- */
 let memory: Play[] | null = null; // what the tab has when storage is blocked
 

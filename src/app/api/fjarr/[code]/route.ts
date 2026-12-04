@@ -4,6 +4,7 @@ import { foreignOrigin } from "@/lib/origin";
 import { currentUser, canSee } from "@/lib/auth";
 import { remotes, CMDS, mayUseRemote, passHas, passWith, PASS_COOKIE, PASS_OPTIONS, type Remote } from "@/lib/remote";
 import { gate, clientKey, LIMITS, STRICT } from "@/lib/ratelimit";
+import { hasPremium } from "@/lib/access";
 
 const unauthorized = () => NextResponse.json({ error: "unauthorized" }, { status: 401 });
 const forbidden = () => NextResponse.json({ error: "forbidden" }, { status: 403 });
@@ -16,11 +17,13 @@ const CODE_LIMIT = 10;
 /** The remote for `code` if this trainer may use it: a remote for a play of his own team (a
     code of another team's is one that doesn't exist). A code he opened or already found (the
     pass cookie) costs nothing; any other lookup is counted first and given back when the
-    code exists, so only wrong codes count (per IP and per account). */
+    code exists, so only wrong codes count (per IP and per account). The remote is Premium: a
+    team without it gets 403 (also for a session opened before it lost Premium). */
 async function find(code: string): Promise<Remote | NextResponse> {
   const me = await currentUser();
   if (!me) return unauthorized();
   if (!mayUseRemote(me)) return forbidden();
+  if (!(await hasPremium(me.team))) return NextResponse.json({ error: "premium" }, { status: 403 });
   if (!valid(code)) return notFound();
   const jar = await cookies();
   const pass = jar.get(PASS_COOKIE)?.value;

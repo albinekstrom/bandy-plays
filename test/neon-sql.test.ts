@@ -221,3 +221,196 @@ test("pg: the last admin of a team stays; a removed account's memberships go wit
   const ul = (await u.account("ulla"))!; // in no team: another admin anywhere is enough
   assert.equal((await u.remove("ulla", { version: ul.version, role: "admin" })).ok, true);
 });
+
+/* ---------- /platform: team status, account flags, overviews, the log ---------- */
+
+test("pg: the first team gets Fri premium once (any number of inits); a later status is never overwritten", async () => {
+  const plansLib = await import("../src/lib/plans");
+  const access = await import("../src/lib/access");
+  assert.deepEqual(await access.teamPlan(F), { status: "gift", ends: null });
+  assert.equal(await access.hasPremium(F), true);
+  await Promise.all([plansLib.planStore().get(F), plansLib.planStore().get(F)]); // two more inits
+  assert.equal((await one(`SELECT count(*)::int AS n FROM team_status_history WHERE team_id = '${F}'`)).n, 1);
+  assert.deepEqual(await one(`SELECT status, ends_on, changed_by FROM team_status WHERE team_id = '${F}'`), { status: "gift", ends_on: null, changed_by: "system" });
+  await plansLib.plans().set(F, { status: "trial", ends: "2030-01-01" }, "olof", "trial");
+  await plansLib.planStore().all(); // another init
+  assert.deepEqual(await access.teamPlan(F), { status: "trial", ends: "2030-01-01" });
+  await plansLib.plans().set(F, { status: "gift", ends: null }, "olof", "gift");
+  assert.deepEqual((await plansLib.plans().history(F)).map(h => [h.status, h.ends, h.reason]),
+    [["gift", null, "gift"], ["trial", "2030-01-01", "trial"], ["gift", null, "first-team"]]);
+  // B has no row: Gratis
+  assert.equal(await plansLib.plans().get(B), null);
+  assert.deepEqual(await access.teamPlan(B), access.DEFAULT_PLAN);
+  assert.equal(await access.hasPremium(B), false);
+});
+
+test("pg: rows from the first version of team_status (no Stripe columns, old ids) read sensibly", async () => {
+  const plansLib = await import("../src/lib/plans");
+  const access = await import("../src/lib/access");
+  // a database where the first version ran: the table without the Stripe columns, its ids
+  await pg.exec(`
+    CREATE TABLE old_status AS SELECT team_id, status, ends_on, changed_at, changed_by FROM team_status;
+    DROP TABLE team_status;
+    CREATE TABLE team_status (team_id text PRIMARY KEY, status text NOT NULL, ends_on date, changed_at timestamptz NOT NULL DEFAULT now(), changed_by text);
+    INSERT INTO team_status SELECT * FROM old_status WHERE team_id <> '${F}';
+    INSERT INTO team_status (team_id, status, changed_by) VALUES ('${F}', 'free', 'system'), ('old-paid', 'paid', 'olof'), ('old-ended', 'ended', 'olof');
+    INSERT INTO team_status (team_id, status, ends_on, changed_by) VALUES ('old-due', 'due', '2099-01-01', 'olof');
+    DROP TABLE old_status;`);
+  const S = plansLib.planStore(); // a cold start: its init adds the columns, writes nothing else
+  assert.deepEqual(await S.get(F), { ...(await S.get(F))!, status: "free", ends: null, stripe: { customer: null, subscription: null, eventAt: null, eventId: null } });
+  assert.deepEqual(await access.teamPlan(F), { status: "gift", ends: null }); // the old "free": Fri premium, for good
+  const today = access.todayIn();
+  const of = async (team: string) => access.premiumOf((await S.get(team))!, today);
+  assert.deepEqual([(await of("old-paid")).status, (await of("old-paid")).premium], ["gift", true]);
+  assert.deepEqual([(await of("old-ended")).status, (await of("old-ended")).premium], ["basic", false]);
+  assert.deepEqual([(await of("old-due")).status, (await of("old-due")).premium], ["past_due", true]);
+  assert.equal((await one(`SELECT count(*)::int AS n FROM team_status_history WHERE team_id = '${F}'`)).n, 3); // no new first-team row
+  await pg.exec(`DELETE FROM team_status WHERE team_id LIKE 'old-%'`); // (test rows only)
+});
+
+test("pg: a status and its history are one transaction; notes are kept", async () => {
+  const P = (await import("../src/lib/plans")).plans();
+  // the history insert fails: the status stays as it was
+  await pg.exec("ALTER TABLE team_status_history ADD CONSTRAINT no_boom CHECK (reason <> 'boom')");
+  await assert.rejects(P.set(B, { status: "basic", ends: null }, "olof", "boom"));
+  await pg.exec("ALTER TABLE team_status_history DROP CONSTRAINT no_boom");
+  assert.equal(await P.get(B), null);
+  await P.set(B, { status: "trial", ends: "2027-01-31" }, "olof", "trial");
+  assert.deepEqual(await one(`SELECT status, ends_on::text AS ends FROM team_status WHERE team_id = '${B}'`), { status: "trial", ends: "2027-01-31" });
+  assert.equal((await one(`SELECT count(*)::int AS n FROM team_status_history WHERE team_id = '${B}'`)).n, 1);
+  await P.addNote(B, "olof", "Ringer i januari");
+  await P.addNote(B, "olof", "Svar: ja");
+  assert.deepEqual((await P.notes(B)).map(n => n.body), ["Svar: ja", "Ringer i januari"]);
+  assert.deepEqual(await P.notes(F), []);
+});
+
+test("pg: Stripe: ids and status in one statement, never an older event over a newer one; events claimed once", async () => {
+  const P = (await import("../src/lib/plans")).plans();
+  const hist = async () => (await pg.query(`SELECT status, reason, changed_by FROM team_status_history WHERE team_id = '${B}' ORDER BY id`)).rows;
+  const n0 = (await hist()).length;
+  const ch = (eventAt: number, eventId: string, o: Partial<import("../src/lib/plans").StripeChange>) =>
+    ({ tier: null, plan: null, customer: null, subscription: null, reason: "x", ...o, eventAt, eventId });
+  // checkout: premium and the ids, with a history row by "stripe"
+  assert.equal(await P.applyStripe(B, ch(100, "evt_100", { plan: { status: "premium", ends: null }, customer: "cus_B", subscription: "sub_B", reason: "checkout.session.completed" })), true);
+  assert.deepEqual(await one(`SELECT status, ends_on, changed_by, stripe_customer, stripe_subscription, stripe_event_at::int AS at, stripe_event_id FROM team_status WHERE team_id = '${B}'`),
+    { status: "premium", ends_on: null, changed_by: "stripe", stripe_customer: "cus_B", stripe_subscription: "sub_B", at: 100, stripe_event_id: "evt_100" });
+  assert.deepEqual((await hist()).slice(n0), [{ status: "premium", reason: "checkout.session.completed", changed_by: "stripe" }]);
+  // the same status again: the event moves on, no history row; ids that aren't given stay
+  assert.equal(await P.applyStripe(B, ch(105, "evt_105b", { plan: { status: "premium", ends: null }, reason: "customer.subscription.created" })), true);
+  assert.equal((await hist()).length, n0 + 1);
+  assert.deepEqual((await P.get(B))!.stripe, { customer: "cus_B", subscription: "sub_B", eventAt: 105, eventId: "evt_105b" });
+  // an older event: nothing at all
+  assert.equal(await P.applyStripe(B, ch(90, "evt_090", { plan: { status: "basic", ends: null }, subscription: "sub_X", reason: "customer.subscription.deleted" })), false);
+  assert.deepEqual([(await P.get(B))!.status, (await P.get(B))!.stripe.subscription], ["premium", "sub_B"]);
+  assert.equal((await hist()).length, n0 + 1);
+  // the same second: the event id breaks the tie, so the order of arrival doesn't decide
+  assert.equal(await P.applyStripe(B, ch(105, "evt_105a", { plan: { status: "basic", ends: null }, reason: "customer.subscription.deleted" })), false);
+  assert.equal((await P.get(B))!.status, "premium");
+  assert.equal(await P.applyStripe(B, ch(105, "evt_105c", { plan: { status: "past_due", ends: "2026-12-11" }, reason: "invoice.payment_failed" })), true);
+  assert.deepEqual(await one(`SELECT status, ends_on::text AS ends FROM team_status WHERE team_id = '${B}'`), { status: "past_due", ends: "2026-12-11" });
+  // the same event again (a retry) changes nothing and writes no history
+  const n1 = (await hist()).length;
+  assert.equal(await P.applyStripe(B, ch(105, "evt_105c", { plan: { status: "past_due", ends: "2026-12-11" }, reason: "invoice.payment_failed" })), true);
+  assert.equal((await hist()).length, n1);
+  // a tier change alone is a change: written, with a history row that says the tier
+  assert.equal(await P.applyStripe(B, ch(106, "evt_106", { tier: "premium_unlimited", reason: "customer.subscription.updated" })), true);
+  assert.deepEqual(await one(`SELECT status, tier FROM team_status WHERE team_id = '${B}'`), { status: "past_due", tier: "premium_unlimited" });
+  assert.deepEqual((await P.history(B))[0].tier, "premium_unlimited");
+  // an event without a tier keeps it
+  assert.equal(await P.applyStripe(B, ch(107, "evt_107", { plan: { status: "premium", ends: null }, reason: "invoice.paid" })), true);
+  assert.equal((await P.get(B))!.tier, "premium_unlimited");
+  // whether it changed is decided on the row the statement updates, not on an earlier read:
+  // the row changes under it (another writer), and the history follows the row
+  await pg.exec(`UPDATE team_status SET status = 'cancelled', ends_on = '2027-01-01' WHERE team_id = '${B}'`);
+  const n2 = (await hist()).length;
+  assert.equal(await P.applyStripe(B, ch(108, "evt_108", { plan: { status: "premium", ends: null }, reason: "customer.subscription.updated" })), true);
+  assert.deepEqual((await hist()).slice(n2), [{ status: "premium", reason: "customer.subscription.updated", changed_by: "stripe" }]);
+  // a team without a row gets one (ids only: Gratis, no history)
+  const C = "team-c";
+  assert.equal(await P.applyStripe(C, ch(1, "evt_c1", { customer: "cus_C", reason: "checkout.session.completed" })), true);
+  assert.deepEqual([(await P.get(C))!.status, (await P.get(C))!.stripe.customer], ["basic", "cus_C"]);
+  assert.equal((await P.history(C)).length, 0);
+  // lookups: the subscription first, then the customer
+  assert.equal(await P.teamOfStripe({ customer: null, subscription: "sub_B" }), B);
+  assert.equal(await P.teamOfStripe({ customer: "cus_C", subscription: "sub_unknown" }), C);
+  assert.equal(await P.teamOfStripe({ customer: "cus_none", subscription: null }), null);
+  assert.equal(await P.teamOfStripe({ customer: null, subscription: null }), null);
+  // linkCustomer: a new team gets a Gratis row with its customer; a stored customer is kept
+  const D = "team-d";
+  await P.linkCustomer(D, "cus_D");
+  await P.linkCustomer(D, "cus_D2");
+  assert.deepEqual([(await P.get(D))!.status, (await P.get(D))!.stripe.customer, (await P.history(D)).length], ["basic", "cus_D", 0]);
+  await P.linkCustomer(B, "cus_other");
+  assert.equal((await P.get(B))!.stripe.customer, "cus_B");
+  // the operator's set() leaves the Stripe columns alone
+  await P.set(B, { status: "gift", ends: null }, "olof", "gift");
+  assert.deepEqual((await P.get(B))!.stripe, { customer: "cus_B", subscription: "sub_B", eventAt: 108, eventId: "evt_108" });
+  assert.equal((await P.get(B))!.tier, "premium_unlimited");
+  assert.equal((await P.history(B))[0].tier, "premium_unlimited");
+  // events: claimed once; given back after a failure
+  assert.equal(await P.claimEvent("evt_1", "invoice.paid"), true);
+  assert.equal(await P.claimEvent("evt_1", "invoice.paid"), false);
+  await P.releaseEvent("evt_1");
+  assert.equal(await P.claimEvent("evt_1", "invoice.paid"), true);
+  // a finished event is never claimed again, not even long after; a release doesn't undo it
+  await P.finishEvent("evt_1");
+  await pg.exec(`UPDATE stripe_events SET received_at = now() - interval '1 hour' WHERE id = 'evt_1'`);
+  assert.equal(await P.claimEvent("evt_1", "invoice.paid"), false);
+  await P.releaseEvent("evt_1");
+  assert.equal(await P.claimEvent("evt_1", "invoice.paid"), false);
+  // a claim that never finished (a killed function): taken again after CLAIM_STALE_S, not before
+  assert.equal(await P.claimEvent("evt_2", "invoice.paid"), true);
+  assert.equal(await P.claimEvent("evt_2", "invoice.paid"), false);
+  await pg.exec(`UPDATE stripe_events SET received_at = now() - interval '61 seconds' WHERE id = 'evt_2'`);
+  assert.equal(await P.claimEvent("evt_2", "invoice.paid"), true);
+  assert.equal(await P.claimEvent("evt_2", "invoice.paid"), false);
+  assert.equal((await one(`SELECT count(*)::int AS n FROM stripe_events`)).n, 2);
+  await pg.exec(`DELETE FROM team_status WHERE team_id IN ('${C}', '${D}')`); // (test rows only)
+});
+
+test("pg: lock ends the sessions in the same statement; unlock; sign-ins recorded; never the operator", async () => {
+  const flags = (await import("../src/lib/accountflags")).accountFlags();
+  const v = (await u.account("daniel"))!.version;
+  assert.deepEqual(await auth.sessionUser({ name: "daniel", version: v }, u), { name: "daniel", role: "admin", team: F });
+  assert.equal(await flags.lock("daniel"), true);
+  assert.equal(await flags.lock("daniel"), false); // already locked: no second bump
+  assert.equal((await u.account("daniel"))!.version, v + 1);
+  assert.equal(await flags.locked("daniel"), true);
+  assert.equal(await auth.sessionUser({ name: "daniel", version: v }, u), null);
+  assert.equal(await flags.unlock("daniel"), true);
+  assert.equal(await flags.unlock("daniel"), false);
+  assert.equal(await flags.locked("daniel"), false);
+  assert.equal(await flags.lock("olof"), false);
+  assert.equal(await flags.lock("nobody"), false);
+  assert.equal((await flags.all()).get("daniel")?.lastLogin, null);
+  await flags.touch("daniel");
+  assert.ok((await flags.all()).get("daniel")?.lastLogin);
+});
+
+test("pg: the operator's overviews: teams with club, coaches, plays, last save; accounts with teams", async () => {
+  const pd = await import("../src/lib/platformdata");
+  const list = await pd.teamList();
+  assert.deepEqual(list.map(t => t.id), [F, B]);
+  const [f, b] = list;
+  assert.deepEqual([f.name, f.clubName, f.coaches, f.plays], ["Surte BK Vildkatterna", "Surte BK", 1, 1]);
+  assert.deepEqual([b.name, b.clubName, b.plays], ["Annat BK F14", "Annat BK", 1]);
+  assert.ok(f.lastActivity && b.lastActivity);
+  const people = await pd.accountList();
+  assert.ok(!people.some(p => p.role === "operator"));
+  assert.deepEqual(people.find(p => p.name === "laget")?.teams, [F]);
+  assert.deepEqual(people.find(p => p.name === "cia")?.teams, [B]);
+  assert.equal(people.find(p => p.name === "daniel")?.twoFactor, false);
+  assert.ok(people.find(p => p.name === "daniel")?.lastLogin);
+});
+
+test("pg: the audit log filters by event, name (or the account acted on), time; pages", async () => {
+  const L = (await import("../src/lib/platformlog")).platformLog();
+  await L.add({ event: "account-lock", name: "olof", ipHash: "h", detail: { account: "erik" } });
+  await L.add({ event: "team-status", name: "olof", ipHash: "h", detail: { team: B } });
+  assert.deepEqual((await L.query({ name: "erik" }, 10)).map(e => e.event), ["account-lock"]);
+  assert.deepEqual((await L.query({ event: "team-status" }, 10)).map(e => e.detail), [{ team: B }]);
+  assert.equal((await L.query({ name: "olof" }, 10)).length, 2);
+  assert.equal((await L.query({ from: new Date(Date.now() + 86400_000).toISOString() }, 10)).length, 0);
+  assert.equal((await L.query({ to: new Date(Date.now() - 86400_000).toISOString() }, 10)).length, 0);
+  assert.deepEqual((await L.query({}, 1, 1)).map(e => e.event), ["account-lock"]);
+});

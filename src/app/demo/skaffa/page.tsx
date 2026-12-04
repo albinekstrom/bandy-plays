@@ -5,7 +5,7 @@ import Rich from "@/components/Rich";
 import Gate from "@/components/Gate";
 import LeadForm from "./LeadForm";
 
-/* Public: ask for a 30-day trial. Reads no user data. */
+/* Public: ask to get Lovtac for a team (free; Premium is bought on /premium). Reads no user data. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.leads.title} · ${t.app.name}`, robots: { index: false, follow: false }, referrer: "same-origin" };

@@ -3,7 +3,10 @@
    Play mode also has branch choices, a quiz, passing lanes and the 3D view;
    readOnly (a shared link, a player, or a play for a sport this version doesn't know)
    is play mode only, without saving. demo (the open /demo) saves through its callback into
-   the visitor's browser instead of the API, and shows trial-only features locked. */
+   the visitor's browser instead of the API, and shows what needs an account locked.
+   premium (access.ts, decided by the page: the team's plan, or the demo's days): the 3D view,
+   video export, presentation and the analysis tools (passing lanes, space map and space
+   ahead, pass suggestions). Without it they show locked, with a link to /premium. */
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { pollWhileVisible } from "@/lib/poll";
@@ -28,7 +31,7 @@ import { suggestPasses } from "@/lib/suggest";
 import { taskFor } from "@/lib/tasks";
 import Rink from "./Rink";
 import Comments from "./Comments";
-import { DemoBanner, Locked } from "./Demo";
+import { DemoBanner, Locked, LockIcon, GET_URL } from "./Demo";
 import { useClub } from "@/lib/club";
 import type { Role } from "@/lib/users";
 import type { ScreenState } from "./RemoteControl";
@@ -83,9 +86,11 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo, premium = false }: {
   initial: Play;
-  demo?: { save: (play: { name: string } & PlayData) => void }; // the open demo: saves stay in this browser, no API calls
+  // the open demo: saves stay in this browser, no API calls; daysLeft: of its premium (0 = over)
+  demo?: { save: (play: { name: string } & PlayData) => void; daysLeft: number };
+  premium?: boolean; // the team has Premium (or the demo's premium days are left): see above
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -115,16 +120,19 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   // finished plays open for watching; a fresh one opens for drawing
   const [mode, setMode] = useState<Mode>(readOnly || initial.steps.length > 1 ? "play" : "edit");
   const [show3d, setShow3d] = useState(false);
-  const [lanes, setLanes] = useState(false);
+  const [lanesOn, setLanes] = useState(false);
+  const lanes = premium && lanesOn; // the analysis tools are Premium: never on without it
   const [choice, setChoice] = useState<Choice | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   // the public link: the first click only explains it and asks; "Skapa länk" makes it (failed: the request did not)
   const [share, setShare] = useState<{ open: boolean; token: string | null; copied: boolean; busy: boolean; failed?: boolean; copiedRole?: string }>(
     { open: false, token: initial.shareToken ?? null, copied: false, busy: false });
   const [speed, setSpeed] = useState(1);
-  const [space, setSpace] = useState(false);
+  const [spaceOn, setSpace] = useState(false);
+  const space = premium && spaceOn;
   const [ahead, setAhead] = useState(0); // the space map this many seconds ahead
-  const [suggest, setSuggest] = useState(false); // the two best passes from the ball carrier
+  const [suggestOn, setSuggest] = useState(false); // the two best passes from the ball carrier
+  const suggest = premium && suggestOn;
   const [viewMenu, setViewMenu] = useState(false); // "Visning": tempo, size, opponents, analysis, video, TV
   const [askRemove, setAskRemove] = useState(false); // "Vill du ta bort?" before the last step goes
   const viewRef = useRef<HTMLDivElement>(null);
@@ -542,7 +550,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       if (quiz) { if (id && quizAsking) answer(id); return; }
       // tap: show his field of view; tap again quickly: stand in his skates (3D)
       const now = e.timeStamp;
-      if (id && !demo && lastTap.current?.id === id && now - lastTap.current.at < 400) {
+      if (id && premium && lastTap.current?.id === id && now - lastTap.current.at < 400) {
         lastTap.current = null;
         open3d();
         return;
@@ -994,6 +1002,20 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   /* ---------- "Visning": how the board is shown (both modes), what the play is drawn on (edit),
      and the play as a video or on the TV (play) ---------- */
+  /* ---------- Premium: a locked feature links to what it is (the demo: to getting Lovtac) ---------- */
+  const upsell = {
+    href: demo ? GET_URL : "/premium",
+    note: t.premium.locked,
+    aria: t.premium.lockedAria,
+    // leaving the editor saves first (the demo too)
+    onClick: leave,
+  };
+  const lockedCheck = (label: string) => (
+    <Link className="vm-check locked" href={upsell.href} onClick={leave} aria-label={t.premium.lockedAria(label)}>
+      <span className="lock-box" aria-hidden="true"><LockIcon /></span>
+      <span>{label}<small>{t.premium.locked} · {t.premium.price}</small></span>
+    </Link>
+  );
   const viewPanel = viewMenu && (
     <div id="view-menu" className="view-menu" role="dialog" aria-label={t.board.view} ref={viewRef}>
       <h2 className="vm-h">{t.board.view}</h2>
@@ -1018,9 +1040,11 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       <div className="vm-checks">
         <label className="vm-check"><input type="checkbox" checked={showThem} onChange={() => setShowThem(v => !v)} /><span>{t.editor.showOpponents}</span></label>
         {mode === "play" && (
-          <label className="vm-check"><input type="checkbox" checked={lanes} onChange={() => setLanes(v => !v)} /><span>{t.editor.lanes}<small>{t.editor.lanesNote}</small></span></label>
+          premium ? <label className="vm-check"><input type="checkbox" checked={lanes} onChange={() => setLanes(v => !v)} /><span>{t.editor.lanes}<small>{t.editor.lanesNote}</small></span></label>
+            : lockedCheck(t.editor.lanes)
         )}
-        <label className="vm-check"><input type="checkbox" checked={space} onChange={() => setSpace(v => !v)} /><span>{t.editor.space}<small>{t.editor.spaceNote}</small></span></label>
+        {premium ? <label className="vm-check"><input type="checkbox" checked={space} onChange={() => setSpace(v => !v)} /><span>{t.editor.space}<small>{t.editor.spaceNote}</small></span></label>
+          : lockedCheck(t.editor.space)}
         {space && (
           <div className="seg vm-ahead" role="group" aria-label={t.editor.aheadAria}>
             {AHEAD.map(v => (
@@ -1028,7 +1052,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             ))}
           </div>
         )}
-        <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
+        {premium ? <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
+          : lockedCheck(t.editor.suggest)}
       </div>
       <div className="vm-legend">
         <span><i className="vm-sq" aria-hidden="true" />{t.board.legendRun}</span>
@@ -1058,13 +1083,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       {mode === "play" && !present && <>
         <hr className="vm-sep" />
         <div className="vm-items">
-          {demo ? <>
-            <Locked kind="opt" label={t.editor.exportVideo} onClick={leave} />
-            <Locked kind="opt" label={t.editor.present} onClick={leave} />
-          </> : <>
-            <button className="vm-item" type="button" onClick={() => { stop(); setVideo(true); setViewMenu(false); }}><Icon name="video" />{t.editor.exportVideo}</button>
-            {!readOnly && <Link className="vm-item" href={`/presentera/${initial.id}`} onClick={leave}><Icon name="tv" />{t.editor.present}</Link>}
-          </>}
+          {premium ? <button className="vm-item" type="button" onClick={() => { stop(); setVideo(true); setViewMenu(false); }}><Icon name="video" />{t.editor.exportVideo}</button>
+            : <Locked kind="opt" label={t.editor.exportVideo} {...upsell} />}
+          {/* the demo's plays are in this browser only: presenting needs an account */}
+          {demo ? <Locked kind="opt" label={t.editor.present} onClick={leave} />
+            : !readOnly && (premium ? <Link className="vm-item" href={`/presentera/${initial.id}`} onClick={leave}><Icon name="tv" />{t.editor.present}</Link>
+              : <Locked kind="opt" label={t.editor.present} {...upsell} />)}
         </div>
       </>}
     </div>
@@ -1099,7 +1123,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
   return (
     <main className={"wrap editor" + (present ? " present" : "") + (mode === "edit" ? " editing" : "") + (demo ? " demo" : "") + " bare"}>
-      {demo && <DemoBanner />}
+      {demo && <DemoBanner daysLeft={demo.daysLeft} />}
       {save === "conflict" && (
         <div className="update conflict" role="alert">
           <span>{t.editor.conflict}</span>
@@ -1391,7 +1415,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
               <b>{roleId === viewer ? t.editor.yourTask : t.editor.taskFor(labelOf(viewer))}:</b> {taskFor(viewer, shownStep, shownNext, data.pieces, t, sport).text}
             </span>
           )}
-          {viewer && pieceById[viewer] && !demo && !anim && (
+          {viewer && pieceById[viewer] && premium && !anim && (
             <button className="tg" type="button" onClick={open3d}><Icon name="cube" size={16} />{t.editor.see3d}</button>
           )}
           {/* the lanes/space legend shows on the TV too; the generic hints do not */}
@@ -1418,8 +1442,8 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             <button className="btn light" type="button" aria-pressed={!!quiz} onClick={() => (quiz ? endQuiz() : (setViewMenu(false), startQuiz()))} disabled={data.steps.length < 2}>
               <Icon name="quiz" />{t.editor.quiz}
             </button>
-            {demo ? <Locked label={t.board.threeD} onClick={leave} />
-              : <button className="btn light" type="button" onClick={open3d} disabled={!!quiz} aria-label={t.editor.see3d}><Icon name="cube" />{t.board.threeD}</button>}
+            {premium ? <button className="btn light" type="button" onClick={open3d} disabled={!!quiz} aria-label={t.editor.see3d}><Icon name="cube" />{t.board.threeD}</button>
+              : <Locked label={t.board.threeD} {...upsell} />}
             {viewButton}
           </> : <>
             {viewButton}

@@ -6,11 +6,12 @@ import LangSwitch from "../LangSwitch";
 import LegalFooter from "../LegalFooter";
 import { Wordmark } from "../Gate";
 import { GET_URL } from "../Demo";
+import { unlimitedPrice } from "@/lib/access";
 import { HeroPreview, HowStep, MiniSteps, PhoneComments, QuizPicture, WallPapers } from "./Visuals";
 
 /* lovtac.se for a visitor (#16): what it does, shown with the app's own drawing of a real
-   play; one way in (the demo, no account), the 30-day trial the step after. The price is
-   one dictionary key (landing.price) until the owner sets it. */
+   play; one way in (the demo, no account), getting Lovtac for the team the step after. Free
+   for every coach; Premium's prices (landing.pricePremium, /premium). */
 export default async function Landing() {
   const t = await getT();
   const L = t.landing;
@@ -125,6 +126,7 @@ export default async function Landing() {
               <ul className="l-checks">
                 {L.priceList.map(x => <li key={x}><Icon name="check" size={22} />{x}</li>)}
               </ul>
+              <p className="l-body"><Rich text={L.pricePremium(unlimitedPrice())} /></p>
             </div>
             <div className="l-price-box l-trial">
               <h2 className="l-h2 l-h2-sm">{L.trialTitle}</h2>

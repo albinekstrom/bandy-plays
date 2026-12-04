@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import { sharedPlay } from "@/lib/store";
 import { usersReady } from "@/lib/users";
 import { ClubProvider } from "@/lib/club";
+import { hasPremium } from "@/lib/access";
 import { getT } from "@/lib/i18n/server";
 import Editor from "@/components/Editor";
 import LegalFooter from "@/components/LegalFooter";
@@ -23,10 +24,11 @@ export default async function SharedPlay({ params, searchParams }: PageProps<"/d
   if (!found) notFound();
   const { play } = found;
   const t = await getT();
-  const team = await (await usersReady()).teamName(found.team); // the team the play is from
+  // the team the play is from: its name, and Premium if the team has it
+  const [team, premium] = await Promise.all([(await usersReady()).teamName(found.team), hasPremium(found.team)]);
   return (
     <ClubProvider name={team}>
-      <Editor initial={play} readOnly shared role={role} />
+      <Editor initial={play} readOnly shared role={role} premium={premium} />
       <LegalFooter extra={<Link href="/demo">{t.app.madeIn}</Link>} />
     </ClubProvider>
   );

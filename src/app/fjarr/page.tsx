@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import CodeEntry from "@/components/CodeEntry";
 import { currentUser } from "@/lib/auth";
 import { mayUseRemote } from "@/lib/remote";
+import { hasPremium } from "@/lib/access";
 import { getT } from "@/lib/i18n/server";
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -11,8 +12,10 @@ export async function generateMetadata(): Promise<Metadata> {
 }
 
 export default async function RemoteStart() {
-  // trainers only (the API refuses everyone else with 403)
-  if (!mayUseRemote(await currentUser())) redirect("/");
+  // trainers of a team with Premium only (the API refuses everyone else with 403)
+  const me = await currentUser();
+  if (!mayUseRemote(me)) redirect("/");
+  if (!(await hasPremium(me!.team))) redirect("/premium");
   const t = await getT();
   return (
     <main className="gate">

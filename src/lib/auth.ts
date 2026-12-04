@@ -4,6 +4,7 @@ import { COOKIE, COOKIE_OPTIONS, DEV_NO_LOGIN, checkToken, makeToken, type Sessi
 import { usersReady, verifyLogin, SEED_NAME, OPERATOR, NAME_RE, type Role, type UserStore } from "./users";
 import { PENDING_COOKIE } from "./twofactor";
 import { store } from "./store";
+import { accountFlags } from "./accountflags";
 
 /** A signed-in user of the coaches' app: his account, its role and the team he works in
     (users.teamOf). Every team-scoped read and write uses this team. */
@@ -58,6 +59,7 @@ export async function devUser(): Promise<Me | null> {
 export async function coachLogin(u: UserStore, name: string, pass: string) {
   const cred = NAME_RE.test(name) ? await u.credentials(name) : null;
   const ok = await verifyLogin(pass, cred?.hash); // an unknown name costs as much as an account
+  if (cred && ok && cred.role !== OPERATOR && (await accountFlags().locked(name))) return null; // locked on /platform
   return cred && ok && cred.role !== OPERATOR ? cred : null;
 }
 
@@ -93,9 +95,16 @@ export async function currentAdmin(): Promise<Me | null> {
 }
 
 /** Set the session cookie for `name` at `version`, which must come from the same read or
-    write that checked or changed his password (server actions only). */
-export async function startSession(name: string, version: number) {
+    write that checked or changed his password (server actions only). Every coaches' session
+    starts here: a locked account (/platform) gets none, and the sign-in is recorded. Locking
+    also ends its sessions (accountflags.ts), so a cookie made just before is refused too.
+    false: no session (locked); the caller shows its ordinary failure, never "locked". */
+export async function startSession(name: string, version: number): Promise<boolean> {
+  const flags = accountFlags();
+  if (await flags.locked(name)) return false;
   (await cookies()).set(COOKIE, await makeToken(name, version), COOKIE_OPTIONS);
+  await flags.touch(name).catch(e => console.error("last_login_at: could not write", e)); // never costs the sign-in
+  return true;
 }
 
 export async function endSession() {

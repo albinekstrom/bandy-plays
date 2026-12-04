@@ -14,8 +14,10 @@ function query(strings, values) {
 export function neon() {
   const sql = (strings, ...values) => {
     const q = query(strings, values);
-    // runs when awaited; inside sql.transaction() only the text and params are used
-    return { ...q, then: (ok, fail) => pg.query(q.text, q.params).then(r => r.rows).then(ok, fail) };
+    // runs when awaited (or .catch()ed, as neon's query promise); inside sql.transaction() only
+    // the text and params are used
+    const run = () => pg.query(q.text, q.params).then(r => r.rows);
+    return { ...q, then: (ok, fail) => run().then(ok, fail), catch: fail => run().catch(fail) };
   };
   sql.transaction = qs => pg.transaction(async tx => {
     const out = [];
