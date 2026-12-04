@@ -1284,7 +1284,7 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 /* ---------- /premium: free beside premium, the team's plan under them ---------- */
 .prem-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .prem-lead{margin:0;max-width:60ch;font-size:var(--fs-lg);line-height:1.45}
-.prem{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:32px 48px}
+.prem{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(240px,100%),1fr));gap:32px 36px}
 .prem-col{display:flex;flex-direction:column;gap:12px;border-top:4px solid var(--natt);padding-top:18px}
 .prem-col.on{border-top-color:var(--rod)}
 .prem-h{margin:0;font:800 var(--fs-xl) var(--head);text-transform:uppercase;letter-spacing:.04em}
