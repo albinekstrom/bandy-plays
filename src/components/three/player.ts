@@ -9,8 +9,9 @@
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { clone as cloneSkinned } from "three/examples/jsm/utils/SkeletonUtils.js";
+import { PLAYER_MODEL } from "@/lib/media";
 
-const URL = "/media/models/player.glb"; // under /media: open without login (the demo, shared plays)
+const URL = PLAYER_MODEL;
 
 /* scratch: pose() runs for every player every frame, so it allocates nothing */
 const _u = new THREE.Vector3(), _p = new THREE.Vector3();

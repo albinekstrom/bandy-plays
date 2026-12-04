@@ -40,9 +40,11 @@ async function gate(req: NextRequest) {
 }
 
 /* Not run at all for: the login pages, the legal pages, token links, the version check,
-   Stripe's webhook (signed, no session: app/api/stripe/webhook), Next's own files and the
+   Stripe's webhook (signed, no session: app/api/stripe/webhook), Next's own files, the
    public files under /media (the ice texture, the start page's screenshot, the 3D view's
-   player model). */
+   player model), the app's icons and manifest, and for viewing without network the service
+   worker (/sw.js) and the offline page (/offline: the same for everyone, reads nothing on
+   the server; no session cookie is renewed on it, so the worker can keep it). */
 export const config = {
-  matcher: ["/((?!login|integritet|villkor|dela/|lag/|inbjudan/|api/version|api/stripe/|media/|_next/|favicon.ico|icon|apple-icon|manifest).*)"],
+  matcher: ["/((?!login|integritet|villkor|dela/|lag/|inbjudan/|api/version|api/stripe/|media/|_next/|favicon.ico|icon|apple-icon|manifest|sw\\.js|offline).*)"],
 };
