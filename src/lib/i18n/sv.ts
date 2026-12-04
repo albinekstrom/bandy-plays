@@ -844,6 +844,14 @@ export const sv = {
     camera: "Kamera",
     hidden: (n: number) => `${n} skymd${n > 1 ? "a" : ""}`,
     partial: (n: number) => `${n} delvis skymd${n > 1 ? "a" : ""}`,
+    ball: {
+      left: "Bollen är till vänster",
+      right: "Bollen är till höger",
+      behind: "Bollen är bakom dig",
+      above: "Bollen är ovanför bilden",
+      below: "Bollen är nedanför bilden",
+    },
+    lost: "Grafiken startar om…",
   },
   video: {
     kicker: "Video att skicka till laget",

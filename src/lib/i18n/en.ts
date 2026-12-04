@@ -835,6 +835,14 @@ export const en: Dict = {
     camera: "Camera",
     hidden: (n: number) => `${n} hidden`,
     partial: (n: number) => `${n} partly hidden`,
+    ball: {
+      left: "The ball is to your left",
+      right: "The ball is to your right",
+      behind: "The ball is behind you",
+      above: "The ball is above the picture",
+      below: "The ball is below the picture",
+    },
+    lost: "Restarting the graphics…",
   },
   video: {
     kicker: "Video to send to the team",

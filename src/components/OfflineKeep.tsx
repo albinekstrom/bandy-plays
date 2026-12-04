@@ -15,12 +15,16 @@ import { shortWhen } from "@/lib/when";
 import { useIntlTag, useT } from "@/lib/i18n/client";
 import Icon from "./Icon";
 import { load3d } from "./load3d";
+import { PLAYER_MODEL } from "@/lib/media";
 
 type Who = { account: string; name: string; role: Role; club: string | null };
 
-/** Load the 3D view's code now, through the service worker, so it is there offline too. */
+/** Load the 3D view's code and the player model now, through the service worker, so they
+    are there offline too. */
 const warm3d = () => {
-  if (navigator.serviceWorker?.controller) void load3d().catch(() => {});
+  if (!navigator.serviceWorker?.controller) return;
+  void load3d().catch(() => {});
+  void fetch(PLAYER_MODEL).catch(() => {});
 };
 
 export function KeepPlay({ who, play, premium }: { who: Who; play: Play; premium: boolean }) {

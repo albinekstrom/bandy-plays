@@ -441,6 +441,18 @@ select.field{appearance:auto}
 .v3d-edge{position:absolute;transform:translate(-50%,-50%);display:flex;flex-direction:column;align-items:center;gap:2px;pointer-events:none}
 .v3d-arrow{display:block;color:var(--bla);font-size:var(--fs-xl);line-height:1;text-shadow:0 0 3px #fff}
 .v3d-edge-lbl{font:800 var(--fs-label) var(--head);color:#fff;background:var(--bla);padding:1px 5px}
+/* the ball out of the picture (eyes): a ball on the bottom edge, a chevron to where it is */
+.v3d-ball{position:absolute;left:0;bottom:0;display:flex;align-items:center;gap:4px;pointer-events:none;opacity:0;transition:opacity .15s ease-out}
+.v3d-ball.on{opacity:1}
+.v3d-ball-dot{width:14px;height:14px;border-radius:50%;background:var(--rosa);box-shadow:0 0 0 2px #fff,0 0 0 3px var(--natt)}
+.v3d-ball-chev{width:9px;height:9px;border:solid var(--natt);border-width:0 3px 3px 0;filter:drop-shadow(0 0 1px #fff) drop-shadow(0 0 1px #fff)}
+.v3d-ball[data-dir=right] .v3d-ball-chev{transform:rotate(-45deg)}
+.v3d-ball[data-dir=left] .v3d-ball-chev{order:-1;transform:rotate(135deg)}
+.v3d-ball[data-dir=below],.v3d-ball[data-dir=behind],.v3d-ball[data-dir=above]{flex-direction:column;gap:2px}
+.v3d-ball[data-dir=below] .v3d-ball-chev,.v3d-ball[data-dir=behind] .v3d-ball-chev{transform:rotate(45deg)}
+.v3d-ball[data-dir=above] .v3d-ball-chev{order:-1;transform:rotate(-135deg)}
+@media (prefers-reduced-motion:reduce){.v3d-ball{transition:none}}
+.v3d-lost{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);margin:0;padding:8px 14px;background:var(--natt);color:#fff;font:700 var(--fs-sm) var(--body)}
 .v3d-play{display:flex;align-items:center;gap:8px}
 .v3d-play .btn{padding:0 14px;font-size:var(--fs-label)}
 .v3d-play .btn.v3d-arr{padding:0;min-width:var(--h-md)}
