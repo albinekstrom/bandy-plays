@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Anthropic from "@anthropic-ai/sdk";
 
 /* The AI coach (src/lib/aiCoach): the draft -> play conversion and its checks, the gate (the
    team's plan), the month's count and billing (billing.ts) and the server side with a stand-in
@@ -311,18 +312,98 @@ test("paid Premium: past the included proposals only after the coach's yes, each
   } finally { globalThis.fetch = realFetch; }
 });
 
-test("a trial and the unlimited tiers never ask and show no count; Gratis gets no proposal", async () => {
-  process.env.AI_QUOTA_INCLUDED = "0";
+test("a trial (or Premium without a Stripe customer) has the month's quota and then stops: 403, never a 402", async () => {
+  process.env.AI_QUOTA_INCLUDED = "1";
   await plans.plans().set("tt", { status: "trial", ends: "2099-01-01" }, "olof", "trial");
-  const tr = await handler.suggest(trainer("tt", "fia"), ask(), deps());
+  const me = trainer("tt", "fia");
+  const tr = await handler.suggest(me, ask(), deps());
   assert.equal(tr.status, 200);
-  assert.deepEqual([tr.body.tier, tr.body.used], ["premium", undefined]);
+  assert.deepEqual([tr.body.tier, tr.body.used, tr.body.included, tr.body.billed, tr.body.priceSek], ["premium", 1, 1, false, undefined]);
+  for (const body of [ask(), { ...ask(), confirmExtra: true }]) { // a yes changes nothing: it can't be billed
+    const no = await handler.suggest(me, body, deps());
+    assert.deepEqual([no.status, no.body.error], [403, "quotaUsed"]);
+  }
+  assert.equal(await billing.aiUsage("tt"), 1); // ai_usage.used
+  assert.equal((await usage.aiRequests().requests("tt")).length, 1); // no call made
+  // unlimited: never asks, no count, counted all the same; Gratis: nothing
   await stripeTeam("tun", "premium_unlimited");
   const un = await handler.suggest(trainer("tun", "gus"), ask(), deps());
   assert.deepEqual([un.status, un.body.tier, un.body.used], [200, "unlimited", undefined]);
-  assert.equal(await billing.aiUsage("tun"), 1); // counted all the same
+  assert.equal(await billing.aiUsage("tun"), 1);
   const free = await handler.status(trainer("tfree"), { client: fixture.fakeClient() });
   assert.deepEqual([free.status, free.body.error], [403, "notAllowed"]);
+});
+
+test("a 402 or a used-up quota uses no fair use", async () => {
+  await stripeTeam("tq");
+  process.env.AI_QUOTA_INCLUDED = "0";
+  process.env.AI_DAILY_CEILING = "1";
+  const me = trainer("tq", "ola");
+  for (let i = 0; i < handler.USER_LIMIT + 3; i++) assert.equal((await handler.suggest(me, ask(), deps())).status, 402);
+  assert.equal((await handler.suggest(me, { ...ask(), confirmExtra: true }, deps())).status, 200);
+});
+
+test("past the quota without the coach's yes (another proposal landed meanwhile): delivered, never billed", async () => {
+  await stripeTeam("trc");
+  process.env.AI_QUOTA_INCLUDED = "1";
+  process.env.STRIPE_SECRET_KEY = "sk_test_k";
+  process.env.STRIPE_PRICE_ID = "price_p";
+  const sent: string[] = [];
+  const realFetch = globalThis.fetch, warn = console.warn;
+  globalThis.fetch = (async (_u: string | URL, init?: RequestInit) => { sent.push(String(init?.body)); return new Response("{}", { status: 200 }); }) as typeof fetch;
+  console.warn = () => {};
+  try {
+    const base = fixture.fakeClient();
+    // the quota's last proposal is taken by another trainer while this one is being drawn
+    const racing = { beta: { messages: { stream(p: never, o: never) {
+      const s = base.beta.messages.stream(p, o);
+      return { finalMessage: async () => { await billing.reportAiUsage("trc", 1, undefined, { confirmed: true }); return s.finalMessage(); } };
+    } } } };
+    const r = await handler.suggest(trainer("trc", "per"), ask(), deps({ client: racing }));
+    assert.equal(r.status, 200);
+    assert.equal(await billing.aiUsage("trc"), 2);
+    assert.deepEqual(sent, []); // the one past the quota had no yes
+  } finally { globalThis.fetch = realFetch; console.warn = warn; }
+});
+
+test("a call that runs out of time is aborted: 504, logged as timeout, never counted or billed", async () => {
+  await stripeTeam("tto");
+  let opts: { signal?: AbortSignal; maxRetries?: number } = {};
+  const slow = { beta: { messages: { stream(_p: never, o: typeof opts) {
+    opts = o;
+    return { finalMessage: () => new Promise<never>((_, reject) => o.signal!.addEventListener("abort", () => reject(new Error("aborted")))) };
+  } } } };
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    const r = await handler.suggest(trainer("tto", "siv"), ask(), deps({ client: slow as never, timeoutMs: 30 }));
+    assert.deepEqual([r.status, r.body.error], [504, "timeout"]);
+  } finally { console.error = errors; }
+  assert.ok(opts.signal instanceof AbortSignal);
+  assert.equal(opts.maxRetries, 0);
+  assert.deepEqual((await usage.aiRequests().requests("tto")).map(x => x.outcome), ["timeout"]);
+  assert.equal(await billing.aiUsage("tto"), 0);
+});
+
+test("Anthropic's errors: busy and overloaded 503 busy, a bad key or model 503 notConfigured", async () => {
+  const errors = console.error;
+  console.error = () => {};
+  try {
+    for (const [status, expect] of [[429, "busy"], [529, "busy"], [401, "notConfigured"], [404, "notConfigured"], [400, "notConfigured"], [500, "failed"]] as const) {
+      const failing = { beta: { messages: { stream: () => ({ finalMessage: async () => { throw Anthropic.APIError.generate(status, { error: { message: "x" } }, "x", new Headers()); } }) } } };
+      const r = await handler.suggest(trainer("first", `err${status}`), ask(), deps({ client: failing }));
+      assert.deepEqual([r.status, r.body.error], [expect === "failed" ? 502 : 503, expect], String(status));
+    }
+  } finally { console.error = errors; }
+});
+
+test("the open play's own text is capped in the prompt: the last 8 step texts, 140 characters each, the name", () => {
+  const d = play.newPlayData(bandy);
+  const steps = Array.from({ length: 12 }, (_, i) => ({ ...d.steps[0], id: `s${i}`, text: `steg${i + 1} ` + "x".repeat(300) }));
+  const m = prompt.nextStepsMessage("vidare", "sv", d.pieces, steps, "<b>" + "N".repeat(200));
+  assert.ok(!m.includes("steg4 ") && m.includes("5. steg5 ") && m.includes("12. steg12 "));
+  for (const line of m.split("\n").filter(l => /^\d+\. steg/.test(l))) assert.ok(line.length <= 4 + 140, line);
+  assert.ok(m.includes("<name>b" + "N".repeat(79) + "</name>"));
 });
 
 test("fair use: per user in 10 minutes, per team in a day", async () => {

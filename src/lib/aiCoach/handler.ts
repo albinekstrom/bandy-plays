@@ -3,10 +3,11 @@
    the proposal goes back to the coach, who saves it through the normal paths if he wants it.
 
    Order: signed-in trainer of a team with the AI coach (aiTier) -> set up (API key) -> a
-   valid request (for "next steps" a play he may see) -> fair use (per user, per team a day)
-   -> the month's count (paid Premium: past the included ones only with the coach's yes,
-   billing.ts) -> one call -> the draft made into play data and checked -> a delivered
-   proposal counted and, beyond the quota, billed (reportAiUsage). Every call is logged with
+   valid request (for "next steps" a play he may see) -> the month's quota (billing.ts: on
+   paid Premium past the included ones only with the coach's yes, 402; a trial stops there,
+   403) -> fair use (per user, per team a day) -> one call (TIMEOUT_MS in all) -> the draft
+   made into play data and checked -> a delivered proposal counted and, beyond the quota and
+   with the yes, billed (reportAiUsage). Every call is logged with
    its tokens (ai_requests), never the prompt or the play. */
 import "server-only";
 import { randomUUID } from "node:crypto";
@@ -17,10 +18,10 @@ import { knownSport, sportById, sportOf } from "../sports";
 import { parsePlayData } from "../schema";
 import { quota } from "../ratelimit";
 import { aiOveragePrice } from "../access";
-import { aiBilledQuota, reportAiUsage, usagePeriod } from "../billing";
+import { aiQuotaState, reportAiUsage, usagePeriod } from "../billing";
 import { aiTier, dailyCeiling, type AiTier } from "./access";
 import { aiRequests, type Outcome, type Tokens } from "./usage";
-import { askForDraft, aiModel, unbilled, type AiClient } from "./claude";
+import { askForDraft, aiModel, failureOf, unbilled, type AiClient } from "./claude";
 import { draftToNewPlay, draftToNextSteps } from "./draft";
 import { newPlayMessage, nextStepsMessage } from "./prompt";
 
@@ -39,9 +40,11 @@ export interface Deps {
   /** May this user see the play (auth.canSee)? */
   canSee: (me: Me, playId: string) => Promise<boolean>;
   now?: Date;
+  /** The call's time limit (tests); default TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
-/** What the panel shows before asking: whether it works, and on paid Premium the month's count. */
+/** What the panel shows before asking: whether it works, and on Premium the month's count. */
 export async function status(me: Me | null, deps: Pick<Deps, "client" | "now">): Promise<Reply> {
   if (!me) return err(401, "unauthorized");
   if (me.role !== "admin") return err(403, "forbidden");
@@ -50,11 +53,12 @@ export async function status(me: Me | null, deps: Pick<Deps, "client" | "now">):
   return { status: 200, body: { ...(await counts(me.team, tier, deps.now)), configured: !!deps.client } };
 }
 
-/** The tier, and when proposals beyond the quota are billed: the month, its count, the quota and the price. */
+/** The tier, and with a monthly quota the month, its count, the quota, whether proposals
+    beyond it are billed and (if so) the price. */
 async function counts(team: string, tier: AiTier, now?: Date) {
-  const q = tier === "premium" ? await aiBilledQuota(team, now) : null;
+  const q = tier === "premium" ? await aiQuotaState(team, now) : null;
   if (!q) return { tier };
-  return { tier, month: usagePeriod(now), used: q.used, included: q.included, priceSek: aiOveragePrice() };
+  return { tier, month: usagePeriod(now), used: q.used, included: q.included, billed: q.billed, ...(q.billed ? { priceSek: aiOveragePrice() } : {}) };
 }
 
 /** Ask for a proposal. body: { mode: "new" | "next", text, confirmExtra?, playId?, name?, pieces?, steps?, sport? }. */
@@ -81,17 +85,20 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
   }
   const sport = open?.sport ?? sportById(undefined); // a new play is drawn for the default sport, as POST /api/plays
 
+  // the month's quota (billing.ts), before fair use so a 402 or 403 uses none of it: on paid
+  // Premium past it only with the coach's yes; what can't be billed (a trial) stops at it
+  const q = tier === "premium" ? await aiQuotaState(me.team, deps.now) : null;
+  const extra = !!q && q.used >= q.included;
+  const confirmed = body?.confirmExtra === true;
+  if (extra && !q.billed) return err(403, "quotaUsed", { included: q.included });
+  if (extra && !confirmed) return err(402, "confirmExtra", { priceSek: aiOveragePrice(), included: q.included });
+
   // fair use, any tier: per user, then per team a day (both counted before the call)
-  if (!(await quota(`ai:user:${me.name}`, USER_LIMIT, USER_WINDOW))) return err(429, "rateLimited");
+  if (!(await quota(`ai:user:${me.team}:${me.name}`, USER_LIMIT, USER_WINDOW))) return err(429, "rateLimited");
   if (!(await quota(`ai:team:${me.team}`, dailyCeiling(), DAY))) {
     console.warn("[ai:ceiling] AI_DAILY_CEILING_REACHED", { team: me.team, ceiling: dailyCeiling() });
     return err(429, "dailyCeiling");
   }
-
-  // the month's count (billing.ts): on paid Premium, past the quota only with the coach's yes
-  const q = tier === "premium" ? await aiBilledQuota(me.team, deps.now) : null;
-  const extra = !!q && q.used >= q.included;
-  if (extra && body?.confirmExtra !== true) return err(402, "confirmExtra", { priceSek: aiOveragePrice(), included: q.included });
 
   const id = randomUUID();
   const model = aiModel();
@@ -103,7 +110,7 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
     const user = open
       ? nextStepsMessage(text, deps.locale, open.pieces, open.steps, open.name)
       : newPlayMessage(text, deps.locale);
-    const res = await askForDraft(deps.client, sport, user, { model });
+    const res = await askForDraft(deps.client, sport, user, { model, timeoutMs: deps.timeoutMs });
     tokens = res.tokens;
     served = res.model;
     if (!res.ok) {
@@ -122,16 +129,24 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
       reply = made.ok ? { status: 200, body: { id, mode, name, data: made.value, repairs: made.repairs } } : err(422, "invalid");
     }
   } catch (e) {
-    // the SDK's error class only: messages can echo the request
-    console.error("[ai:call] AI_CALL_FAILED", { id, errorClass: e instanceof Error ? e.constructor.name : "unknown", unbilled: unbilled(e) });
-    reply = err(502, "failed");
+    // the SDK's error class and status only: messages can echo the request
+    const failure = failureOf(e);
+    if (failure === "timeout") outcome = "timeout";
+    console.error("[ai:call] AI_CALL_FAILED", {
+      id, failure, errorClass: e instanceof Error ? e.constructor.name : "unknown",
+      status: (e as { status?: unknown })?.status ?? null, unbilled: unbilled(e),
+    });
+    reply = failure === "timeout" ? err(504, "timeout")
+      : failure === "busy" ? err(503, "busy")
+      : failure === "notConfigured" ? err(503, "notConfigured")
+      : err(502, "failed");
   }
 
   // only a delivered proposal counts (and, beyond paid Premium's quota, is billed); a failed
   // count never takes back a proposal the call has already paid for
   let billed = 0;
   if (outcome === "ok") {
-    try { billed = (await reportAiUsage(me.team, 1, deps.now)).billed; }
+    try { billed = (await reportAiUsage(me.team, 1, deps.now, { confirmed })).billed; }
     catch (e) { console.error("[ai:usage] AI_USAGE_NOT_COUNTED", { id, team: me.team, errorClass: e instanceof Error ? e.constructor.name : "unknown" }); }
   }
   const beyond = outcome === "ok" && (extra || billed > 0);

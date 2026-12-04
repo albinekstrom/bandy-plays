@@ -67,6 +67,12 @@ Follow the coach's description as closely as the rules above allow. If something
 
 const lang = (l: Locale) => (l === "sv" ? "Swedish" : "English");
 
+/** What of the open play's own text goes into the prompt: the last step texts, each cut, and
+    the name; no tags or comments. Keeps the input (and its cost) bounded however long the play. */
+export const PROMPT_STEP_TEXTS = 8, PROMPT_STEP_TEXT_CHARS = 140, PROMPT_NAME_CHARS = 80;
+/** Free text from the play: one line, no tag brackets, at most `max` characters. */
+const plain = (v: string, max: number) => v.replace(/[<>]/g, "").replace(/\s+/g, " ").trim().slice(0, max);
+
 /** The user message for a new play. */
 export function newPlayMessage(description: string, locale: Locale): string {
   return `Action: a new play.
@@ -88,10 +94,11 @@ export function nextStepsMessage(description: string, locale: Locale, pieces: Pi
     return p ? `${refOf.get(id)} ${side.get(id)} (${f(p.x)}, ${f(p.y)}) facing ${Math.round(p.dir)}` : null;
   };
   const holder = now.ball.holder ? refOf.get(now.ball.holder) : null;
-  const texts = steps.map((s, i) => s.text.trim() ? `${i + 1}. ${s.text.trim()}` : null).filter(Boolean);
+  const texts = steps.map((s, i) => plain(s.text, PROMPT_STEP_TEXT_CHARS) ? `${i + 1}. ${plain(s.text, PROMPT_STEP_TEXT_CHARS)}` : null)
+    .filter(Boolean).slice(-PROMPT_STEP_TEXTS);
   return `Action: the next steps of an existing play.
 Language for the step texts: ${lang(locale)}.
-The play: <name>${name}</name>, ${steps.length} steps so far.${texts.length ? `\nIts step texts:\n${texts.join("\n")}` : ""}
+The play: <name>${plain(name, PROMPT_NAME_CHARS)}</name>, ${steps.length} steps so far.${texts.length ? `\nIts ${texts.length < steps.length ? "latest " : ""}step texts:\n${texts.join("\n")}` : ""}
 Where everyone stands after its last step (ref side (x, y) facing degrees):
 ${pieces.map(p => line(p.id)).filter(Boolean).join("\n")}
 Ball: ${holder ? `with ${holder}` : `free at (${f(now.ball.x)}, ${f(now.ball.y)})`}.

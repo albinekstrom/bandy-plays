@@ -995,6 +995,7 @@ export const en: Dict = {
     preview: (name: string) => `Proposal: ${name}`,
     previewNext: (n: number) => (n === 1 ? "Proposal: 1 new step" : `Proposal: ${n} new steps`),
     included: (left: number, of: number, price: number) => `${left} of ${of} included proposals left this month, then ${price} SEK per proposal.`,
+    includedOnly: (left: number, of: number) => `${left} of ${of} included proposals left this month.`,
     confirmExtra: (price: number) => `This month's included proposals are used up. The next proposal costs ${price} SEK and goes on the team's invoice.`,
     confirmYes: (price: number) => `Draw the proposal (${price} SEK)`,
     privacy: "The description and the play are sent to Anthropic (Claude) to make the proposal. [Privacy policy](/integritet)",
@@ -1003,6 +1004,10 @@ export const en: Dict = {
     errors: {
       notSetUp: "AI proposals aren't set up yet. Tell whoever runs Lovtac.",
       notAllowed: "AI proposals are part of Premium.",
+      busy: "The AI service is busy right now. Try again in a moment.",
+      timeout: "The proposal took too long. Try again, ideally with a shorter play.",
+      notConfigured: "AI isn't configured. Tell whoever runs Lovtac.",
+      quotaUsed: "This month's proposals are used up – get Premium for more.",
       badRequest: "Write a description of 3–600 characters.",
       rateLimited: "You've asked for many proposals in a short time. Wait a few minutes and try again.",
       dailyCeiling: "The team has asked for a great many proposals today. Try again tomorrow.",

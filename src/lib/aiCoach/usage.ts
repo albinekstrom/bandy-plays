@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { readJson, writeJson, locked } from "../jsonfile";
 
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
-export type Outcome = "ok" | "refused" | "tooLong" | "invalid" | "error";
+export type Outcome = "ok" | "refused" | "tooLong" | "invalid" | "timeout" | "error";
 export interface AiRequest {
   id: string;
   team: string;

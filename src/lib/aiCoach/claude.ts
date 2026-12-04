@@ -22,12 +22,14 @@ export const aiEffort = (): Effort => {
 
 /** Output budget, thinking included. A draft is 1-3k tokens of JSON. */
 export const MAX_TOKENS = 12000;
-/** Under the route's maxDuration (60 s), so a slow answer ends as a clean error. */
-export const TIMEOUT_MS = 55_000;
+/** The whole call, the streamed answer included (an AbortSignal: the SDK's own timeout only
+    covers the response headers). No retries, so with the checks before and the writes after it
+    stays under the route's maxDuration (60 s) and a slow answer ends as a clean 504. */
+export const TIMEOUT_MS = 50_000;
 
 /** The part of the SDK client this uses, so tests (and the dev fixture) can stand in for it. */
 export interface AiClient {
-  beta: { messages: { stream(params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming, options?: { timeout?: number; maxRetries?: number }): { finalMessage(): Promise<AiMessage> } } };
+  beta: { messages: { stream(params: Anthropic.Beta.Messages.MessageCreateParamsNonStreaming, options?: { timeout?: number; maxRetries?: number; signal?: AbortSignal }): { finalMessage(): Promise<AiMessage> } } };
 }
 /** The fields of a response this reads. */
 export type AiMessage = Pick<Anthropic.Beta.Messages.BetaMessage, "content" | "stop_reason" | "usage" | "model">;
@@ -49,19 +51,40 @@ export const tokensOf = (u: AiMessage["usage"] | undefined): Tokens => ({
   cacheWrite: u?.cache_creation_input_tokens ?? 0,
 });
 
-/** Ask for a draft. API errors (network, rate limit, overload) are thrown as the SDK's errors. */
-export async function askForDraft(client: AiClient, sport: Sport, userMessage: string, opts: { model?: string; effort?: Effort } = {}): Promise<CallResult> {
+/** The call ran out of time (TIMEOUT_MS): aborted, possibly mid-answer. */
+export class AiTimeout extends Error {
+  constructor() { super("AI call timed out"); this.name = "AiTimeout"; }
+}
+
+/** Ask for a draft. API errors (network, rate limit, overload) are thrown as the SDK's errors,
+    running out of time as AiTimeout. */
+export async function askForDraft(client: AiClient, sport: Sport, userMessage: string, opts: { model?: string; effort?: Effort; timeoutMs?: number } = {}): Promise<CallResult> {
   const model = opts.model ?? aiModel();
+  const signal = AbortSignal.timeout(opts.timeoutMs ?? TIMEOUT_MS);
+  let msg: AiMessage;
+  try {
+    msg = await ask(client, sport, userMessage, model, opts.effort, signal);
+  } catch (e) {
+    if (signal.aborted) throw new AiTimeout();
+    throw e;
+  }
+  return readAnswer(msg, model);
+}
+
+async function ask(client: AiClient, sport: Sport, userMessage: string, model: string, effort: Effort | undefined, signal: AbortSignal): Promise<AiMessage> {
   const stream = client.beta.messages.stream({
     model,
     max_tokens: MAX_TOKENS,
     betas: ["server-side-fallback-2026-07-01"],
     fallbacks: "default",
-    output_config: { effort: opts.effort ?? aiEffort(), format: { type: "json_schema", schema: DRAFT_SCHEMA as unknown as Record<string, unknown> } },
+    output_config: { effort: effort ?? aiEffort(), format: { type: "json_schema", schema: DRAFT_SCHEMA as unknown as Record<string, unknown> } },
     system: [{ type: "text", text: systemPrompt(sport), cache_control: { type: "ephemeral" } }],
     messages: [{ role: "user", content: userMessage }],
-  }, { timeout: TIMEOUT_MS, maxRetries: 1 });
-  const msg = await stream.finalMessage();
+  }, { timeout: TIMEOUT_MS, maxRetries: 0, signal });
+  return stream.finalMessage();
+}
+
+function readAnswer(msg: AiMessage, model: string): CallResult {
   const tokens = tokensOf(msg.usage);
   const served = msg.model || model;
   // check why it stopped before reading anything
@@ -72,6 +95,19 @@ export async function askForDraft(client: AiClient, sport: Sport, userMessage: s
   try { json = JSON.parse(text); } catch { return { ok: false, outcome: "invalid", tokens, model: served }; }
   const draft = parseDraft(json);
   return draft ? { ok: true, draft, tokens, model: served } : { ok: false, outcome: "invalid", tokens, model: served };
+}
+
+/** What a failed call means for the coach: "timeout" (504), "busy" (Anthropic rate-limited or
+    overloaded: 503, try again soon), "notConfigured" (a bad key or model: 503, the operator's
+    to fix) or "failed" (anything else: 502). */
+export type Failure = "timeout" | "busy" | "notConfigured" | "failed";
+export function failureOf(err: unknown): Failure {
+  if (err instanceof AiTimeout || err instanceof Anthropic.APIConnectionTimeoutError) return "timeout";
+  if (err instanceof Anthropic.APIError && typeof err.status === "number") {
+    if (err.status === 429 || err.status === 529) return "busy";
+    if ([400, 401, 403, 404].includes(err.status)) return "notConfigured";
+  }
+  return "failed";
 }
 
 /** Errors where Anthropic billed nothing (no answer at all): the proposal isn't counted. */

@@ -11,8 +11,8 @@ import { useT } from "@/lib/i18n/client";
 import PlayPreview from "./PlayPreview";
 import Rich from "./Rich";
 
-/* month, used, included and priceSek only when proposals beyond the quota are billed (paid Premium) */
-type Status = { tier: "premium" | "unlimited"; configured: boolean; month?: string; used?: number; included?: number; priceSek?: number };
+/* month, used, included and billed with a monthly quota (Premium, a trial); priceSek when proposals beyond it are billed */
+type Status = { tier: "premium" | "unlimited"; configured: boolean; month?: string; used?: number; included?: number; billed?: boolean; priceSek?: number };
 type Proposal =
   | { id: string; mode: "new"; name: string; data: PlayData }
   | { id: string; mode: "next"; base: number; steps: Step[] };
@@ -35,7 +35,8 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [locked, setLocked] = useState(false); // the team has no Premium
+  // no proposal without (more) Premium: "notAllowed" (Gratis) or "quotaUsed" (a trial's month used up)
+  const [locked, setLocked] = useState<"notAllowed" | "quotaUsed" | null>(null);
   const [confirm, setConfirm] = useState(false);
   const [proposal, setProposal] = useState<Proposal | null>(null);
 
@@ -44,8 +45,12 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
     fetch("/api/ai/suggest").then(async res => {
       const body = await res.json().catch(() => ({}));
       if (!live) return;
-      if (res.ok) setStatus(body as Status);
-      else if (body.error === "notAllowed") setLocked(true);
+      if (res.ok) {
+        const st = body as Status;
+        setStatus(st);
+        if (st.billed === false && st.included !== undefined && (st.used ?? 0) >= st.included) setLocked("quotaUsed");
+      }
+      else if (body.error === "notAllowed") setLocked("notAllowed");
       else setError(t.ai.errors[body.error] ?? t.ai.errors.other);
     }).catch(() => { if (live) setError(t.ai.errors.other); });
     return () => { live = false; };
@@ -60,7 +65,7 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
   // one yes a month for proposals beyond the included ones, remembered in this browser
   const extraKey = status?.month ? `lovtac-ai-extra:${status.month}` : null;
   const saidYes = () => !!extraKey && localStorage.getItem(extraKey) === "1";
-  const willCost = status?.included !== undefined && (status.used ?? 0) >= status.included;
+  const willCost = !!status?.billed && status.included !== undefined && (status.used ?? 0) >= status.included;
 
   async function ask(yes = false) {
     if (yes && extraKey) localStorage.setItem(extraKey, "1");
@@ -82,7 +87,7 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
         setStatus(s => (s ? { ...s, priceSek: body.priceSek ?? s.priceSek } : s));
         setConfirm(true);
       }
-      else if (body.error === "notAllowed") setLocked(true);
+      else if (body.error === "notAllowed" || body.error === "quotaUsed") setLocked(body.error);
       else if (!res.ok) setError(t.ai.errors[body.error] ?? t.ai.errors.other);
       else setProposal(body as Proposal);
     } catch {
@@ -116,7 +121,7 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
     : proposal.mode === "new" ? { data: proposal.data, name: proposal.name }
     : { data: { pieces: open!.pieces, steps: proposal.steps, sport: open!.sport }, name: open!.name };
   const left = status?.included !== undefined ? Math.max(0, status.included - (status.used ?? 0)) : null;
-  const usable = !!status?.configured;
+  const usable = !!status?.configured && !locked;
 
   return (
     <div className="pop ai-pop" role="dialog" aria-modal="true" aria-labelledby="ai-h"
@@ -136,9 +141,9 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
             <PlayPreview key={proposal!.id} data={preview.data} name={preview.name} />
           </div>
         )}
-        {left !== null && status && <p className="ai-count">{t.ai.included(left, status.included ?? 0, status.priceSek ?? 0)}</p>}
+        {left !== null && status && <p className="ai-count">{status.billed ? t.ai.included(left, status.included ?? 0, status.priceSek ?? 0) : t.ai.includedOnly(left, status.included ?? 0)}</p>}
         {busy && <p className="ai-busy" role="status">{t.ai.busy}</p>}
-        {locked && <p className="msg" role="alert">{t.ai.errors.notAllowed} <Link href="/premium" onClick={onLeave}>{t.ai.toPremium}</Link></p>}
+        {locked && <p className="msg" role="alert">{t.ai.errors[locked]} <Link href="/premium" onClick={onLeave}>{t.ai.toPremium}</Link></p>}
         {error && <p className="msg" role="alert">{error}</p>}
         {confirm && !busy ? (
           <div className="ai-confirm" role="alert">
