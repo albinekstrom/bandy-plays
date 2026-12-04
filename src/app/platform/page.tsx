@@ -17,7 +17,7 @@ import { formats, teamsWithAccess, type TeamView } from "./data";
 
 /* The service owner's page. Without a platform session: only the sign-in form. Not linked
    from anywhere; noindex and no-store also come from next.config.ts.
-   Signed in: teams per status, trials ending soon, payment due, all teams (filter, search),
+   Signed in: teams per status, premium ending soon, overdue payments, all teams (filter, search),
    a new club and team, and the trial requests. The log is on /platform/logg. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
@@ -43,16 +43,17 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
   const f = formats(tag);
   const P = t.platform;
 
-  const ending = teams.filter(x => x.access.status === "trial" && x.access.write && x.access.daysLeft !== null && x.access.daysLeft < WARN_DAYS)
+  // a dated premium (trial, gift with a date, cancelled) in its last days; past_due is listed below
+  const ending = teams.filter(x => x.access.premium && x.access.status !== "past_due" && x.access.daysLeft !== null && x.access.daysLeft < WARN_DAYS)
     .sort((a, b) => (a.access.daysLeft ?? 0) - (b.access.daysLeft ?? 0));
-  // marked due, or paid up to a day that has passed
-  const unpaid = teams.filter(x => x.access.status === "due" || (x.access.status === "paid" && !x.access.write));
+  const unpaid = teams.filter(x => x.access.status === "past_due");
   const shown = teams.filter(x =>
-    (!status || (status === "none" ? !x.access.write : x.access.status === status))
+    (!status || (status === "none" ? !x.access.premium : x.access.status === status))
     && (!q || x.name.toLowerCase().includes(q) || (x.clubName ?? "").toLowerCase().includes(q)));
 
-  const statusCell = (x: TeamView) => P.statuses[x.access.status] ?? x.access.status;
-  const accessCell = (x: TeamView) => <span className={x.access.write ? undefined : "pf-off"}>{x.access.write ? P.full : P.readOnly}</span>;
+  // the paid tier with Stripe's statuses (a gift is always unlimited, a trial Premium)
+  const statusCell = (x: TeamView) => P.statuses[x.access.status] + (x.access.tier === "premium_unlimited" && x.stripe?.customer ? ` · ${P.tiers[x.access.tier]}` : "");
+  const accessCell = (x: TeamView) => <span className={x.access.premium ? "pf-on" : undefined}>{x.access.premium ? P.yes : P.no}</span>;
   const teamLink = (x: TeamView) => <Link href={`/platform/lag/${encodeURIComponent(x.id)}`}>{x.name}</Link>;
 
   return (
@@ -63,7 +64,7 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
         <h2 id="pf-counts">{P.counts}</h2>
         <div className="plog-wrap pf-narrow">
           <table className="plog">
-            <thead><tr><th>{P.colStatus}</th><th className="num">{P.colTeams}</th><th className="num">{P.colReadOnly}</th></tr></thead>
+            <thead><tr><th>{P.colStatus}</th><th className="num">{P.colTeams}</th><th className="num">{P.colPremium}</th></tr></thead>
             <tbody>
               {STATUSES.map(s => {
                 const of = teams.filter(x => x.access.status === s);
@@ -71,7 +72,7 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
                   <tr key={s}>
                     <td><Link href={`/platform?status=${s}#pf-teams`}>{P.statuses[s]}</Link></td>
                     <td className="num">{of.length}</td>
-                    <td className="num">{of.filter(x => !x.access.write).length || ""}</td>
+                    <td className="num">{of.filter(x => x.access.premium).length || ""}</td>
                   </tr>
                 );
               })}
@@ -85,9 +86,9 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
         {ending.length === 0 ? <p className="gate-alt">{P.nothing}</p> : (
           <div className="plog-wrap">
             <table className="plog">
-              <thead><tr><th>{P.colTeam}</th><th>{P.colClub}</th><th>{P.colEnds}</th><th className="num">{P.colDaysLeft}</th><th className="num">{P.colPlays}</th></tr></thead>
+              <thead><tr><th>{P.colTeam}</th><th>{P.colClub}</th><th>{P.colStatus}</th><th>{P.colEnds}</th><th className="num">{P.colDaysLeft}</th><th className="num">{P.colPlays}</th></tr></thead>
               <tbody>{ending.map(x => (
-                <tr key={x.id}><td>{teamLink(x)}</td><td>{x.clubName}</td><td>{f.date(x.access.ends)}</td><td className="num">{x.access.daysLeft}</td><td className="num">{x.plays}</td></tr>
+                <tr key={x.id}><td>{teamLink(x)}</td><td>{x.clubName}</td><td>{statusCell(x)}</td><td>{f.date(x.access.ends)}</td><td className="num">{x.access.daysLeft}</td><td className="num">{x.plays}</td></tr>
               ))}</tbody>
             </table>
           </div>

@@ -14,7 +14,7 @@ import {
 } from "@/lib/platform";
 import { plans, MAX_NOTE } from "@/lib/plans";
 import { accountFlags } from "@/lib/accountflags";
-import { nextPlan, teamPlan, todayIn, addDays, TRIAL_DAYS } from "@/lib/access";
+import { nextPlan, teamPlan, todayIn } from "@/lib/access";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
 import { clubList } from "@/lib/platformdata";
@@ -74,7 +74,7 @@ const text = (form: FormData, key: string) => String(form.get(key) ?? "").replac
 const okName = (s: string) => !!s && s.length <= MAX_TEAM_NAME && !/[\u0000-\u001f\u007f]/.test(s);
 const teamPage = (id: string) => `${PLATFORM_PATH}/lag/${encodeURIComponent(id)}`;
 
-/* A club (an existing one, or a new one) and a team in it, on a trial of TRIAL_DAYS. Then
+/* A club (an existing one, or a new one) and a team in it, on Gratis (no status row). Then
    to the team's page, where the first coach is invited. */
 export async function createTeam(_prev: string | null, form: FormData): Promise<string | null> {
   const op = await currentOperator();
@@ -94,13 +94,11 @@ export async function createTeam(_prev: string | null, form: FormData): Promise<
     clubId = await u.createClub(newClub, "SE");
   }
   const team = await u.createTeam({ name, clubId, sport });
-  const plan = { status: "trial" as const, ends: addDays(todayIn(), TRIAL_DAYS) };
-  await plans().set(team.id, plan, op.name, "created");
-  await log(op, "team-created", { team: team.id, name, club: clubId, ...plan });
+  await log(op, "team-created", { team: team.id, name, club: clubId });
   redirect(teamPage(team.id));
 }
 
-/* Set a team's status (the form's "do": extend, trial-date, paid, due, cancel, end, free).
+/* Set a team's status (the form's "do": extend, trial, gift, basic; access.ts nextPlan).
    Back to the team's page; a refused change says why there (?fel=<StatusProblem>). */
 export async function changeStatus(form: FormData) {
   const op = await currentOperator();

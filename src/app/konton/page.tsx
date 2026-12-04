@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { usersReady, TEAM_NAME, OPERATOR } from "@/lib/users";
@@ -8,6 +9,9 @@ import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import LangSwitch from "@/components/LangSwitch";
 import AppHeader from "@/components/AppHeader";
+import Icon from "@/components/Icon";
+import { premiumState } from "@/components/PremiumNotice";
+import { teamPremium } from "@/lib/access";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
 import { ChangePasswordForm, DisplayNameForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
@@ -42,6 +46,8 @@ export default async function Settings() {
   const clubId = team ? null : (await u.team(me.team))?.clubId;
   const clubName = (clubId && (await u.loginClubs()).find(c => c.id === clubId)?.name) || teamName;
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
+  const premium = admin ? await teamPremium(me.team) : null;
+  const long = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }); // a plan's date as it is
   return (
     <main className="page">
       <AppHeader t={t} team={teamName} me={me} shown={shown.get(me.name)!} current="settings" />
@@ -97,6 +103,11 @@ export default async function Settings() {
             <h3 className="acc-h3">{t.accounts.teamNameTitle}</h3>
             <p className="acc-note">{t.accounts.teamNameNote}</p>
             <TeamNameForm name={teamName} />
+          </section>
+          <section className="acc">
+            <h3 className="acc-h3">{t.premium.settingsTitle}</h3>
+            <p className="acc-note">{premium && premiumState(t, premium, d => long.format(new Date(d + "T00:00:00Z")))}</p>
+            <Link className="gate-go" href="/premium">{t.premium.settingsLink}<Icon name="right" size={18} /></Link>
           </section>
         </section>
       )}

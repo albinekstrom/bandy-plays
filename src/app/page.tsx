@@ -19,6 +19,8 @@ import { shownAs } from "@/lib/clubLogin";
 import FormationRink from "@/components/FormationRink";
 import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
+import PremiumNotice from "@/components/PremiumNotice";
+import { teamPremium } from "@/lib/access";
 
 /* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
    the team's playbook. Only the visitor's page is indexed. */
@@ -61,6 +63,7 @@ export default async function Home() {
   const qr = url ? await QRCode.toString(url, { type: "svg", margin: 1, errorCorrectionLevel: "M" }) : null;
   const shared = admin ? await u.teamPlays(me.team) : [];
   const counts = await comments().counts(plays.map(p => p.id));
+  const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
   const now = new Date();
   return (
     <main className="page">
@@ -68,6 +71,7 @@ export default async function Home() {
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
         <NewPlayButton />
       </>} />
+      <PremiumNotice t={t} premium={premium} tag={tag} />
       {plays.length === 0 ? (
         admin ? (
           <section className="first-play" aria-labelledby="first-play">

@@ -14,6 +14,8 @@ export const LOG_EVENTS = [
   "sign-in", "sign-out", "lead-handled",
   // operator actions on teams and accounts (detail: { team } or { account }, and what changed)
   "team-created", "team-status", "team-note", "team-invite", "account-logout-all", "account-lock", "account-unlock",
+  // Stripe's webhook (name "stripe"; detail: team, event type and id, the status it set)
+  "stripe",
 ] as const;
 export type LogEvent = (typeof LOG_EVENTS)[number];
 export type LogInput = { event: LogEvent; name: string | null; ipHash: string | null; detail?: Record<string, unknown> | null };

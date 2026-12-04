@@ -55,6 +55,15 @@ test("the demo stays open; token pages, legal pages and /media skip the proxy", 
   assert.ok(matched("/mediax"));
 });
 
+test("/premium is open to visitors; Stripe's webhook skips the proxy (it is signed, no session)", async () => {
+  assert.equal(await outcome("/premium"), "next");
+  assert.equal(await outcome("/premiumx"), "login");
+  assert.equal(await outcome("/premium/x"), "login");
+  assert.ok(!matched("/api/stripe/webhook"));
+  assert.ok(matched("/api/stripex"));
+  assert.equal(await outcome("/api/stripex"), 401);
+});
+
 const setCookie = (r: Response) => r.headers.get("set-cookie") ?? "";
 
 test("rolling sign-in: a session older than a day is re-issued for a year, same name and version", async () => {

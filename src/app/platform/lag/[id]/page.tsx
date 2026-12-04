@@ -5,7 +5,8 @@ import { currentOperator } from "@/lib/platform";
 import { accountList } from "@/lib/platformdata";
 import { plans } from "@/lib/plans";
 import { invites } from "@/lib/invites";
-import { EXTEND_DAYS, GRACE_DAYS, todayIn } from "@/lib/access";
+import { EXTEND_DAYS, normalStatus, todayIn } from "@/lib/access";
+import { dashboardUrl } from "@/lib/stripe";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import PlatformTop from "../../PlatformTop";
@@ -13,8 +14,8 @@ import InviteLink from "../../InviteLink";
 import { addNote, changeStatus } from "../../actions";
 import { formats, teamsWithAccess } from "../../data";
 
-/* One team (operator only, else 404): club, sport, coaches, plays, its status and history,
-   the status actions, notes and a coach invite. */
+/* One team (operator only, else 404): club, sport, coaches, plays, its plan (status, Stripe
+   link) and history, the status actions, notes and a coach invite. */
 export async function generateMetadata(): Promise<Metadata> {
   const t = await getT();
   return { title: `${t.platform.title} · ${t.app.name}`, robots: { index: false, follow: false } };
@@ -58,8 +59,16 @@ export default async function TeamPage({ params, searchParams }: PageProps<"/pla
         <dl className="pf-facts">
           <div><dt>{P.colStatus}</dt><dd>{P.statuses[a.status] ?? a.status}</dd></div>
           <div><dt>{P.colEnds}</dt><dd>{a.ends ? `${f.date(a.ends)} (${P.daysLeft(a.daysLeft ?? 0)})` : P.noEnd}</dd></div>
-          <div><dt>{P.access}</dt><dd className={a.write ? undefined : "pf-off"}>{a.write ? P.full : P.readOnly}</dd></div>
+          <div><dt>{P.access}</dt><dd className={a.premium ? "pf-on" : undefined}>{a.premium ? P.yes : P.no}</dd></div>
+          <div><dt>{P.tier}</dt><dd>{a.tier ? P.tiers[a.tier] : "–"}</dd></div>
         </dl>
+        <h3 className="acc-h3">{P.stripe}</h3>
+        {team.stripe?.customer || team.stripe?.subscription ? (
+          <dl className="pf-facts">
+            {team.stripe.customer && <div><dt>{P.stripeCustomer}</dt><dd><a className="gate-go" href={dashboardUrl("customers", team.stripe.customer)} target="_blank" rel="noreferrer">{team.stripe.customer}</a></dd></div>}
+            {team.stripe.subscription && <div><dt>{P.stripeSubscription}</dt><dd><a className="gate-go" href={dashboardUrl("subscriptions", team.stripe.subscription)} target="_blank" rel="noreferrer">{team.stripe.subscription}</a></dd></div>}
+          </dl>
+        ) : <p className="gate-alt">{P.stripeNone}</p>}
       </section>
 
       <section className="pf-sec" aria-labelledby="pf-set">
@@ -74,34 +83,19 @@ export default async function TeamPage({ params, searchParams }: PageProps<"/pla
             </div>
           </form>
           <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="trial-date" />
+            {hidden}<input type="hidden" name="do" value="trial" />
             <label className="pf-act-h" htmlFor="d-trial">{P.trialTo}</label>
             <div className="code-row"><input id="d-trial" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="paid" />
-            <label className="pf-act-h" htmlFor="d-paid">{P.paidTo}</label>
-            <div className="code-row"><input id="d-paid" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
+            {hidden}<input type="hidden" name="do" value="gift" />
+            <label className="pf-act-h" htmlFor="d-gift">{P.giftTo}</label>
+            <div className="code-row"><input id="d-gift" name="date" type="date" min={today} className="field" /><button className="btn ghost sm" type="submit">{P.save}</button></div>
           </form>
           <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="due" />
-            <span className="pf-act-h">{P.markDueNote(GRACE_DAYS)}</span>
-            <div><button className="btn ghost sm" type="submit">{P.markDue}</button></div>
-          </form>
-          <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="cancel" />
-            <label className="pf-act-h" htmlFor="d-cancel">{P.cancelTo}</label>
-            <div className="code-row"><input id="d-cancel" name="date" type="date" min={today} className="field" required /><button className="btn ghost sm" type="submit">{P.save}</button></div>
-          </form>
-          <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="free" />
-            <label className="pf-act-h" htmlFor="d-free">{P.freeTo}</label>
-            <div className="code-row"><input id="d-free" name="date" type="date" min={today} className="field" /><button className="btn ghost sm" type="submit">{P.save}</button></div>
-          </form>
-          <form action={changeStatus} className="pf-act">
-            {hidden}<input type="hidden" name="do" value="end" />
-            <span className="pf-act-h">{P.endNote}</span>
-            <div><button className="btn ghost sm danger" type="submit">{P.end}</button></div>
+            {hidden}<input type="hidden" name="do" value="basic" />
+            <span className="pf-act-h">{P.basicNote}</span>
+            <div><button className="btn ghost sm danger" type="submit">{P.basic}</button></div>
           </form>
         </div>
       </section>
@@ -111,10 +105,10 @@ export default async function TeamPage({ params, searchParams }: PageProps<"/pla
         {history.length === 0 ? <p className="gate-alt">{P.nothing}</p> : (
           <div className="plog-wrap">
             <table className="plog">
-              <thead><tr><th>{P.colWhen}</th><th>{P.colStatus}</th><th>{P.colEnds}</th><th>{P.colWhat}</th><th>{P.colBy}</th></tr></thead>
+              <thead><tr><th>{P.colWhen}</th><th>{P.colStatus}</th><th>{P.tier}</th><th>{P.colEnds}</th><th>{P.colWhat}</th><th>{P.colBy}</th></tr></thead>
               <tbody>{history.map(h => (
                 <tr key={h.id}>
-                  <td>{f.when(h.at)}</td><td>{P.statuses[h.status] ?? h.status}</td><td>{h.ends ? f.date(h.ends) : P.noEnd}</td>
+                  <td>{f.when(h.at)}</td><td>{P.statuses[normalStatus(h.status)]}</td><td>{h.tier ? P.tiers[h.tier] ?? h.tier : ""}</td><td>{h.ends ? f.date(h.ends) : P.noEnd}</td>
                   <td>{(h.reason && P.whats[h.reason]) ?? h.reason ?? ""}</td><td>{h.by?.toUpperCase() ?? ""}</td>
                 </tr>
               ))}</tbody>

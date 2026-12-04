@@ -3,7 +3,7 @@
    is that one play, kept in this browser only; the visitor opens it to play or edit it. */
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
-import { loadPlays, savePlays, seedPlay } from "@/lib/demo";
+import { demoDaysLeft, demoStart, loadPlays, savePlays, seedPlay } from "@/lib/demo";
 import { useT } from "@/lib/i18n/client";
 import PlayPreview from "./PlayPreview";
 import { GET_URL } from "./Demo";
@@ -16,6 +16,7 @@ export default function DemoList() {
   const t = useT();
   const [id, setId] = useState<string | null>(null); // the visitor's copy of the example, once read
   const [armed, setArmed] = useState(false); // tap Reset again to confirm
+  const [daysLeft, setDaysLeft] = useState<number | null>(null); // of the demo's premium, once read
   const seed = () => seedPlay(t.demo.seed.name, t.demo.seed.steps);
   // the preview always shows the example, whatever the visitor has done to his copy
   const example = useMemo(() => seedPlay(t.demo.seed.name, t.demo.seed.steps), [t]);
@@ -24,6 +25,7 @@ export default function DemoList() {
     // read after mount: the server has no plays and the first render has to match it.
     // The demo is one play: the example. Older visits may have stored more; only the first is used.
     const load = () => {
+      setDaysLeft(demoDaysLeft(demoStart(), Date.now())); // the first visit starts the 30 days
       const plays = loadPlays(() => seedPlay(t.demo.seed.name, t.demo.seed.steps));
       setId((plays[0] ?? savePlays([seedPlay(t.demo.seed.name, t.demo.seed.steps)])[0]).id);
     };
@@ -70,6 +72,7 @@ export default function DemoList() {
               </button>
             </span>
             <Link className="gate-go" href={GET_URL}>{t.demo.get}<Icon name="right" size={18} /></Link>
+            {daysLeft !== null && <p className="demo-left">{daysLeft > 0 ? t.demo.premiumDays(daysLeft) : t.demo.premiumOver}</p>}
           </div>
           <PlayPreview data={example} name={example.name} />
         </section>

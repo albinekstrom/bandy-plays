@@ -8,12 +8,12 @@ import * as nodeModule from "node:module";
 /* The routes, server actions and pages themselves on the file store, called directly:
    next/headers and next/cache are swapped for test/support/next-request.mjs, whose cookie
    jar stands in for the browser's.
-   - a team without valid access: every write of its data is refused (402 from the API, a
-     message from a server action), nothing changes, and opening plays and commenting work;
+   - Gratis: every write works as before; Premium's server routes (presentation, the phone
+     remote) refuse a team without it; /premium without Stripe keys;
    - /platform's pages and CSV: 404 unless the operator is signed in;
    - its actions: nothing without a platform session; status, invite, new team, lock/unlock,
      log out everywhere, each in the audit log;
-   - the first team's free access, once. */
+   - the first team's Fri premium, once. */
 const SHIM = new URL("./support/next-request.mjs", import.meta.url).href;
 // pages are called, never rendered: client modules (next/link, the client i18n context) are
 // stubbed, and next/navigation is its server build, as Next resolves it for server code
@@ -22,6 +22,8 @@ const NAV = new URL("../node_modules/next/dist/client/components/navigation.reac
 const SWAP: Record<string, string> = {
   "next/headers": SHIM, "next/cache": SHIM, "next/navigation": NAV,
   "next/link": STUB, "@/lib/i18n/client": STUB, "@/lib/club": STUB,
+  // the editor (a client component with next/dynamic): only its props are checked
+  "@/components/Editor": STUB,
 };
 type Resolve = (spec: string, ctx: unknown, next: (spec: string, ctx: unknown) => unknown) => unknown;
 const { registerHooks } = nodeModule as unknown as { registerHooks(h: { resolve: Resolve }): void };
@@ -96,66 +98,82 @@ async function thrown(fn: () => unknown) {
 }
 const NOT_FOUND = "NEXT_HTTP_ERROR_FALLBACK;404";
 
-/* ---------- read-only ---------- */
+/* ---------- Gratis and Premium ---------- */
 
-test("a team without valid access: every write route and action refuses, nothing changes; watching and comments work", async () => {
+test("Gratis: every write works as before; Premium's routes (presentation, the phone remote) are refused", async () => {
   const plays = await import("../src/app/api/plays/route");
   const one = await import("../src/app/api/plays/[id]/route");
   const share = await import("../src/app/api/plays/[id]/share/route");
   const tags = await import("../src/app/api/plays/[id]/tags/route");
-  const comments = await import("../src/app/api/plays/[id]/comments/route");
   const lineup = await import("../src/app/uppstallning/actions");
   const konton = await import("../src/app/konton/actions");
-  const { readLineup } = await import("../src/lib/lineupStore");
-  await plansLib.plans().set(B, { status: "ended", ends: null }, "olof", "end");
-  assert.equal(await access.readOnlyTeam(B), true);
+  const remote = await import("../src/app/api/fjarr/route");
+  const remoteCode = await import("../src/app/api/fjarr/[code]/route");
+  const present = (await import("../src/app/presentera/[id]/page")).default;
+  const spel = (await import("../src/app/spel/[id]/page")).default;
+  assert.deepEqual(await access.teamPlan(B), access.DEFAULT_PLAN);
+  assert.equal(await access.hasPremium(B), false);
   await asCoach("bea");
-  const before = JSON.stringify(await lib.store(B).list());
   const data = (await lib.store(B).get(PLAY))!;
-
-  assert.equal((await plays.POST(json("POST", {}))).status, access.READ_ONLY_STATUS);
-  assert.equal((await plays.POST(json("POST", { copyOf: PLAY }))).status, 402);
-  const put = await one.PUT(json("PUT", { ...data, name: "Ändrat", rev: data.revision }), ctx({ id: PLAY }));
-  assert.equal(put.status, 402);
-  assert.deepEqual(await put.json(), { error: "read-only" });
-  assert.equal((await one.DELETE(json("DELETE"), ctx({ id: PLAY }))).status, 402);
-  assert.equal((await share.POST(json("POST"), ctx({ id: PLAY }))).status, 402);
-  assert.equal((await tags.PUT(json("PUT", { tags: ["hörna"] }), ctx({ id: PLAY }))).status, 402);
-  const ro = (await import("../src/lib/i18n/sv")).sv.access.readOnlyAction;
-  assert.deepEqual(await lineup.saveLineup({ players: [] }), { ok: false, msg: ro });
-  assert.deepEqual(await konton.createInvite(), { ok: false, msg: ro });
-  assert.deepEqual(await konton.teamLogin(null, form({ do: "open" })), { ok: false, msg: ro });
-  // a new link or closing only takes access away: allowed (here no team login is open)
-  assert.notDeepEqual(await konton.teamLogin(null, form({ do: "renew" })), { ok: false, msg: ro });
-  assert.equal((await konton.teamLogin(null, form({ do: "close" })))?.ok, true);
-  assert.deepEqual(await konton.setTeamName(null, form({ name: "Nytt namn" })), { ok: false, msg: ro });
-  assert.deepEqual(await konton.removeAccount(null, form({ name: "bo" })), { ok: false, msg: ro }); // another trainer
-  assert.ok(await u.account("bo"));
-  assert.equal(await u.teamName(B), "Andra laget");
-  assert.deepEqual(await konton.shareWithTeam(null, form({ play: PLAY })), { ok: false, msg: ro });
-  // nothing changed
-  assert.equal(JSON.stringify(await lib.store(B).list()), before);
-  assert.equal((await lib.store(B).get(PLAY))!.shareToken ?? null, null);
-  assert.equal(await readLineup(B), null);
-  assert.deepEqual(await invites.invites().pending(B), []);
-  assert.equal(await u.teamLink(B), null);
-  assert.deepEqual(await u.teamPlays(B), []);
-  // still allowed: open a play, comment, revoke a share link
-  assert.equal((await one.GET(json("GET"), ctx({ id: PLAY }))).status, 200);
-  assert.equal((await comments.POST(json("POST", { body: "Bra spel" }), ctx({ id: PLAY }))).status, 201);
-  assert.equal((await share.DELETE(json("DELETE"), ctx({ id: PLAY }))).status, 204);
-
-  // the first team is untouched by B's status
-  await asCoach("anna");
+  // the free tier: create, save, share, tag, lineup, invite: all as before
   assert.equal((await plays.POST(json("POST", {}))).status, 201);
-
-  // access back (a trial): the same requests work again
-  await plansLib.plans().set(B, { status: "trial", ends: access.addDays(access.todayIn(), 10) }, "olof", "trial-date");
-  await asCoach("bea");
   assert.equal((await one.PUT(json("PUT", { ...data, name: "Ändrat", rev: data.revision }), ctx({ id: PLAY }))).status, 200);
+  assert.equal((await share.POST(json("POST"), ctx({ id: PLAY }))).status, 200);
   assert.equal((await tags.PUT(json("PUT", { tags: ["hörna"] }), ctx({ id: PLAY }))).status, 200);
   assert.deepEqual(await lineup.saveLineup((await import("../src/lib/lineup")).defaultLineup()), { ok: true });
   assert.equal((await konton.createInvite())?.ok, true);
+  // Premium: the editor gets premium=false, /presentera sends to /premium, the remote's API answers 403
+  const el = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as { props: { children: { props: { premium: boolean } } } };
+  assert.equal(el.props.children.props.premium, false);
+  assert.match(decodeURIComponent(await thrown(() => present({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) }))), /;\/premium;/);
+  const open = await remote.POST(json("POST", { playId: PLAY }));
+  assert.equal(open.status, 403);
+  assert.deepEqual(await open.json(), { error: "premium" });
+  assert.equal((await remoteCode.GET(json("GET"), ctx({ code: "1234" }))).status, 403);
+
+  // with Premium (the operator's trial): the same requests are let through
+  await plansLib.plans().set(B, { status: "trial", ends: access.addDays(access.todayIn(), 10) }, "olof", "trial");
+  assert.equal(await access.hasPremium(B), true);
+  const el2 = (await spel({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })) as { props: { children: { props: { premium: boolean } } } };
+  assert.equal(el2.props.children.props.premium, true);
+  assert.equal(await thrown(() => present({ params: Promise.resolve({ id: PLAY }), searchParams: Promise.resolve({}) })), "");
+  const made = await remote.POST(json("POST", { playId: PLAY }));
+  assert.equal(made.status, 201);
+  const { code } = await made.json() as { code: string };
+  assert.equal((await remoteCode.GET(json("GET"), ctx({ code }))).status, 200);
+  // premium runs out while the remote is open: refused from then on
+  await plansLib.plans().set(B, { status: "basic", ends: null }, "olof", "basic");
+  assert.equal((await remoteCode.GET(json("GET"), ctx({ code }))).status, 403);
+  clear();
+});
+
+test("/premium: open to visitors; a coach sees his team's plan; without Stripe keys the button is off and the action says so", async () => {
+  const page = (await import("../src/app/premium/page")).default;
+  const actions = await import("../src/app/premium/actions");
+  const { sv } = await import("../src/lib/i18n/sv");
+  delete process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_PRICE_ID;
+  const render = async () => JSON.stringify(await page({ params: Promise.resolve({}), searchParams: Promise.resolve({}) }));
+  clear();
+  assert.ok((await render()).includes(sv.premium.visitor.slice(0, 20)));
+  await asCoach("bea");
+  const html = await render();
+  assert.ok(html.includes(sv.premium.state.basic));
+  assert.ok(html.includes(sv.premium.notSetUp));
+  assert.ok(html.includes(sv.premium.unlimitedName) && html.includes(sv.premium.unlimitedPrice(149)));
+  assert.equal(await actions.choose("premium"), sv.premium.notSetUp);
+  assert.equal(await actions.choose("premium_unlimited"), sv.premium.notSetUp);
+  assert.equal(await actions.manage(), sv.premium.notSetUp);
+  // keys set but no Obegränsad price: that one is refused before Stripe is called; a bad tier too
+  process.env.STRIPE_SECRET_KEY = "sk_test_x";
+  process.env.STRIPE_PRICE_ID = "price_p";
+  assert.equal(await actions.choose("premium_unlimited"), sv.premium.notSetUp);
+  assert.equal(await actions.choose("gold"), sv.premium.notSetUp);
+  delete process.env.STRIPE_SECRET_KEY;
+  delete process.env.STRIPE_PRICE_ID;
+  // signed out: only reads
+  clear();
+  assert.equal(await actions.choose("premium"), sv.premium.onlyCoach);
   clear();
 });
 
@@ -219,7 +237,7 @@ test("/platform's actions do nothing without a platform session", async () => {
   const count = (await teams()).length;
   for (const set of [async () => clear(), () => asCoach("anna")]) {
     await set();
-    await a.changeStatus(form({ team: B, do: "end" }));
+    await a.changeStatus(form({ team: B, do: "gift" }));
     await a.addNote(form({ team: B, body: "x" }));
     await a.accountAction(form({ name: "bea", do: "lock" }));
     await a.accountAction(form({ name: "bea", do: "logout" }));
@@ -234,40 +252,44 @@ test("/platform's actions do nothing without a platform session", async () => {
   clear();
 });
 
-test("operator: status changes keep a history, a new team starts on a trial, an invite is made; all logged", async () => {
+test("operator: status changes keep a history, a new team starts on Gratis, an invite is made; all logged", async () => {
   const a = await import("../src/app/platform/actions");
   await asOperator();
   const today = access.todayIn();
   // back to the team's page; a refused change says why there (?fel=)
   const page = (q = "") => `/platform/lag/${encodeURIComponent(B)}${q}`;
   const status = async (o: Record<string, string>) => decodeURIComponent(await thrown(() => a.changeStatus(form(o))));
-  assert.ok((await status({ team: B, do: "paid", date: "2027-06-30" })).includes(page() + ";"));
-  assert.deepEqual(await access.teamPlan(B), { status: "paid", ends: "2027-06-30" });
-  assert.ok((await status({ team: B, do: "paid", date: "30 juni" })).includes(page("?fel=invalid"))); // not a date: nothing
-  assert.ok((await status({ team: B, do: "paid", date: access.addDays(today, -1) })).includes(page("?fel=past")));
-  assert.equal(await status({ team: "nope", do: "end" }), ""); // no such team: nothing
-  assert.ok((await status({ team: B, do: "due" })).includes(page() + ";"));
-  assert.deepEqual(await access.teamPlan(B), { status: "due", ends: access.addDays(today, access.GRACE_DAYS) });
-  assert.ok((await status({ team: B, do: "due" })).includes(page("?fel=alreadyDue"))); // the grace doesn't restart
-  assert.deepEqual(await access.teamPlan(B), { status: "due", ends: access.addDays(today, access.GRACE_DAYS) });
-  assert.equal((await access.teamAccess(B)).banner, "due");
+  assert.ok((await status({ team: B, do: "trial", date: "2027-06-30" })).includes(page() + ";"));
+  assert.deepEqual(await access.teamPlan(B), { status: "trial", ends: "2027-06-30" });
+  assert.ok((await status({ team: B, do: "trial", date: "30 juni" })).includes(page("?fel=invalid"))); // not a date: nothing
+  assert.ok((await status({ team: B, do: "trial", date: access.addDays(today, -1) })).includes(page("?fel=past")));
+  assert.equal(await status({ team: "nope", do: "basic" }), ""); // no such team: nothing
+  assert.ok((await status({ team: B, do: "extend", days: "7" })).includes(page() + ";"));
+  assert.deepEqual(await access.teamPlan(B), { status: "trial", ends: "2027-07-07" });
+  assert.ok((await status({ team: B, do: "gift" })).includes(page() + ";"));
+  assert.deepEqual(await access.teamPlan(B), { status: "gift", ends: null });
+  assert.ok((await status({ team: B, do: "extend", days: "7" })).includes(page("?fel=noEnd")));
+  assert.ok((await status({ team: B, do: "end" })).includes(page("?fel=invalid"))); // an old action
+  assert.ok((await status({ team: B, do: "basic" })).includes(page() + ";"));
+  assert.deepEqual(await access.teamPlan(B), access.DEFAULT_PLAN);
   const h = await plansLib.plans().history(B);
-  assert.deepEqual(h.slice(0, 2).map(x => [x.status, x.reason, x.by]), [["due", "due", "olof"], ["paid", "paid", "olof"]]);
+  assert.deepEqual(h.slice(0, 4).map(x => [x.status, x.reason, x.by]), [["basic", "basic", "olof"], ["gift", "gift", "olof"], ["trial", "extend", "olof"], ["trial", "trial", "olof"]]);
   await a.addNote(form({ team: B, body: "Ringde ordföranden" }));
   assert.equal((await plansLib.plans().notes(B))[0].body, "Ringde ordföranden");
   const inv = await a.createTeamInvite(null, form({ team: B }));
   assert.match(inv!.url, /\/inbjudan\/[A-Za-z0-9_-]{20,40}$/);
   assert.equal((await invites.invites().pending(B))[0].createdBy, "lovtac");
-  // a new club and team: on a 30-day trial, then to its page
+  // a new club and team: on Gratis (no status row), then to its page
   const went = await thrown(() => a.createTeam(null, form({ club: "new", clubName: "Tredje IF", team: "Damlaget" })));
   const id = /\/platform\/lag\/([^;]+)/.exec(decodeURIComponent(went))?.[1];
   assert.ok(id, went);
   assert.equal((await u.team(id!))?.name, "Damlaget");
-  assert.deepEqual(await access.teamPlan(id!), { status: "trial", ends: access.addDays(today, access.TRIAL_DAYS) });
+  assert.equal(await plansLib.plans().get(id!), null);
+  assert.deepEqual(await access.teamPlan(id!), access.DEFAULT_PLAN);
   assert.equal(await a.createTeam(null, form({ club: "no-such-club", team: "X" })), (await import("../src/lib/i18n/sv")).sv.platform.needClub);
   const events = (await plog.platformLog().recent(20)).map(e => e.event);
   for (const e of ["team-status", "team-note", "team-invite", "team-created"]) assert.ok(events.includes(e), e);
-  assert.equal((await plog.platformLog().query({ event: "team-status" }, 50)).length, 2); // the refused ones wrote nothing
+  assert.equal((await plog.platformLog().query({ event: "team-status" }, 50)).length, 4); // the refused ones wrote nothing
   clear();
 });
 
@@ -322,16 +344,16 @@ test("operator: lock (no sign-in, sessions ended), unlock, log out everywhere; n
   clear();
 });
 
-test("the first team gets free access without an end, once; a status set later is kept", async () => {
+test("the first team gets Fri premium without an end, once; a status set later is kept", async () => {
   const F = "first";
-  assert.deepEqual(await access.teamPlan(F), { status: "free", ends: null });
-  assert.equal((await access.teamAccess(F)).write, true);
+  assert.deepEqual(await access.teamPlan(F), { status: "gift", ends: null });
+  assert.equal(await access.hasPremium(F), true);
   const firsts = async () => (await plansLib.plans().history(F)).filter(h => h.reason === "first-team").length;
   assert.equal(await firsts(), 1);
   await plansLib.planStore().get(F); // a second instance runs its init again
   assert.equal(await firsts(), 1);
-  await plansLib.plans().set(F, { status: "paid", ends: "2030-01-01" }, "olof", "paid");
+  await plansLib.plans().set(F, { status: "trial", ends: "2030-01-01" }, "olof", "trial");
   await plansLib.planStore().all();
-  assert.deepEqual(await access.teamPlan(F), { status: "paid", ends: "2030-01-01" });
-  await plansLib.plans().set(F, { status: "free", ends: null }, "olof", "free");
+  assert.deepEqual(await access.teamPlan(F), { status: "trial", ends: "2030-01-01" });
+  await plansLib.plans().set(F, { status: "gift", ends: null }, "olof", "gift");
 });

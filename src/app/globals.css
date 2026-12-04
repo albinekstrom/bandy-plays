@@ -794,6 +794,12 @@ details.adv[open] summary{margin-bottom:6px}
 .vm-item:hover{background:var(--frost)}
 .vm-item:focus-visible{outline:2px solid var(--rosa);outline-offset:-2px}
 .view-menu .an-opt.locked{border:0;padding:10px 18px;background:transparent}
+/* a Premium analysis tool without Premium: the checkbox row, with a lock where the box is */
+.vm-check.locked{color:var(--skiffer);text-decoration:none}
+.vm-check.locked .lock-box{display:grid;place-items:center;width:22px;height:22px;flex:none;border:2px dashed var(--borta)}
+.vm-check.locked small{color:var(--morkrosa);font-weight:600}
+.vm-check.locked:hover{color:var(--natt)}
+.vm-check.locked:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
 .view-menu .tg,.view-menu > .btn{align-self:flex-start}
 .view-menu > .btn{min-height:var(--h-sm);padding:0 14px;font-size:var(--fs-label)}
 @media (prefers-reduced-motion:reduce){.view-menu{animation:none}}
@@ -1037,6 +1043,7 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .plog a{color:var(--morkrosa);font-weight:600}
 .plog form{margin:0}
 .pf-off{color:var(--rod);font-weight:600}
+.pf-on{font-weight:600}
 .pf-name{font:700 var(--fs-label) var(--head);letter-spacing:.04em}
 .pf-filter{display:flex;flex-wrap:wrap;align-items:flex-end;gap:10px 12px}
 .pf-filter label{display:flex;flex-direction:column;gap:4px;font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
@@ -1061,6 +1068,8 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .tip-n{flex:none;display:inline-flex;align-items:center;justify-content:center;width:36px;height:36px;background:var(--natt);color:#fff;font:800 var(--fs-lg)/1 var(--head)}
 .demo-banner{display:flex;flex-wrap:wrap;align-items:center;gap:6px 16px;padding:6px 6px 6px 12px;background:var(--natt);color:#fff;font-size:var(--fs-sm);line-height:1.35}
 .demo-badge{font:800 var(--fs-sm) var(--head);letter-spacing:.14em;text-transform:uppercase;color:var(--gul)}
+.demo-days{font-size:var(--fs-xs);color:rgba(255,255,255,.7)}
+.demo-left{margin:0;font-size:var(--fs-sm);color:var(--skiffer)}
 .demo-steps{list-style:none;margin:0;padding:0;flex:1 1 auto;display:flex;flex-wrap:wrap;align-items:center;gap:6px 18px}
 .demo-steps li{display:flex;align-items:center;gap:8px;font-weight:600}
 .demo-steps .tip-n{width:24px;height:24px;background:transparent;border:2px solid rgba(255,255,255,.5);font-size:var(--fs-sm)}
@@ -1271,3 +1280,19 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 @media (max-width:420px){
   .l-nav .lang{display:none}
 }
+
+/* ---------- /premium: free beside premium, the team's plan under them ---------- */
+.prem-top{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.prem-lead{margin:0;max-width:60ch;font-size:var(--fs-lg);line-height:1.45}
+.prem{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:32px 48px}
+.prem-col{display:flex;flex-direction:column;gap:12px;border-top:4px solid var(--natt);padding-top:18px}
+.prem-col.on{border-top-color:var(--rod)}
+.prem-h{margin:0;font:800 var(--fs-xl) var(--head);text-transform:uppercase;letter-spacing:.04em}
+.prem-tag{margin:0;font:800 clamp(34px, 5vw, 48px)/1 var(--head);text-transform:uppercase;letter-spacing:.01em}
+.prem-list{font-size:var(--fs-md);gap:10px}
+.prem-also{font-weight:600;color:var(--natt)}
+.prem-mine{display:flex;flex-direction:column;align-items:flex-start;gap:10px;padding-top:20px;border-top:2px solid var(--isgra)}
+.prem-mine p{margin:0}
+.prem-state{font-weight:600;font-size:var(--fs-lg)}
+.prem-act{display:flex;flex-direction:column;align-items:flex-start;gap:6px;margin-top:auto;padding-top:6px}
+.prem-yours{margin:auto 0 0;padding-top:6px;font:800 var(--fs-label) var(--head);text-transform:uppercase;letter-spacing:.06em;color:var(--rod)}

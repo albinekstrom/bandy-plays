@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { currentOperator } from "@/lib/platform";
 import { platformLog, LOG_EVENTS, type LogEntry } from "@/lib/platformlog";
+import { normalStatus } from "@/lib/access";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
 import type { Dict } from "@/lib/i18n/sv";
@@ -27,7 +28,8 @@ function detailText(t: Dict, e: LogEntry) {
   if (typeof d.account === "string") parts.push(d.account.toUpperCase());
   if (typeof d.name === "string") parts.push(d.name);
   if (typeof d.team === "string" && typeof d.name !== "string") parts.push(d.team.slice(0, 8));
-  if (typeof d.status === "string") parts.push(t.platform.statuses[d.status] ?? d.status);
+  if (typeof d.type === "string") parts.push(t.platform.whats[d.type] ?? d.type); // a Stripe event
+  if (typeof d.status === "string") parts.push(t.platform.statuses[normalStatus(d.status)]);
   if (typeof d.ends === "string") parts.push(d.ends);
   if (typeof d.id === "string") parts.push(d.id.slice(0, 8));
   return parts.join(" · ");

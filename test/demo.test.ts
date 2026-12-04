@@ -45,3 +45,37 @@ test("stored demo plays: invalid ones are dropped, at most the limit, no storage
   assert.equal(a.length, 1);
   assert.equal(a[0].id, b[0].id);
 });
+
+/* ---------- premium in the demo: 30 days from the first visit ---------- */
+
+test("demo premium: 30 days from the first visit in this browser, then none", async () => {
+  const { demoDaysLeft, demoStart, DEMO_START_KEY, DEMO_PREMIUM_DAYS } = await import("../src/lib/demo");
+  const DAY = 86_400_000;
+  const t0 = Date.parse("2026-12-04T10:00:00Z");
+  assert.equal(DEMO_PREMIUM_DAYS, 30);
+  assert.equal(demoDaysLeft(t0, t0), 30);
+  assert.equal(demoDaysLeft(t0, t0 + DAY - 1), 30); // the first 24 hours
+  assert.equal(demoDaysLeft(t0, t0 + DAY), 29);
+  assert.equal(demoDaysLeft(t0, t0 + 29 * DAY), 1); // the 30th day
+  assert.equal(demoDaysLeft(t0, t0 + 30 * DAY), 0);
+  assert.equal(demoDaysLeft(t0, t0 + 400 * DAY), 0);
+  assert.equal(demoDaysLeft(t0, t0 - 5 * DAY), 30); // a clock set back: never more than 30
+  // the first visit is stored once; a damaged or future value starts the count again
+  const store = new Map<string, string>();
+  const g = globalThis as unknown as { localStorage?: unknown };
+  const had = g.localStorage;
+  g.localStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) };
+  try {
+    assert.equal(demoStart(t0), t0);
+    assert.equal(store.get(DEMO_START_KEY), "2026-12-04T10:00:00.000Z");
+    assert.equal(demoStart(t0 + 10 * DAY), t0); // a later visit: the first one counts
+    assert.equal(demoDaysLeft(demoStart(t0 + 10 * DAY), t0 + 10 * DAY), 20);
+    store.set(DEMO_START_KEY, "rubbish");
+    assert.equal(demoStart(t0 + DAY), t0 + DAY);
+    store.set(DEMO_START_KEY, new Date(t0 + 100 * DAY).toISOString());
+    assert.equal(demoStart(t0), t0);
+    // storage blocked: every visit is the first
+    g.localStorage = { getItem: () => { throw new Error("blocked"); }, setItem: () => { throw new Error("blocked"); } };
+    assert.equal(demoStart(t0 + 5 * DAY), t0 + 5 * DAY);
+  } finally { g.localStorage = had; }
+});

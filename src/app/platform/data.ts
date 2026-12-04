@@ -1,17 +1,17 @@
 import "server-only";
 import { teamList, type TeamInfo } from "@/lib/platformdata";
-import { plans } from "@/lib/plans";
-import { accessOf, defaultPlan, todayIn, type Access } from "@/lib/access";
+import { plans, type Billing } from "@/lib/plans";
+import { premiumOf, todayIn, DEFAULT_PLAN, type Premium } from "@/lib/access";
 
-export type TeamView = TeamInfo & { access: Access; stored: boolean };
+export type TeamView = TeamInfo & { access: Premium; stripe: Billing | null };
 
-/** Every team with its access today (a team without a stored status: its default trial). */
+/** Every team with its plan today (a team without a stored status: Gratis). */
 export async function teamsWithAccess(now = new Date()): Promise<TeamView[]> {
   const [teams, stored] = await Promise.all([teamList(), plans().all()]);
   const today = todayIn(now);
   return teams.map(t => {
     const p = stored.get(t.id);
-    return { ...t, stored: !!p, access: accessOf(p ? { status: p.status, ends: p.ends } : defaultPlan(t.createdAt), today) };
+    return { ...t, stripe: p?.stripe ?? null, access: premiumOf(p ?? DEFAULT_PLAN, today) };
   });
 }
 

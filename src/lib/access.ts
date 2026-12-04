@@ -1,47 +1,70 @@
-/* A team's access: its status ("plan", plans.ts) decides whether its trainers may change
-   anything. Set by hand on /platform until Stripe (#15) writes the same row.
+/* A team's plan: Gratis for every team, for good, or Lovtac Premium (59 kr/month per team).
+   Nothing is ever read-only for lack of payment: the free tier is the whole 2D board (steps,
+   playback, variants, quiz, team link, comments, lineup, share links, editing). Premium adds,
+   for all of the team's coaches and for whoever watches its plays (team link, /dela links):
+   the 3D view, video export, presentation mode with the phone remote, and the analysis
+   tools (passing lanes, space map, space ahead, pass suggestions). hasPremium() decides,
+   everywhere; the editor gets the answer as a prop, the remote's API asks it itself.
 
-   Statuses, each with an optional last day (`ends`, a date in Europe/Stockholm, inclusive):
-   - trial      Provperiod: full access through `ends` (a new team: TRIAL_DAYS from its creation).
-   - paid       Betalande: through `ends`; no date = until changed.
-   - due        Behöver betala: full access through `ends`, the grace period (marking a team
-                due sets it to GRACE_DAYS ahead); then read-only. No date = read-only at once.
-   - cancelled  Uppsagd: full access through `ends`, then read-only.
-   - ended      Avslutad: read-only.
-   - free       Fri tillgång: through `ends`; no date = for good.
-   A trial or cancellation without a date is read-only (never full access by mistake).
-
-   Read-only ("no valid access"): the team opens and plays back its plays, comments, and its
-   people look after their own accounts (password, two-factor, e-mail, sign-out, removing
-   their own account); an invite already sent can still be accepted. Taking access away also
-   stays allowed: removing a play's share link, a new team link or closing the team login,
-   withdrawing an invite. Nothing of the team changes otherwise: no new, changed or removed
-   plays, new share links, tags, lineup, new invites, opening the team login, sharing plays
-   with it, the team's name or removing another trainer. Nothing is ever deleted. Every such
-   route and server action asks readOnlyTeam() (a route answers READ_ONLY_STATUS; the editor
-   then turns read-only in place, and what it hadn't saved is given up). */
+   Statuses (stored in team_status, plans.ts), each with an optional last day (`ends`, a date
+   in Europe/Stockholm, inclusive):
+   - basic      Gratis: the default (a team without a row). No premium.
+   - premium    Premium, paid through Stripe. Premium until Stripe says otherwise (`ends` unused).
+   - cancelled  Premium – uppsagd: cancelled in Stripe, premium through the paid period (`ends`).
+   - past_due   Förfallen betalning: a renewal failed; premium through `ends` = GRACE_DAYS from
+                the day it failed, then Gratis (unless Stripe gets paid meanwhile).
+   - gift       Fri premium: given by the operator, no payment; no date = for good.
+   - trial      Provperiod premium: set by the operator, through `ends`; without a date: none.
+   Two paid tiers (`tier`, stored with the status; both all of Premium, they differ only in the
+   AI coach): premium (59 kr/month, AI_QUOTA_INCLUDED proposals a month, extra ones billed
+   through a Stripe meter: billing.ts) and premium_unlimited (no charge per proposal). The
+   operator's gift counts as unlimited, a trial as premium (no Stripe customer: never billed).
+   Older rows (the first version of this table) are read as: free → gift, paid → gift (both
+   through their date, or for good), due → past_due, ended → basic. They are never rewritten
+   until someone changes the team's status. */
 import "server-only";
-import { NextResponse } from "next/server";
 import { plans } from "./plans";
-import { usersReady } from "./users";
 
-export const STATUSES = ["trial", "paid", "due", "cancelled", "ended", "free"] as const;
+export const STATUSES = ["basic", "premium", "cancelled", "past_due", "gift", "trial"] as const;
 export type Status = (typeof STATUSES)[number];
 export const isStatus = (v: unknown): v is Status => typeof v === "string" && (STATUSES as readonly string[]).includes(v);
 
-/** A team's status and its last day of full access (YYYY-MM-DD, inclusive), or null. */
+/** What a stored status means now (older ids included); anything unknown is Gratis. */
+export function normalStatus(v: string): Status {
+  if (isStatus(v)) return v;
+  switch (v) {
+    case "free": case "paid": return "gift";
+    case "due": return "past_due";
+    default: return "basic"; // "ended", or anything unknown: never premium by mistake
+  }
+}
+
+/** A team's status and its last day (YYYY-MM-DD, inclusive), or null. */
 export type Plan = { status: Status; ends: string | null };
 
-export const TRIAL_DAYS = 30;
-/** Full access after a team is marked "due" (Behöver betala), counted from that day. */
-export const GRACE_DAYS = 14;
-/** The trial's last days, in which its trainers see how many are left. */
+export const TIERS = ["premium", "premium_unlimited"] as const;
+export type Tier = (typeof TIERS)[number];
+export const isTier = (v: unknown): v is Tier => typeof v === "string" && (TIERS as readonly string[]).includes(v);
+
+export const PRICE_SEK = 59;
+/** Premium Obegränsad's monthly price as shown (the price itself is Stripe's): env PRICE_UNLIMITED_SEK. */
+export const unlimitedPrice = (env: Record<string, string | undefined> = process.env) => {
+  const n = Number(env.PRICE_UNLIMITED_SEK);
+  return Number.isInteger(n) && n > 0 ? n : 149;
+};
+/** AI proposals a month in Premium before each one is billed: env AI_QUOTA_INCLUDED. */
+export const aiQuota = (env: Record<string, string | undefined> = process.env) => {
+  const n = Number(env.AI_QUOTA_INCLUDED);
+  return env.AI_QUOTA_INCLUDED?.trim() && Number.isInteger(n) && n >= 0 ? n : 30;
+};
+/** Premium kept after a failed renewal (Stripe past_due), from the day it failed. */
+export const GRACE_DAYS = 7;
+/** The last days of a trial (or a dated gift) in which its coaches are told. */
 export const WARN_DAYS = 7;
-/** Where a team without access is sent. */
-export const CONTACT = "info@lovtac.se";
-/** The answer to a write from a read-only team (Payment Required): distinct from 401/403 (who
-    you are) and 409 (a newer save), so the editor can say what happened. */
-export const READ_ONLY_STATUS = 402;
+/** Days the operator can add to a dated status. */
+export const EXTEND_DAYS = [7, 14, 30] as const;
+/** Statuses Stripe sets (the others are the operator's). */
+export const STRIPE_STATUSES: readonly Status[] = ["premium", "cancelled", "past_due"];
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 /** A real calendar date "YYYY-MM-DD". */
@@ -63,75 +86,76 @@ export function addDays(date: string, n: number) {
 /** Whole days from `a` to `b` (both dates). */
 export const daysBetween = (a: string, b: string) => Math.round((Date.parse(b + "T00:00:00Z") - Date.parse(a + "T00:00:00Z")) / 86400_000);
 
-/** The plan of a team that has none stored: a trial of TRIAL_DAYS from the day it was made. */
-export const defaultPlan = (createdAt: string): Plan => ({ status: "trial", ends: addDays(todayIn(new Date(createdAt)), TRIAL_DAYS) });
+/** The plan of a team without a stored status. */
+export const DEFAULT_PLAN: Plan = { status: "basic", ends: null };
 
-/** What coaches are shown: the trial's last days, payment due (still within the grace), or read-only. */
-export type Banner = "trial" | "due" | "readOnly" | null;
-export type Access = Plan & {
-  /** May the team's trainers change anything? */
-  write: boolean;
+/** What coaches are told on the play list: a failed payment (within the grace) or the last days of a trial. */
+export type Notice = "pastDue" | "trial" | null;
+export type Premium = Plan & {
+  premium: boolean;
+  /** Which premium, or null without it. */
+  tier: Tier | null;
   /** Days from today to `ends` (0 = the last day; negative = past), or null without a date. */
   daysLeft: number | null;
-  banner: Banner;
+  notice: Notice;
 };
 
-/** The access a plan gives on `today` (todayIn()). */
-export function accessOf(plan: Plan, today: string): Access {
+/** Premium on `today` (todayIn()) for a stored status (older ids included) and tier. */
+export function premiumOf(plan: { status: string; ends: string | null; tier?: string | null }, today: string): Premium {
+  const status = normalStatus(plan.status);
   const ends = plan.ends && isDate(plan.ends) ? plan.ends : null;
   const daysLeft = ends ? daysBetween(today, ends) : null;
   const within = daysLeft !== null && daysLeft >= 0;
-  let write: boolean;
-  switch (plan.status) {
-    case "paid": case "free": write = ends === null || within; break;
-    case "trial": case "due": case "cancelled": write = within; break;
-    default: write = false; // ended, or anything unknown
+  let premium: boolean;
+  switch (status) {
+    case "premium": premium = true; break;
+    case "gift": premium = ends === null || within; break;
+    case "cancelled": case "past_due": case "trial": premium = within; break;
+    default: premium = false;
   }
-  const banner: Banner = !write ? "readOnly"
-    : plan.status === "due" ? "due"
-    : plan.status === "trial" && daysLeft !== null && daysLeft < WARN_DAYS ? "trial"
+  const notice: Notice = !premium ? null
+    : status === "past_due" ? "pastDue"
+    : status === "trial" && daysLeft !== null && daysLeft < WARN_DAYS ? "trial"
     : null;
-  return { status: plan.status, ends, write, daysLeft, banner };
+  const tier: Tier | null = !premium ? null
+    : status === "gift" ? "premium_unlimited"
+    : status === "trial" ? "premium"
+    : plan.tier === "premium_unlimited" ? "premium_unlimited" : "premium";
+  return { status, ends, premium, tier, daysLeft, notice };
 }
 
 /** What the operator can do on a team's page (/platform/lag/[id]). */
-export const STATUS_ACTIONS = ["extend", "trial-date", "paid", "due", "cancel", "end", "free"] as const;
+export const STATUS_ACTIONS = ["extend", "trial", "gift", "basic"] as const;
 export type StatusAction = (typeof STATUS_ACTIONS)[number];
-export const EXTEND_DAYS = [7, 14, 30] as const;
 
-/** Why a status action was refused: input that doesn't fit, an end date before today, "extend"
-    on a status without an end date, or "due" on a team that is already due. */
-export type StatusProblem = "invalid" | "past" | "noEnd" | "alreadyDue";
+/** Why a status action was refused: input that doesn't fit, an end date before today, or
+    "extend" on a status without an end date. */
+export type StatusProblem = "invalid" | "past" | "noEnd";
 export type NextPlan = { ok: true; plan: Plan } | { ok: false; problem: StatusProblem };
 
-/** The plan after `action` on `current` (today: todayIn()).
-    extend: `days` more of the current status, from its last day if that is still ahead, else
-    from today; a trial or an ended team gets (more) trial, any other status keeps its status
-    and needs an end date (paid/free without one is already open-ended). due: GRACE_DAYS of
-    full access from today, once (again on a due team would restart the grace). An end date
-    set by hand is today or later. free: no date = for good. */
+/** The plan after the operator's `action` on `current` (today: todayIn()).
+    extend: `days` more from the current last day if that is still ahead, else from today; Gratis
+    (or a premium that has run out) becomes a trial; a status without an end date has nothing to
+    extend. trial: a trial through a date. gift: premium without payment, through a date or (no
+    date) for good. basic: back to Gratis (a Stripe subscription is not touched: that is done in
+    Stripe). A date set by hand is today or later. */
 export function nextPlan(action: string, current: Plan, input: { days?: number; date?: string | null }, today: string): NextPlan {
   const ok = (plan: Plan): NextPlan => ({ ok: true, plan });
   const no = (problem: StatusProblem): NextPlan => ({ ok: false, problem });
   const date = input.date || null;
-  // a date the operator typed: a real one, not before today
   const dated = (status: Status): NextPlan => !isDate(date) ? no("invalid") : date < today ? no("past") : ok({ status, ends: date });
   switch (action) {
     case "extend": {
       const days = input.days ?? 0;
       if (!(EXTEND_DAYS as readonly number[]).includes(days)) return no("invalid");
-      const ends = current.ends && isDate(current.ends) ? current.ends : null;
-      const base = ends && ends >= today ? ends : today;
-      if (current.status === "trial" || current.status === "ended") return ok({ status: "trial", ends: addDays(base, days) });
-      if (!ends) return no("noEnd");
-      return ok({ status: current.status, ends: addDays(base, days) });
+      const now = premiumOf(current, today);
+      if (!now.premium) return ok({ status: "trial", ends: addDays(today, days) });
+      if (!now.ends) return no("noEnd");
+      return ok({ status: now.status, ends: addDays(now.ends, days) });
     }
-    case "trial-date": return dated("trial");
-    case "paid": return dated("paid");
-    case "due": return current.status === "due" ? no("alreadyDue") : ok({ status: "due", ends: addDays(today, GRACE_DAYS) });
-    case "cancel": return dated("cancelled");
-    case "end": return ok({ status: "ended", ends: null });
-    case "free": return date === null ? ok({ status: "free", ends: null }) : dated("free");
+    case "trial": return dated("trial");
+    case "gift": return date === null ? ok({ status: "gift", ends: null }) : dated("gift");
+    case "basic": return ok(DEFAULT_PLAN);
     default: return no("invalid");
   }
 }
@@ -146,23 +170,23 @@ export function stockholmStart(date: string) {
   return new Date(guess - offset).toISOString();
 }
 
-/** The team's plan: the stored one, else its default trial. A team that doesn't exist has no
-    access (an ended plan). */
+/** The team's plan: the stored one (older ids read as today's), else Gratis. */
 export async function teamPlan(team: string): Promise<Plan> {
-  const [stored, t] = await Promise.all([plans().get(team), (await usersReady()).team(team)]);
-  if (stored) return { status: stored.status, ends: stored.ends };
-  return t ? defaultPlan(t.createdAt) : { status: "ended", ends: null };
+  const stored = await plans().get(team);
+  return stored ? { status: normalStatus(stored.status), ends: stored.ends } : DEFAULT_PLAN;
 }
 
-export async function teamAccess(team: string, now: Date = new Date()): Promise<Access> {
-  return accessOf(await teamPlan(team), todayIn(now));
+export async function teamPremium(team: string, now: Date = new Date()): Promise<Premium> {
+  return premiumOf((await plans().get(team)) ?? DEFAULT_PLAN, todayIn(now));
 }
 
-/** Is the team read-only now? Every write of a team's data (plays, share links, tags, lineup,
-    invites, team link) asks this, in the route or server action itself. */
-export async function readOnlyTeam(team: string) {
-  return !(await teamAccess(team)).write;
+/** The team's tier now, or null without Premium (the AI coach's quota). */
+export async function premiumTier(team: string, now: Date = new Date()): Promise<Tier | null> {
+  return (await teamPremium(team, now)).tier;
 }
 
-/** The answer to a write from a read-only team. */
-export const readOnlyResponse = () => NextResponse.json({ error: "read-only" }, { status: READ_ONLY_STATUS });
+/** Does the team have Premium now? The one answer for every page and route that gates a
+    premium feature (the editor's tools, /presentera, the phone remote's API). */
+export async function hasPremium(team: string, now: Date = new Date()): Promise<boolean> {
+  return (await teamPremium(team, now)).premium;
+}
