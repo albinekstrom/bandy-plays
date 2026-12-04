@@ -144,6 +144,8 @@ export const sv = {
     name: "Namn",
     club: "Klubb",
     clubSearch: "Sök klubb",
+    clubShowAll: "Visa alla klubbar",
+    clubNone: "Ingen klubb hittades",
     email: "E-post",
     withEmail: "Logga in med e-post",
     withClub: "Logga in med klubb och namn",

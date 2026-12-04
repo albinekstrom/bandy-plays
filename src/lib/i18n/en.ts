@@ -142,6 +142,8 @@ export const en: Dict = {
     name: "Name",
     club: "Club",
     clubSearch: "Search club",
+    clubShowAll: "Show all clubs",
+    clubNone: "No club found",
     email: "Email",
     withEmail: "Sign in with email",
     withClub: "Sign in with club and name",
