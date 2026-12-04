@@ -2,11 +2,14 @@ import Link from "next/link";
 import type { Dict } from "@/lib/i18n/sv";
 import { platformSignOut } from "./actions";
 
-type Tab = "overview" | "accounts" | "log";
+type Tab = "overview" | "clubs" | "accounts" | "log";
 
 /* The head of every signed-in /platform page: title, who, sign-out, and the three pages. */
 export default function PlatformTop({ t, op, current, title }: { t: Dict; op: { name: string }; current: Tab | null; title?: string }) {
-  const tabs: [Tab, string, string][] = [["overview", "/platform", t.platform.overview], ["accounts", "/platform/konton", t.platform.accounts], ["log", "/platform/logg", t.platform.log]];
+  const tabs: [Tab, string, string][] = [
+    ["overview", "/platform", t.platform.overview], ["clubs", "/platform/klubbar", t.platform.clubs],
+    ["accounts", "/platform/konton", t.platform.accounts], ["log", "/platform/logg", t.platform.log],
+  ];
   return (
     <header className="app-head">
       <div className="platform-top">

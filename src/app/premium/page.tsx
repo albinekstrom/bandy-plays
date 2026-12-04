@@ -2,7 +2,9 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { currentUser } from "@/lib/auth";
 import { plans } from "@/lib/plans";
-import { aiOveragePrice, aiQuota, normalStatus, premiumOf, todayIn, unlimitedPrice, DEFAULT_PLAN, STRIPE_STATUSES, type Tier } from "@/lib/access";
+import { aiOveragePrice, aiQuota, normalStatus, premiumOf, todayIn, unlimitedPrice, withClub, DEFAULT_PLAN, STRIPE_STATUSES, type Tier } from "@/lib/access";
+import { clubs } from "@/lib/clubs";
+import { clubList } from "@/lib/platformdata";
 import { stripeConfig } from "@/lib/stripe";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -26,7 +28,11 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
   const me = await currentUser();
   const admin = me?.role === "admin";
   const row = me ? await plans().get(me.team) : null;
-  const now = premiumOf(row ?? DEFAULT_PLAN, todayIn());
+  const lic = me ? await clubs().licenceOf(me.team) : null;
+  const today = todayIn();
+  // a club's licence (#60) comes before the team's own plan, unless the operator's gift or trial runs
+  const now = withClub(premiumOf(row ?? DEFAULT_PLAN, today), lic, today);
+  const club = now.source === "club" ? (await clubList()).find(c => c.id === now.club)?.name ?? "" : null;
   const fmt = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const date = (d: string) => fmt.format(new Date(d + "T00:00:00Z"));
   const cfg = stripeConfig();
@@ -39,7 +45,7 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
 
   /** A paid tier's button for this coach: choose it, switch to it, or nothing (his tier). */
   const button = (tier: Tier) => {
-    if (!admin || forGood) return null;
+    if (!admin || forGood || club !== null) return null;
     if (paying && now.premium && now.tier === tier) return <p className="prem-yours">{P.yours}</p>;
     const off = !cfg || (tier === "premium_unlimited" && !cfg.priceUnlimited);
     const label = paying ? P.switchTo(names[tier]) : tier === "premium" ? P.choosePremium : P.chooseUnlimited;
@@ -89,8 +95,10 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
 
       <section className="prem-mine" aria-live="polite">
         {!me ? <p><Rich text={P.visitor} /></p> : <>
-          <p className="prem-state">{premiumState(t, now, date)}</p>
-          {!admin ? <p className="acc-note">{P.onlyCoach}</p>
+          <p className="prem-state">{club !== null ? P.clubLicence(now.tier === "premium_unlimited" ? P.unlimitedName : P.name, club) : premiumState(t, now, date)}</p>
+          {lic?.replaced && <p className="acc-note">{P.clubReplaced}</p>}
+          {club !== null ? <p className="acc-note">{P.clubPays}</p>
+            : !admin ? <p className="acc-note">{P.onlyCoach}</p>
             : paying ? <>
               <PremiumButton tier={null} label={P.manage} off={!cfg} />
               <p className="acc-note">{P.manageNote}</p>

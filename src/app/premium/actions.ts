@@ -13,7 +13,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentAdmin } from "@/lib/auth";
 import { plans } from "@/lib/plans";
-import { isTier, normalStatus, premiumOf, todayIn, DEFAULT_PLAN, STRIPE_STATUSES } from "@/lib/access";
+import { isTier, normalStatus, premiumOf, todayIn, withClub, DEFAULT_PLAN, STRIPE_STATUSES } from "@/lib/access";
+import { clubs } from "@/lib/clubs";
 import { checkoutUrl, expireOpenSessions, liveSubscriptions, makeCustomer, portalUrl, stripeConfig, switchTier } from "@/lib/stripe";
 import { mailUrl } from "@/lib/siteUrl";
 import { getT, locale } from "@/lib/i18n/server";
@@ -32,8 +33,10 @@ export async function choose(tier: string): Promise<string | null> {
   const cfg = stripeConfig();
   if (!cfg || !isTier(tier) || (tier === "premium_unlimited" && !cfg.priceUnlimited)) return t.premium.notSetUp;
   const row = await plans().get(me.team);
-  const now = premiumOf(row ?? DEFAULT_PLAN, todayIn());
+  const today = todayIn();
+  const now = withClub(premiumOf(row ?? DEFAULT_PLAN, today), await clubs().licenceOf(me.team), today);
   if (now.premium && now.status === "gift" && !now.ends) return null; // premium for good: nothing to buy
+  if (now.source === "club") return t.premium.clubPays; // the club pays (#60): never a second payment
   const base = await origin();
   if (!base) return t.premium.failed;
   const loc = await locale();

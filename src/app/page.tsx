@@ -21,6 +21,7 @@ import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
 import PremiumNotice from "@/components/PremiumNotice";
 import { teamPremium } from "@/lib/access";
+import { clubAdminOf } from "@/lib/clubadmin";
 
 /* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
    the team's playbook. Only the visitor's page is indexed. */
@@ -64,10 +65,11 @@ export default async function Home() {
   const shared = admin ? await u.teamPlays(me.team) : [];
   const counts = await comments().counts(plays.map(p => p.id));
   const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
+  const clubAdmin = admin && !!(await clubAdminOf(me)); // the club page is a tab for him
   const now = new Date();
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" actions={admin && <>
+      <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" club={clubAdmin} actions={admin && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
         <NewPlayButton />
       </>} />
