@@ -5,6 +5,8 @@ import Editor from "@/components/Editor";
 import { usersReady } from "@/lib/users";
 import { ClubProvider } from "@/lib/club";
 import { hasPremium } from "@/lib/access";
+import { KeepPlay } from "@/components/OfflineKeep";
+import { accountOf } from "@/lib/offline/copies";
 
 export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   const me = await currentUser();
@@ -15,5 +17,12 @@ export default async function PlayPage({ params }: PageProps<"/spel/[id]">) {
   if (!play) notFound();
   // the team's name for the 3D view's boards and scoreboard
   const [club, premium] = await Promise.all([(await usersReady()).teamName(me.team), hasPremium(me.team)]);
-  return <ClubProvider name={club}><Editor initial={forViewer(play, me)} readOnly={!admin} me={me} premium={premium} /></ClubProvider>;
+  const shown = forViewer(play, me);
+  // the play is also kept on the device, for watching it without network (lib/offline)
+  return (
+    <ClubProvider name={club}>
+      <Editor initial={shown} readOnly={!admin} me={me} premium={premium} />
+      <KeepPlay who={{ account: accountOf(me), name: me.name, role: me.role, club }} play={shown} premium={premium} />
+    </ClubProvider>
+  );
 }

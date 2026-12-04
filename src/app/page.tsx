@@ -20,9 +20,11 @@ import FormationRink from "@/components/FormationRink";
 import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
 import PremiumNotice from "@/components/PremiumNotice";
-import { teamPremium } from "@/lib/access";
 import { needsEmail } from "@/lib/emails";
 import EmailPrompt from "@/components/EmailPrompt";
+import { hasPremium, teamPremium } from "@/lib/access";
+import { ForgetOffline, OfflineBar } from "@/components/OfflineKeep";
+import { accountOf } from "@/lib/offline/copies";
 
 /* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
    the team's playbook. Only the visitor's page is indexed. */
@@ -54,7 +56,8 @@ export default async function Home() {
   await connection(); // always read fresh from the store
   const t = await getT();
   const me = await currentUser();
-  if (!me) return <Landing />; // a visitor, or a session that ended on another device
+  // a visitor, or a session that ended on another device: no plays stay kept on this device
+  if (!me) return <><Landing /><ForgetOffline /></>;
   const tag = intlTag(await locale());
   const plays = await visible(me, await store(me.team).list()); // his team's; the team login: only what is shared
   const admin = me.role === "admin";
@@ -69,6 +72,7 @@ export default async function Home() {
   // a trainer without an address must give one (EmailPrompt); an old unconfirmed one is offered
   const askEmail = admin && (await needsEmail(me));
   const oldEmail = askEmail ? (await u.email(me.name))?.email ?? null : null;
+  const plan = premium ? premium.premium : await hasPremium(me.team); // kept with the offline copies
   const now = new Date();
   return (
     <main className="page">
@@ -79,6 +83,8 @@ export default async function Home() {
       <PremiumNotice t={t} premium={premium} tag={tag} />
       {/* always there for a trainer: after saving it stays mounted to show the notice */}
       {admin && <EmailPrompt open={askEmail} email={oldEmail} />}
+      <OfflineBar who={{ account: accountOf(me), name: me.name, role: me.role, club: teamName }} premium={plan}
+        list={plays.map(p => ({ id: p.id, updatedAt: p.updatedAt }))} canSaveAll={admin && plays.length > 0} />
       {plays.length === 0 ? (
         admin ? (
           <section className="first-play" aria-labelledby="first-play">
