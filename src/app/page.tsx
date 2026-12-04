@@ -20,6 +20,8 @@ import FormationRink from "@/components/FormationRink";
 import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
 import PremiumNotice from "@/components/PremiumNotice";
+import { needsEmail } from "@/lib/emails";
+import EmailPrompt from "@/components/EmailPrompt";
 import { hasPremium, teamPremium } from "@/lib/access";
 import { clubAdminOf } from "@/lib/clubadmin";
 import { ForgetOffline, OfflineBar } from "@/components/OfflineKeep";
@@ -69,6 +71,9 @@ export default async function Home() {
   const counts = await comments().counts(plays.map(p => p.id));
   const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
   const clubAdmin = admin && !!(await clubAdminOf(me)); // the club page is a tab for him
+  // a trainer without an address must give one (EmailPrompt); an old unconfirmed one is offered
+  const askEmail = admin && (await needsEmail(me));
+  const oldEmail = askEmail ? (await u.email(me.name))?.email ?? null : null;
   const plan = premium ? premium.premium : await hasPremium(me.team); // kept with the offline copies
   const now = new Date();
   return (
@@ -78,6 +83,8 @@ export default async function Home() {
         <NewPlayButton />
       </>} />
       <PremiumNotice t={t} premium={premium} tag={tag} />
+      {/* always there for a trainer: after saving it stays mounted to show the notice */}
+      {admin && <EmailPrompt open={askEmail} email={oldEmail} />}
       <OfflineBar who={{ account: accountOf(me), name: me.name, role: me.role, club: teamName }} premium={plan}
         list={plays.map(p => ({ id: p.id, updatedAt: p.updatedAt }))} canSaveAll={admin && plays.length > 0} />
       {plays.length === 0 ? (

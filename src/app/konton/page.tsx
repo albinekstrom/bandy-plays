@@ -14,7 +14,8 @@ import { premiumState } from "@/components/PremiumNotice";
 import { teamPremium } from "@/lib/access";
 import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
-import { ChangePasswordForm, DisplayNameForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
+import { marketing } from "@/lib/marketing";
+import { ChangePasswordForm, DisplayNameForm, EmailForm, InviteForm, MarketingForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
 import { shownNames } from "@/lib/clubLogin";
 import { clubs } from "@/lib/clubs";
 import { clubOfTeam } from "@/lib/clubadmin";
@@ -44,6 +45,7 @@ export default async function Settings() {
   const tf = team ? null : await u.twoFactor(me.name);
   const email = team ? null : await u.email(me.name);
   const waiting = team ? null : await confirmations().pending(me.name);
+  const consent = team ? null : await marketing().consent(me.name);
   // display names (coachNames.ts) of everyone shown here
   const shown = await shownNames(u, [me.name, ...all.map(x => x.name), ...pending.map(i => i.createdBy)]);
   const clubId = team ? null : (await u.team(me.team))?.clubId;
@@ -158,6 +160,12 @@ export default async function Settings() {
             <h3 className="acc-h3">{t.accounts.emailTitle}</h3>
             <p className="acc-note">{t.accounts.emailNote}</p>
             <EmailForm email={email?.email ?? null} confirmed={!!email?.confirmed} pending={waiting} />
+          </section>
+        )}
+        {!team && (
+          <section className="acc">
+            <h3 className="acc-h3">{t.marketing.title}</h3>
+            <MarketingForm on={!!consent} />
           </section>
         )}
         {/* trainers turn it on; an account that has it on (whatever its role now) can turn it off */}

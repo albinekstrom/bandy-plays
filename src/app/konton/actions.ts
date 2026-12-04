@@ -9,6 +9,7 @@ import { FIRST_TEAM, newTeamAccountName } from "@/lib/teams";
 import { resets } from "@/lib/resets";
 import { changeEmail, confirmations } from "@/lib/emails";
 import { emailMails } from "@/lib/mail";
+import { marketing } from "@/lib/marketing";
 import { store } from "@/lib/store";
 import { invites } from "@/lib/invites";
 import { siteUrl } from "@/lib/siteUrl";
@@ -70,29 +71,58 @@ export async function changePassword(_prev: Result, form: FormData): Promise<Res
   return { ok: true, msg: t.accounts.changed };
 }
 
-/* My e-mail address (optional, only for a password reset): set, change or (empty) remove,
-   with my current password. Never on the team account. Older reset links stop working. */
+/* My e-mail address (every trainer account has one: mail about the account, a password
+   reset): set or change, with my current password, so nobody at an open laptop can move the
+   account's reset links to an address of his own. It can't be removed here (removing the
+   account removes it). Never on the team account. Older reset links stop working. */
 export async function setEmail(_prev: Result, form: FormData): Promise<Result> {
   const t = await getT();
   const me = await currentUser();
   if (!me) return notLoggedIn(t);
   if (me.role === "team") return { ok: false, msg: t.errors.teamNoEmail };
   const raw = String(form.get("email") ?? "").trim();
-  const email = raw ? normalEmail(raw) : null;
-  if (raw && !email) return { ok: false, msg: t.errors.emailInvalid };
+  if (!raw) return { ok: false, msg: t.errors.emailRequired };
+  const email = normalEmail(raw);
+  if (!email) return { ok: false, msg: t.errors.emailInvalid };
   const cur = await currentPassword(me.name, String(form.get("pass") ?? ""), t);
   if ("msg" in cur) return { ok: false, msg: cur.msg };
   // a new address waits for its confirmation link; whether it is taken is never said
   const r = await changeEmail(me.name, raw, { version: cur.version, role: me.role }, emailMails(t));
   revalidatePath("/konton");
   switch (r) {
-    case "sent": return { ok: true, msg: t.accounts.emailSent(email!) };
+    case "sent": return { ok: true, msg: t.accounts.emailSent(email) };
     case "removed": return { ok: true, msg: t.accounts.emailRemoved };
     case "unchanged": return { ok: true, msg: t.accounts.emailUnchanged };
     case "invalid": return { ok: false, msg: t.errors.emailInvalid };
     case "changed": return { ok: false, msg: t.errors.accountChanged };
     default: return notLoggedIn(t);
   }
+}
+
+/* The home page's dialog for a trainer without an address (needsEmail): the same as
+   setEmail, and a ticked "news from Lovtac" box records his yes (an unticked one changes
+   nothing). Nothing is recorded when the address is refused. */
+export async function addEmail(prev: Result, form: FormData): Promise<Result> {
+  const r = await setEmail(prev, form);
+  if (r?.ok && form.get("marketing") === "on") {
+    const me = await currentUser();
+    // a lost yes only means no news mail; the address stays saved
+    if (me) await marketing().set(me.name, (await getT()).marketing.optIn).catch(e => console.error("[marketing] consent:", (e as Error).message));
+  }
+  revalidatePath("/");
+  return r;
+}
+
+/* News mail from Lovtac (Inställningar): ticked records his yes with the wording shown,
+   unticked withdraws it. No password: withdrawing must be as easy as giving. */
+export async function setMarketing(_prev: Result, form: FormData): Promise<Result> {
+  const t = await getT();
+  const me = await currentUser();
+  if (!me || me.role === "team") return notLoggedIn(t);
+  const yes = form.get("marketing") === "on";
+  if (!(await marketing().set(me.name, yes ? t.marketing.optIn : null))) return { ok: false, msg: t.errors.noSuchAccount };
+  revalidatePath("/konton");
+  return { ok: true, msg: yes ? t.marketing.on : t.marketing.off };
 }
 
 /* Remove an account: a trainer removes another trainer or an old player account of his own

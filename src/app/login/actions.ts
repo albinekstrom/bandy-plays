@@ -14,6 +14,7 @@ import { getT } from "@/lib/i18n/server";
 import { resetAllowed, sendReset, completeReset, signInAfterReset } from "@/lib/resets";
 import { changeEmail, confirmEmail } from "@/lib/emails";
 import { deliverReset, emailMails, later } from "@/lib/mail";
+import { marketing } from "@/lib/marketing";
 import { accountKeyGuards, loginInput, limitName, resolveCoach } from "@/lib/clubLogin";
 import { CLUB_COOKIE, MAX_DISPLAY, clubByLabel, clubChoices, displayKey, nameCandidates, normalDisplay } from "@/lib/coachNames";
 
@@ -118,9 +119,11 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   const bad = passwordProblem(pass, display, t);
   if (bad) return bad;
   if (pass !== pass2) return t.errors.passwordsDiffer;
+  // every trainer account has an address (pending until its link is used)
   const rawEmail = String(form.get("email") ?? "").trim();
-  const email = rawEmail ? normalEmail(rawEmail) : null;
-  if (rawEmail && !email) return t.errors.emailInvalid;
+  if (!rawEmail) return t.errors.emailRequired;
+  const email = normalEmail(rawEmail);
+  if (!email) return t.errors.emailInvalid;
   const g = await gate([{ key: "invite:ip:" + await clientKey(), limit: LIMITS.name * 2 }]);
   if (g.wait) { await slow(); return t.errors.tooMany; }
   // the token first: without a live invite nothing about accounts is looked up
@@ -156,7 +159,10 @@ export async function acceptInvite(_prev: string | null, form: FormData): Promis
   if (!made.ok) { await invites().release(taken.id); return made.why === "display" ? t.errors.displayTaken : t.errors.nameTaken; }
   const version = made.version;
   // the address only counts once confirmed: a link goes to it (never says if it's taken)
-  if (email) await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
+  // (if this fails, the home page asks for it: needsEmail)
+  await changeEmail(name, email, { version }, emailMails(t)).catch(e => console.error("[invite] address:", (e as Error).message));
+  // a ticked "news from Lovtac" box: his yes, with the wording he was shown
+  if (form.get("marketing") === "on") await marketing().set(name, t.marketing.optIn).catch(e => console.error("[invite] consent:", (e as Error).message));
   if (!(await startSession(name, version))) redirect("/login"); // locked meanwhile: the account is made, sign in as usual
   redirect("/");
 }

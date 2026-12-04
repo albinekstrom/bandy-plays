@@ -497,6 +497,22 @@ select.field{appearance:auto}
 .pop-yn{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:8px}
 .pop-yn .btn{min-height:var(--h-lg)}
 @media (prefers-reduced-motion:reduce){.pop-card{animation:none}}
+/* the address a trainer must give (components/EmailPrompt.tsx): no close, sign out at the foot */
+.email-card{max-height:calc(100dvh - 32px);overflow-y:auto;overscroll-behavior:contain}
+.email-lead{margin:0;line-height:1.45;text-wrap:pretty}
+.email-form{max-width:none;margin-top:4px}
+.acc-form.email-form .btn{align-self:stretch;min-height:var(--h-lg)}
+.email-hint{font-weight:400;line-height:1.4}
+.email-out{align-self:center}
+.text-btn{min-height:var(--h-md);padding:0 8px;border:0;background:none;color:var(--skiffer);font:600 var(--fs-sm) var(--body);
+  text-decoration:underline;text-underline-offset:3px;cursor:pointer}
+.text-btn:hover{color:var(--natt)}
+.text-btn:focus-visible{outline:2px solid var(--rosa);outline-offset:2px}
+/* "news from Lovtac" (components/OptIn.tsx): a quiet box under the fields, never ticked in advance */
+.optin,.acc-form label.optin,.gate-form label.optin{display:flex;flex-direction:row;align-items:flex-start;gap:10px;
+  font-weight:400;font-size:var(--fs-sm);line-height:1.4;color:var(--skiffer);cursor:pointer}
+.optin input{width:20px;height:20px;margin:0;flex:none;accent-color:var(--rosa);cursor:pointer}
+.gate-form label.optin{margin:2px 0 14px}
 
 /* ---------- AI-förslag (AiCoach.tsx): the description, then the proposal playing on a preview rink ---------- */
 .pop-card.ai-card{max-width:640px;max-height:calc(100dvh - 32px);overflow-y:auto}
