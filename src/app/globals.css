@@ -499,7 +499,6 @@ select.field{appearance:auto}
 .ai-preview{display:flex;flex-direction:column;gap:6px}
 .ai-privacy{font-size:var(--fs-xs);color:var(--skiffer)}
 .ai-privacy a{color:inherit}
-.steps-bar .ai-btn{white-space:nowrap}
 @media (max-width:480px){.ai-actions .btn{flex:1 1 100%}}
 
 /* ---------- quiz ---------- */

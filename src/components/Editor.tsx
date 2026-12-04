@@ -1461,7 +1461,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
           </> : <>
             {viewButton}
             {ai && !demo && (
-              <button className="btn light ai-btn" type="button" onClick={() => { stop(); setAiOpen(true); }} disabled={playing}>{t.ai.button}</button>
+              <button className="btn light" type="button" onClick={() => { stop(); setAiOpen(true); }} disabled={playing}>{t.ai.button}</button>
             )}
             <button className="btn light step-rm" type="button" onClick={() => setAskRemove(true)} disabled={playing || steps.length < 2 || kk !== steps.length - 1 || (line !== null && kk <= own)} aria-label={t.editor.removeLast} title={t.editor.removeLastTitle}>
               <Icon name="trash" /><span className="btn-text">{t.editor.removeLast}</span>
