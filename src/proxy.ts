@@ -41,7 +41,8 @@ async function gate(req: NextRequest) {
 
 /* Not run at all for: the login pages, the legal pages, token links, the version check,
    Stripe's webhook (signed, no session: app/api/stripe/webhook), Next's own files and the
-   public pictures under /media (the ice texture and the start page's screenshot). */
+   public files under /media (the ice texture, the start page's screenshot, the 3D view's
+   player model). */
 export const config = {
   matcher: ["/((?!login|integritet|villkor|dela/|lag/|inbjudan/|api/version|api/stripe/|media/|_next/|favicon.ico|icon|apple-icon|manifest).*)"],
 };
