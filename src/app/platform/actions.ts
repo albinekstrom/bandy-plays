@@ -20,6 +20,7 @@ import { siteUrl } from "@/lib/siteUrl";
 import { clubList } from "@/lib/platformdata";
 import { SPORTS } from "@/lib/sports";
 import { getT } from "@/lib/i18n/server";
+import { resendAiFailures } from "@/lib/billing";
 
 /** Every failed sign-in takes at least this long, whatever failed (rate limit included). */
 const FAIL_MS = 1500;
@@ -66,6 +67,16 @@ export async function markHandled(form: FormData) {
   await leads().markHandled(id);
   await log(op, "lead-handled", { id });
   revalidatePath(PLATFORM_PATH);
+}
+
+/* AI meter events that failed twice (billing.ts): sent again, with the same identifiers. */
+export async function resendAi(): Promise<string | null> {
+  const op = await currentOperator();
+  if (!op) return null;
+  const r = await resendAiFailures();
+  await log(op, "ai-resend", r);
+  revalidatePath(PLATFORM_PATH);
+  return (await getT()).platform.aiResent(r.sent, r.failed);
 }
 
 /* ---------- teams ---------- */

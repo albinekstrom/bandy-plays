@@ -8,8 +8,9 @@ import { eventRefs, handled, parseEvent, stripeChange, verifySignature, webhookS
 
 /* Stripe's webhook (no session: the proxy lets /api/stripe/ through). Nothing is read from the
    body before its signature (STRIPE_WEBHOOK_SECRET) checks out over the raw bytes. Each event
-   id is handled once (plans.ts claimEvent; a failure gives the claim back and answers 500, so
-   Stripe retries). The team: for a completed Checkout Session the team it was made for
+   id is handled once (plans.ts claimEvent, then finishEvent; a failure gives the claim back and
+   answers 500, so Stripe retries; a claim neither finished nor given back, e.g. a killed
+   function, is claimable again after CLAIM_STALE_S). The team: for a completed Checkout Session the team it was made for
    (client_reference_id, if that team exists); for anything else the team whose stored
    subscription or customer the event names, else metadata.team. Every applied event goes to
    the team's history and to platform_log as "stripe". */
@@ -39,12 +40,14 @@ export async function POST(req: Request) {
     const team = e.type === "checkout.session.completed" ? named ?? stored : stored ?? named;
     if (!team) {
       await logSafely({ event: "stripe", name: STRIPE_ACTOR, ipHash: null, detail: { type: e.type, id: e.id, team: null } });
+      await P.finishEvent(e.id);
       return answer({ ignored: "no team" });
     }
     const row = await P.get(team);
     const plan = row ? { status: normalStatus(row.status), ends: row.ends } : { status: "basic" as const, ends: null };
     const change = stripeChange(e, plan, row?.stripe ?? { customer: null, subscription: null, eventAt: null }, todayIn());
     const applied = change ? await P.applyStripe(team, change) : false;
+    await P.finishEvent(e.id);
     await logSafely({
       event: "stripe", name: STRIPE_ACTOR, ipHash: null,
       detail: { team, type: e.type, id: e.id, ...(change?.plan ?? {}), ...(change?.tier ? { tier: change.tier } : {}), applied },
@@ -52,7 +55,8 @@ export async function POST(req: Request) {
     return answer({ ok: true });
   } catch (err) {
     console.error("stripe webhook:", e.type, e.id, err);
-    await P.releaseEvent(e.id).catch(() => {});
+    // if this fails too, the claim stays unfinished: Stripe's retry takes it after CLAIM_STALE_S
+    await P.releaseEvent(e.id).catch(r => console.error("stripe webhook: release failed", e.id, r));
     return answer({ error: "failed" }, 500);
   }
 }

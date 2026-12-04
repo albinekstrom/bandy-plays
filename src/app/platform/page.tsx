@@ -13,6 +13,8 @@ import SignInForm from "./SignInForm";
 import PlatformTop from "./PlatformTop";
 import NewTeamForm from "./NewTeamForm";
 import { markHandled } from "./actions";
+import { aiMeterFailures } from "@/lib/billing";
+import ResendAi from "./ResendAi";
 import { formats, teamsWithAccess, type TeamView } from "./data";
 
 /* The service owner's page. Without a platform session: only the sign-in form. Not linked
@@ -38,7 +40,8 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
   const sp = await searchParams;
   const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) ?? "";
   const status = one(sp.status), q = one(sp.q).trim().toLowerCase();
-  const [list, teams, clubs] = await Promise.all([leads().list(), teamsWithAccess(), clubList()]);
+  const [list, teams, clubs, aiFailed] = await Promise.all([leads().list(), teamsWithAccess(), clubList(), aiMeterFailures()]);
+  const teamName = new Map(teams.map(x => [x.id, x.name]));
   const tag = intlTag(await locale());
   const f = formats(tag);
   const P = t.platform;
@@ -108,6 +111,22 @@ export default async function Platform({ searchParams }: PageProps<"/platform">)
           </div>
         )}
       </section>
+
+      {aiFailed.length > 0 && (
+        <section className="pf-sec" aria-labelledby="pf-ai">
+          <h2 id="pf-ai">{P.aiFailed(aiFailed.length)}</h2>
+          <p className="gate-alt">{P.aiFailedNote}</p>
+          <div className="plog-wrap">
+            <table className="plog">
+              <thead><tr><th>{P.colTeam}</th><th>{P.colCustomer}</th><th className="num">{P.colProposals}</th><th>{P.colActivity}</th><th>{P.colError}</th></tr></thead>
+              <tbody>{aiFailed.map(x => (
+                <tr key={x.id}><td>{teamName.get(x.team) ?? x.team}</td><td>{x.customer}</td><td className="num">{x.value}</td><td>{f.day(x.at)}</td><td>{x.error}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+          <ResendAi />
+        </section>
+      )}
 
       <section className="pf-sec" aria-labelledby="pf-teams">
         <h2 id="pf-teams">{P.teams(shown.length)}</h2>

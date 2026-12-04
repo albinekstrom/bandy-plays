@@ -1,16 +1,20 @@
 "use server";
 /* /premium's buttons, for a coach (admin) of the team only, checked here:
-   - choose(tier): no running subscription: a Stripe Checkout Session for that tier; a running
-     one in the other tier: the subscription is switched (prorated) and the webhook then sets
-     the team's tier; the same tier, or a cancelled / overdue one: the Billing Portal.
+   - choose(tier): decided from the stored row, never from whether premium still runs. A team
+     with a Stripe subscription in premium, cancelled or past_due (also after the grace) goes
+     to the Billing Portal, or, running Premium in the other tier, has the subscription
+     switched (prorated; the webhook then sets the tier). Otherwise: the team's customer (made
+     once, idempotently, and stored), and only if Stripe lists no live subscription for it, a
+     new Checkout Session; the customer's older open sessions are expired first, so two tabs
+     can't both be paid. A live subscription found there: the portal.
    - manage(): the Billing Portal for the team's customer (card, receipts, cancel).
    Each redirects to Stripe or answers with a message. */
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { currentAdmin } from "@/lib/auth";
 import { plans } from "@/lib/plans";
-import { isTier, premiumOf, todayIn, DEFAULT_PLAN, STRIPE_STATUSES } from "@/lib/access";
-import { checkoutUrl, portalUrl, stripeConfig, switchTier } from "@/lib/stripe";
+import { isTier, normalStatus, premiumOf, todayIn, DEFAULT_PLAN, STRIPE_STATUSES } from "@/lib/access";
+import { checkoutUrl, expireOpenSessions, liveSubscriptions, makeCustomer, portalUrl, stripeConfig, switchTier } from "@/lib/stripe";
 import { mailUrl } from "@/lib/siteUrl";
 import { getT, locale } from "@/lib/i18n/server";
 
@@ -29,21 +33,34 @@ export async function choose(tier: string): Promise<string | null> {
   if (!cfg || !isTier(tier) || (tier === "premium_unlimited" && !cfg.priceUnlimited)) return t.premium.notSetUp;
   const row = await plans().get(me.team);
   const now = premiumOf(row ?? DEFAULT_PLAN, todayIn());
+  if (now.premium && now.status === "gift" && !now.ends) return null; // premium for good: nothing to buy
   const base = await origin();
   if (!base) return t.premium.failed;
-  const paying = now.premium && STRIPE_STATUSES.includes(now.status) && !!row?.stripe.customer;
-  if (now.premium && now.status === "gift" && !now.ends) return null; // premium for good: nothing to buy
+  const loc = await locale();
+  // the stored row decides: a team with a Stripe subscription Stripe still bills never gets a second one
+  const subscribed = !!row?.stripe.subscription && !!row.stripe.customer && STRIPE_STATUSES.includes(normalStatus(row.status));
   let url: string;
   try {
-    if (paying && now.status === "premium" && now.tier !== tier && row?.stripe.subscription) {
-      // never a second subscription: the running one changes tier
-      await switchTier(cfg, row.stripe.subscription, tier);
-      revalidatePath("/premium");
-      return t.premium.switched;
+    if (subscribed) {
+      if (now.premium && now.status === "premium" && now.tier !== tier) {
+        await switchTier(cfg, row!.stripe.subscription!, tier);
+        revalidatePath("/premium");
+        return t.premium.switched;
+      }
+      url = await portalUrl(cfg, { customer: row!.stripe.customer!, origin: base, locale: loc });
+    } else {
+      let customer = row?.stripe.customer ?? null;
+      if (!customer) {
+        customer = await makeCustomer(cfg, me.team);
+        await plans().linkCustomer(me.team, customer);
+      }
+      if ((await liveSubscriptions(cfg, customer)).length) {
+        url = await portalUrl(cfg, { customer, origin: base, locale: loc }); // one the webhook hasn't told us of yet
+      } else {
+        await expireOpenSessions(cfg, customer);
+        url = await checkoutUrl(cfg, { team: me.team, tier, customer, origin: base, locale: loc });
+      }
     }
-    url = paying
-      ? await portalUrl(cfg, { customer: row!.stripe.customer!, origin: base, locale: await locale() })
-      : await checkoutUrl(cfg, { team: me.team, tier, customer: row?.stripe.customer ?? null, origin: base, locale: await locale() });
   } catch (e) {
     console.error("premium: stripe", e);
     return t.premium.failed;

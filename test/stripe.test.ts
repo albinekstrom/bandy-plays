@@ -74,8 +74,9 @@ const planOf = (c: ReturnType<typeof change>) => (c ? c.plan : "none");
 test("events: checkout, subscription states, invoices map onto the plan", () => {
   // a paid Checkout Session: premium, and the team's customer and subscription
   const paid = change(ev("checkout.session.completed", { mode: "subscription", payment_status: "paid", customer: "cus_1", subscription: "sub_1", client_reference_id: "t1" }), "basic", null, NO);
-  assert.deepEqual(paid, { customer: "cus_1", subscription: "sub_1", tier: null, eventAt: 1_800_000_000, reason: "checkout.session.completed", plan: { status: "premium", ends: null } });
-  assert.equal(planOf(change(ev("checkout.session.completed", { mode: "subscription", payment_status: "unpaid", customer: "cus_1" }))), null); // ids only
+  assert.deepEqual(paid, { customer: "cus_1", subscription: "sub_1", tier: null, eventAt: 1_800_000_000, eventId: "evt_x", reason: "checkout.session.completed", plan: { status: "premium", ends: null } });
+  assert.equal(planOf(change(ev("checkout.session.completed", { mode: "subscription", payment_status: "unpaid", customer: "cus_1", client_reference_id: "t1" }))), null); // ids only
+  assert.equal(change(ev("checkout.session.completed", { mode: "subscription", payment_status: "paid", customer: "cus_1" }), "basic", null, NO), null); // not one of ours
   assert.equal(change(ev("checkout.session.completed", { mode: "payment", payment_status: "paid" })), null);
   // subscription: active, set to cancel (at the period's end, either API version), past due, ended
   const sub = (o: Record<string, unknown>, type = "customer.subscription.updated") => ev(type, { id: "sub_1", customer: "cus_1", ...o });
@@ -105,20 +106,50 @@ test("events: checkout, subscription states, invoices map onto the plan", () => 
   assert.equal(change(ev("charge.refunded", {})), null);
 });
 
-test("events: an old subscription changes nothing; the operator's premium stays when Stripe would take it", () => {
+test("events: an old subscription changes nothing; only Lovtac's subscriptions grant or are adopted", () => {
+  const prices = { premium: "price_p", unlimited: "price_u" };
   const old = (o: Record<string, unknown>, type = "customer.subscription.updated") => ev(type, { id: "sub_old", customer: "cus_1", ...o });
   assert.equal(change(old({ status: "canceled" }, "customer.subscription.deleted"), "premium"), null);
   assert.equal(change(old({ status: "past_due" }), "premium"), null);
   assert.equal(change(ev("invoice.payment_failed", { customer: "cus_1", subscription: "sub_old" }), "premium"), null);
-  // a new running subscription becomes the team's
-  const fresh = change(old({ status: "active" }), "basic");
+  // invoices count only for the team's own subscription (none stored: nothing)
+  assert.equal(change(ev("invoice.payment_failed", { customer: "cus_1", subscription: "sub_1" }), "premium", null, NO), null);
+  // a new running subscription of ours becomes the team's: our metadata, or one of our prices
+  const fresh = change(old({ status: "active", metadata: { team: "t1" } }), "basic");
   assert.deepEqual([fresh?.subscription, fresh?.plan], ["sub_old", { status: "premium", ends: null }]);
-  // gift and trial: no basic or past_due from Stripe; premium (they paid) replaces them
-  for (const s of ["gift", "trial"] as const) {
-    assert.equal(planOf(change(ev("customer.subscription.deleted", { id: "sub_1", customer: "cus_1", status: "canceled" }), s, "2027-03-01")), null, s);
-    assert.equal(planOf(change(ev("customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "past_due" }), s, "2027-03-01")), null, s);
-    assert.deepEqual(planOf(change(ev("customer.subscription.updated", { id: "sub_1", customer: "cus_1", status: "active" }), s, "2027-03-01")), { status: "premium", ends: null }, s);
+  const byPrice = S.stripeChange(old({ status: "active", items: { data: [{ price: { id: "price_u" } }] } }), { status: "basic", ends: null }, NO, TODAY, prices);
+  assert.deepEqual([byPrice?.subscription, byPrice?.tier, byPrice?.plan], ["sub_old", "premium_unlimited", { status: "premium", ends: null }]);
+  // any other active subscription on the customer (made by hand, another product): nothing, no ids
+  assert.equal(S.stripeChange(old({ status: "active", items: { data: [{ price: { id: "price_other" } }] } }), { status: "basic", ends: null }, NO, TODAY, prices), null);
+  assert.equal(change(old({ status: "active" }), "basic", null, NO), null);
+  assert.equal(S.ours(old({ status: "active" }), prices), false);
+  assert.equal(S.ours(ev("checkout.session.completed", { client_reference_id: "t1" }), prices), true);
+});
+
+test("events: while the operator's premium runs, Stripe stores ids and tier but leaves the status", () => {
+  const mine = (o: Record<string, unknown>, type = "customer.subscription.updated") => ev(type, { id: "sub_1", customer: "cus_1", metadata: { team: "t1", tier: "premium" }, ...o });
+  const end = Date.parse("2027-01-04T10:00:00Z") / 1000;
+  // a gift (dated or for good): nothing Stripe says changes the status, but the ids and tier are kept
+  for (const ends of [null, "2027-03-01"]) {
+    for (const e of [mine({ status: "active" }), mine({ status: "active", cancel_at: end }), mine({ status: "past_due" }), mine({ status: "canceled" }, "customer.subscription.deleted"),
+      ev("checkout.session.completed", { mode: "subscription", payment_status: "paid", customer: "cus_1", subscription: "sub_1", client_reference_id: "t1", metadata: { tier: "premium" } })]) {
+      const c = change(e, "gift", ends, NO);
+      assert.ok(c, `${e.type} ${ends}`);
+      assert.deepEqual([c!.plan, c!.subscription, c!.customer, c!.tier], [null, "sub_1", "cus_1", "premium"], `${e.type} ${ends}`);
+    }
   }
+  // a renewal and then a cancel on a gift: the gift stays through both
+  assert.equal(planOf(change(mine({ status: "active" }), "gift")), null);
+  assert.equal(planOf(change(mine({ status: "canceled" }, "customer.subscription.deleted"), "gift")), null);
+  // a trial: replaced only by paid Premium; never by cancelled, past_due or basic
+  assert.deepEqual(planOf(change(mine({ status: "active" }), "trial", "2027-03-01")), { status: "premium", ends: null });
+  assert.deepEqual(planOf(change(ev("checkout.session.completed", { mode: "subscription", payment_status: "paid", customer: "cus_1", subscription: "sub_1", client_reference_id: "t1" }), "trial", "2027-03-01", NO)), { status: "premium", ends: null });
+  assert.equal(planOf(change(mine({ status: "active", cancel_at: end }), "trial", "2027-03-01")), null);
+  assert.equal(planOf(change(mine({ status: "past_due" }), "trial", "2027-03-01")), null);
+  assert.equal(planOf(change(mine({ status: "canceled" }, "customer.subscription.deleted"), "trial", "2027-03-01")), null);
+  // once the operator's premium has run out, Stripe's statuses apply as for anyone
+  assert.deepEqual(planOf(change(mine({ status: "active" }), "gift", "2026-11-01")), { status: "premium", ends: null });
+  assert.deepEqual(planOf(change(mine({ status: "canceled" }, "customer.subscription.deleted"), "trial", "2026-11-01")), { status: "basic", ends: null });
 });
 
 test("events: only the shape of a real event is read", () => {
@@ -193,7 +224,7 @@ test("webhook: checkout to premium, each event once, failed payment's grace, pai
   const done = event("checkout.session.completed", { mode: "subscription", payment_status: "paid", client_reference_id: B, customer: "cus_B", subscription: "sub_B" });
   assert.deepEqual(await post(done), { status: 200, json: { ok: true } });
   assert.deepEqual(await plan(), { status: "premium", ends: null });
-  assert.deepEqual((await P.plans().get(B))!.stripe, { customer: "cus_B", subscription: "sub_B", eventAt: done.created });
+  assert.deepEqual((await P.plans().get(B))!.stripe, { customer: "cus_B", subscription: "sub_B", eventAt: done.created, eventId: done.id });
   assert.equal(await A.hasPremium(B), true);
   // the same event again (Stripe retries): nothing more
   const history = (await P.plans().history(B)).length;
@@ -256,4 +287,38 @@ test("webhook: an unknown team or event type is ignored; a failure is given back
   assert.deepEqual(await post(e), { status: 200, json: { ok: true } });
   assert.deepEqual(await plan(), { status: "premium", ends: null });
   assert.equal((await P.plans().get(B))!.stripe.subscription, "sub_B2");
+});
+
+test("webhook: a claim that never finished (a killed function) is taken by Stripe's retry after a minute; a finished one never", async () => {
+  process.env.STRIPE_WEBHOOK_SECRET = SECRET;
+  const store = P.plans();
+  const e = event("customer.subscription.updated", { id: "sub_B2", customer: "cus_B", status: "active", cancel_at: Math.floor(Date.now() / 1000) + 9 * 86400 });
+  assert.equal(await store.claimEvent(e.id, e.type), true); // claimed, then the function died
+  assert.deepEqual((await post(e)).json, { duplicate: true }); // still being handled, as far as anyone knows
+  // a minute later the claim is stale: the retry handles it
+  const file = join(process.cwd(), ".data", "plans.json");
+  const { readFileSync, writeFileSync } = await import("node:fs");
+  const d = JSON.parse(readFileSync(file, "utf8"));
+  d.stripeEvents[e.id].at = new Date(Date.now() - (P.CLAIM_STALE_S + 1) * 1000).toISOString();
+  writeFileSync(file, JSON.stringify(d));
+  assert.deepEqual((await post(e)).json, { ok: true });
+  assert.equal((await plan()).status, "cancelled");
+  // handled: never again, however old
+  const d2 = JSON.parse(readFileSync(file, "utf8"));
+  assert.ok(d2.stripeEvents[e.id].done);
+  d2.stripeEvents[e.id].at = new Date(Date.now() - 86400_000).toISOString();
+  writeFileSync(file, JSON.stringify(d2));
+  assert.deepEqual((await post(e)).json, { duplicate: true });
+  // a failed release is logged, not swallowed: the claim stays and is stale after a minute
+  const real = store.applyStripe, rel = store.releaseEvent;
+  store.applyStripe = async () => { throw new Error("db down"); };
+  store.releaseEvent = async () => { throw new Error("db still down"); };
+  const logged: unknown[] = [];
+  const errors = console.error;
+  console.error = (...a: unknown[]) => { logged.push(a.join(" ")); };
+  const f = event("invoice.paid", { customer: "cus_B", subscription: "sub_B2" });
+  try { assert.equal((await post(f)).status, 500); }
+  finally { store.applyStripe = real; store.releaseEvent = rel; console.error = errors; }
+  assert.ok(logged.some(l => String(l).includes("release failed")));
+  assert.deepEqual((await post(f)).json, { duplicate: true });
 });

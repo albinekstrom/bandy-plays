@@ -3,15 +3,17 @@
    without a row is on Gratis (so making a team needs no change here).
 
    - team_status: the current status and last day, one row per team, and the team's Stripe
-     customer, subscription and the time of the last Stripe event applied (stripe_event_at,
-     so an older event that arrives late never undoes a newer one), and the paid tier
+     customer, subscription and the last Stripe event applied (stripe_event_at, its
+     `created`, then stripe_event_id as the tiebreak within a second: an older event that
+     arrives late never undoes a newer one), and the paid tier
      (premium | premium_unlimited, access.ts; set by Stripe). A status change also writes a
      team_status_history row, in the same statement or transaction. Both only ever
      INSERT/UPDATE; the Stripe and tier columns were added later (ADD COLUMN IF NOT EXISTS).
    - team_notes: the operator's internal notes, append-only.
    - stripe_events: the ids of the Stripe events handled (the webhook is idempotent). A row is
-     claimed before an event is handled and removed again only if handling it failed, so
-     Stripe's retry runs it once more.
+     claimed before an event is handled and gets done_at once it is; a failure removes it
+     again, and a claim left without done_at (a killed function, a lost release) can be
+     claimed again after CLAIM_STALE_S, so Stripe's retry always runs it.
    - The first team (from before teams) gets "gift" (Fri premium) without an end once, on the
      first init, and only if it has no status yet (an existing row, older ids included, is
      never overwritten).
@@ -24,14 +26,14 @@ import { FIRST_TEAM } from "./teams";
 import type { Plan, Tier } from "./access";
 
 /** The team's link to Stripe (all null until it has been to Checkout). */
-export type Billing = { customer: string | null; subscription: string | null; eventAt: number | null };
+export type Billing = { customer: string | null; subscription: string | null; eventAt: number | null; eventId?: string | null };
 /** A stored status: `status` as written (an older version's ids included: access.ts normalStatus). */
 export type PlanRow = { status: string; ends: string | null; tier: string | null; changedAt: string; changedBy: string | null; stripe: Billing };
 export type PlanChange = { id: string; at: string; status: string; ends: string | null; tier: string | null; by: string | null; reason: string | null };
 export type TeamNote = { id: string; at: string; by: string; body: string };
 /** What one Stripe event does to a team: its ids and tier (null = keep), a new plan (null =
     keep the status), the event's time (seconds) and type (the history's reason). */
-export type StripeChange = { plan: Plan | null; tier: Tier | null; customer: string | null; subscription: string | null; eventAt: number; reason: string };
+export type StripeChange = { plan: Plan | null; tier: Tier | null; customer: string | null; subscription: string | null; eventAt: number; eventId: string; reason: string };
 export const MAX_NOTE = 2000;
 export const STRIPE_ACTOR = "stripe";
 
@@ -53,17 +55,28 @@ export interface PlanStore {
       or the tier differs from the stored one) the status with a history row. false: the team
       has already had a newer Stripe event, and nothing was written. */
   applyStripe(team: string, change: StripeChange): Promise<boolean>;
-  /** Claim a Stripe event id: false if it was claimed before (handled, or being handled). */
+  /** Claim a Stripe event id: false if it was handled, or is being handled (claimed less than
+      CLAIM_STALE_S ago and not done). */
   claimEvent(id: string, type: string): Promise<boolean>;
+  /** The claimed event is handled. */
+  finishEvent(id: string): Promise<void>;
   /** Give a claim back (handling it failed: Stripe's retry runs it again). */
   releaseEvent(id: string): Promise<void>;
+  /** The team's Stripe customer, once known (before Checkout): kept if it has one already;
+      a team without a row gets a Gratis one (no history: the status doesn't change). */
+  linkCustomer(team: string, customer: string): Promise<void>;
 }
 
 const SYSTEM = "system";
+/** Seconds after which a claim that never finished may be claimed again. */
+export const CLAIM_STALE_S = 60;
+/** Is Stripe event (at, id) not older than the last one applied (at, id)? */
+const notOlder = (was: { at: number | null; id: string | null }, at: number, id: string) =>
+  was.at === null || was.at < at || (was.at === at && (was.id ?? "") <= id);
 // serialises init() across concurrent cold starts (users.ts has 7_331_001 and 7_331_002)
 const INIT_LOCK = 7_331_004;
 const FIRST: Plan = { status: "gift", ends: null };
-const NO_BILLING: Billing = { customer: null, subscription: null, eventAt: null };
+const NO_BILLING: Billing = { customer: null, subscription: null, eventAt: null, eventId: null };
 const BASIC: Plan = { status: "basic", ends: null };
 const same = (a: { status: string; ends: string | null } | null, b: Plan) => !!a && a.status === b.status && a.ends === b.ends;
 /** Does the change touch the status, its date or the tier (then it is written to the history)? */
@@ -78,7 +91,7 @@ type FileData = {
   status: Record<string, FileRow>;
   history: (Omit<PlanChange, "tier"> & { tier?: string | null; team: string })[];
   notes: (TeamNote & { team: string })[];
-  stripeEvents: Record<string, { type: string; at: string }>;
+  stripeEvents: Record<string, { type: string; at: string; done?: string }>;
 };
 const readAll = async (): Promise<FileData> => {
   const d = await readJson<Partial<FileData>>(FILE, {});
@@ -136,7 +149,7 @@ function fileStore(): PlanStore {
       return change(d => {
         const row = d.status[team];
         const was = row?.stripe?.eventAt ?? null;
-        if (was !== null && was > c.eventAt) return false;
+        if (!notOlder({ at: was, id: row?.stripe?.eventId ?? null }, c.eventAt, c.eventId)) return false;
         // as in the Neon store: a history row only when the status, its date or the tier changes
         if (changes(row ?? null, c)) record(d, team, c.plan ?? (row ? { status: row.status, ends: row.ends } as Plan : BASIC), STRIPE_ACTOR, c.reason, c.tier);
         else if (!row) d.status[team] = { status: "basic", ends: null, changedAt: new Date().toISOString(), changedBy: STRIPE_ACTOR };
@@ -144,19 +157,28 @@ function fileStore(): PlanStore {
         r.stripe = {
           customer: c.customer ?? r.stripe?.customer ?? null,
           subscription: c.subscription ?? r.stripe?.subscription ?? null,
-          eventAt: Math.max(c.eventAt, was ?? 0),
+          eventAt: c.eventAt,
+          eventId: c.eventId,
         };
         return true;
       });
     },
     async claimEvent(id, type) {
       return change(d => {
-        if (d.stripeEvents[id]) return false;
+        const was = d.stripeEvents[id];
+        if (was && (was.done || Date.now() - Date.parse(was.at) < CLAIM_STALE_S * 1000)) return false;
         d.stripeEvents[id] = { type, at: new Date().toISOString() };
         return true;
       });
     },
-    async releaseEvent(id) { await change(d => { delete d.stripeEvents[id]; }); },
+    async finishEvent(id) { await change(d => { if (d.stripeEvents[id]) d.stripeEvents[id].done = new Date().toISOString(); }); },
+    async releaseEvent(id) { await change(d => { if (!d.stripeEvents[id]?.done) delete d.stripeEvents[id]; }); },
+    async linkCustomer(team, customer) {
+      await change(d => {
+        const r = d.status[team] ?? (d.status[team] = { status: "basic", ends: null, changedAt: new Date().toISOString(), changedBy: STRIPE_ACTOR });
+        r.stripe = { ...NO_BILLING, ...r.stripe, customer: r.stripe?.customer ?? customer };
+      });
+    },
   };
 }
 
@@ -164,11 +186,11 @@ function fileStore(): PlanStore {
 
 type Row = {
   team_id: string; status: string; ends_on: string | null; changed_at: string | Date; changed_by: string | null;
-  stripe_customer: string | null; stripe_subscription: string | null; stripe_event_at: string | number | null; tier: string | null;
+  stripe_customer: string | null; stripe_subscription: string | null; stripe_event_at: string | number | null; stripe_event_id: string | null; tier: string | null;
 };
 const toRow = (r: Row): PlanRow => ({
   status: r.status, ends: r.ends_on, tier: r.tier, changedAt: new Date(r.changed_at).toISOString(), changedBy: r.changed_by,
-  stripe: { customer: r.stripe_customer, subscription: r.stripe_subscription, eventAt: r.stripe_event_at === null ? null : Number(r.stripe_event_at) },
+  stripe: { customer: r.stripe_customer, subscription: r.stripe_subscription, eventAt: r.stripe_event_at === null ? null : Number(r.stripe_event_at), eventId: r.stripe_event_id ?? null },
 });
 
 function neonStore(url: string): PlanStore {
@@ -192,6 +214,7 @@ function neonStore(url: string): PlanStore {
     sql`ALTER TABLE team_status ADD COLUMN IF NOT EXISTS stripe_subscription text`,
     sql`ALTER TABLE team_status ADD COLUMN IF NOT EXISTS stripe_event_at bigint`,
     sql`ALTER TABLE team_status ADD COLUMN IF NOT EXISTS tier text`,
+    sql`ALTER TABLE team_status ADD COLUMN IF NOT EXISTS stripe_event_id text`,
     sql`CREATE INDEX IF NOT EXISTS team_status_stripe_customer ON team_status (stripe_customer)`,
     sql`
       CREATE TABLE IF NOT EXISTS team_status_history (
@@ -220,6 +243,7 @@ function neonStore(url: string): PlanStore {
         type text NOT NULL,
         received_at timestamptz NOT NULL DEFAULT now()
       )`,
+    sql`ALTER TABLE stripe_events ADD COLUMN IF NOT EXISTS done_at timestamptz`,
     // one statement: the history row only for a status this insert made (a second run, or a
     // team that already has a status, writes nothing)
     sql`
@@ -232,7 +256,7 @@ function neonStore(url: string): PlanStore {
   ]).catch(e => { ready = null; throw e; }));
   const get = async (team: string) => {
     await init();
-    const r = ((await sql`SELECT team_id, status, ends_on::text AS ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, tier
+    const r = ((await sql`SELECT team_id, status, ends_on::text AS ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id, tier
       FROM team_status WHERE team_id = ${team}`) as Row[])[0];
     return r ? toRow(r) : null;
   };
@@ -240,7 +264,7 @@ function neonStore(url: string): PlanStore {
     get,
     async all() {
       await init();
-      const rows = (await sql`SELECT team_id, status, ends_on::text AS ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, tier
+      const rows = (await sql`SELECT team_id, status, ends_on::text AS ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id, tier
         FROM team_status`) as Row[];
       return new Map(rows.map(r => [r.team_id, toRow(r)]));
     },
@@ -281,31 +305,36 @@ function neonStore(url: string): PlanStore {
     },
     async applyStripe(team, c) {
       await init();
-      // what changes is decided against the stored row (read here); a later event is kept out
-      // by stripe_event_at in the statement itself
-      const now = await get(team);
-      const plan = c.plan ?? (now ? { status: now.status, ends: now.ends } as Plan : BASIC);
-      const changed = changes(now, c);
-      // one statement: the row (ids, tier, time, maybe the status) only if no newer event was
-      // applied, and the history row only for a change this statement made
+      const status = c.plan?.status ?? null, ends = c.plan ? c.plan.ends : null;
+      // One statement: the row (ids, tier, the event, maybe the status) only if no newer event
+      // was applied ((created, id) order), and whether it changed is decided on the row it
+      // updates (changed_at = now() only then, which RETURNING reads), so the history row is
+      // written exactly for a change this statement made. A new row without a status or tier
+      // is a Gratis row without history (changed_by NULL).
       const rows = (await sql`
         WITH up AS (
-          INSERT INTO team_status AS s (team_id, status, ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, tier)
-          VALUES (${team}, ${plan.status}, ${plan.ends}::date, now(), ${STRIPE_ACTOR}, ${c.customer}::text, ${c.subscription}::text, ${c.eventAt}::bigint, ${c.tier}::text)
+          INSERT INTO team_status AS s (team_id, status, ends_on, changed_at, changed_by, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id, tier)
+          VALUES (${team}, coalesce(${status}::text, 'basic'), ${ends}::date, now(),
+                  CASE WHEN ${status}::text IS NULL AND ${c.tier}::text IS NULL THEN NULL ELSE ${STRIPE_ACTOR} END,
+                  ${c.customer}::text, ${c.subscription}::text, ${c.eventAt}::bigint, ${c.eventId}::text, ${c.tier}::text)
           ON CONFLICT (team_id) DO UPDATE SET
-            status = CASE WHEN ${changed}::boolean THEN EXCLUDED.status ELSE s.status END,
-            ends_on = CASE WHEN ${changed}::boolean THEN EXCLUDED.ends_on ELSE s.ends_on END,
-            changed_at = CASE WHEN ${changed}::boolean THEN EXCLUDED.changed_at ELSE s.changed_at END,
-            changed_by = CASE WHEN ${changed}::boolean THEN EXCLUDED.changed_by ELSE s.changed_by END,
+            status = coalesce(${status}::text, s.status),
+            ends_on = CASE WHEN ${status}::text IS NULL THEN s.ends_on ELSE ${ends}::date END,
+            changed_at = CASE WHEN (${status}::text IS NOT NULL AND (s.status IS DISTINCT FROM ${status}::text OR s.ends_on IS DISTINCT FROM ${ends}::date))
+                                OR (${c.tier}::text IS NOT NULL AND s.tier IS DISTINCT FROM ${c.tier}::text) THEN now() ELSE s.changed_at END,
+            changed_by = CASE WHEN (${status}::text IS NOT NULL AND (s.status IS DISTINCT FROM ${status}::text OR s.ends_on IS DISTINCT FROM ${ends}::date))
+                                OR (${c.tier}::text IS NOT NULL AND s.tier IS DISTINCT FROM ${c.tier}::text) THEN ${STRIPE_ACTOR} ELSE s.changed_by END,
             stripe_customer = coalesce(EXCLUDED.stripe_customer, s.stripe_customer),
             stripe_subscription = coalesce(EXCLUDED.stripe_subscription, s.stripe_subscription),
             stripe_event_at = EXCLUDED.stripe_event_at,
+            stripe_event_id = EXCLUDED.stripe_event_id,
             tier = coalesce(EXCLUDED.tier, s.tier)
-          WHERE s.stripe_event_at IS NULL OR s.stripe_event_at <= EXCLUDED.stripe_event_at
-          RETURNING team_id, tier
+          WHERE s.stripe_event_at IS NULL
+             OR (s.stripe_event_at, coalesce(s.stripe_event_id, '')) <= (EXCLUDED.stripe_event_at, EXCLUDED.stripe_event_id)
+          RETURNING team_id, status, ends_on, tier, (changed_at = now() AND changed_by IS NOT DISTINCT FROM ${STRIPE_ACTOR}) AS changed
         ), h AS (
           INSERT INTO team_status_history (team_id, status, ends_on, tier, changed_by, reason)
-          SELECT team_id, ${plan.status}, ${plan.ends}::date, tier, ${STRIPE_ACTOR}, ${c.reason} FROM up WHERE ${changed}::boolean
+          SELECT team_id, status, ends_on, tier, ${STRIPE_ACTOR}, ${c.reason} FROM up WHERE changed
           RETURNING id
         )
         SELECT (SELECT count(*) FROM up)::int AS n`) as { n: number }[];
@@ -313,11 +342,24 @@ function neonStore(url: string): PlanStore {
     },
     async claimEvent(id, type) {
       await init();
-      return ((await sql`INSERT INTO stripe_events (id, type) VALUES (${id}, ${type}) ON CONFLICT (id) DO NOTHING RETURNING id`) as unknown[]).length > 0;
+      // a new id, or one whose claim never finished and is older than CLAIM_STALE_S
+      return ((await sql`INSERT INTO stripe_events AS e (id, type) VALUES (${id}, ${type})
+        ON CONFLICT (id) DO UPDATE SET received_at = now()
+          WHERE e.done_at IS NULL AND e.received_at < now() - ${CLAIM_STALE_S}::int * interval '1 second'
+        RETURNING id`) as unknown[]).length > 0;
+    },
+    async finishEvent(id) {
+      await init();
+      await sql`UPDATE stripe_events SET done_at = now() WHERE id = ${id}`;
     },
     async releaseEvent(id) {
       await init();
-      await sql`DELETE FROM stripe_events WHERE id = ${id}`;
+      await sql`DELETE FROM stripe_events WHERE id = ${id} AND done_at IS NULL`;
+    },
+    async linkCustomer(team, customer) {
+      await init();
+      await sql`INSERT INTO team_status (team_id, status, changed_by, stripe_customer) VALUES (${team}, 'basic', ${STRIPE_ACTOR}, ${customer})
+        ON CONFLICT (team_id) DO UPDATE SET stripe_customer = coalesce(team_status.stripe_customer, EXCLUDED.stripe_customer)`;
     },
   };
 }

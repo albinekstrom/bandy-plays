@@ -16,6 +16,8 @@ export const LOG_EVENTS = [
   "team-created", "team-status", "team-note", "team-invite", "account-logout-all", "account-lock", "account-unlock",
   // Stripe's webhook (name "stripe"; detail: team, event type and id, the status it set)
   "stripe",
+  // the operator resent AI meter events that had failed (billing.ts; detail: sent, failed)
+  "ai-resend",
 ] as const;
 export type LogEvent = (typeof LOG_EVENTS)[number];
 export type LogInput = { event: LogEvent; name: string | null; ipHash: string | null; detail?: Record<string, unknown> | null };

@@ -177,6 +177,85 @@ test("/premium: open to visitors; a coach sees his team's plan; without Stripe k
   clear();
 });
 
+test("/premium: never a second subscription; the customer made once; Stripe Tax at Checkout; a tier switch keeps tax and the metered item", async () => {
+  const actions = await import("../src/app/premium/actions");
+  const { sv } = await import("../src/lib/i18n/sv");
+  process.env.STRIPE_SECRET_KEY = "sk_test_x";
+  process.env.STRIPE_PRICE_ID = "price_p";
+  process.env.STRIPE_PRICE_ID_UNLIMITED = "price_u";
+  process.env.STRIPE_PRICE_ID_AI_OVERAGE = "price_ai";
+  type Call = { method: string; path: string; body: Record<string, string>; idem: string | null };
+  const calls: Call[] = [];
+  let live: { id: string; status: string }[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    const path = String(url).replace("https://api.stripe.com/v1/", "");
+    const h = (init?.headers ?? {}) as Record<string, string>;
+    calls.push({ method: init?.method ?? "GET", path, body: Object.fromEntries(new URLSearchParams(String(init?.body ?? ""))), idem: h["idempotency-key"] ?? null });
+    const ok = (o: unknown) => new Response(JSON.stringify(o), { status: 200 });
+    if (path === "customers") return ok({ id: "cus_new" });
+    if (path.startsWith("subscriptions?")) return ok({ data: [...live, { id: "sub_dead", status: "canceled" }] });
+    if (path.startsWith("checkout/sessions?")) return ok({ data: [{ id: "cs_old" }] });
+    if (path.endsWith("/expire")) return ok({ id: "cs_old" });
+    if (path === "checkout/sessions") return ok({ url: "https://checkout.stripe.com/c/new" });
+    if (path === "billing_portal/sessions") return ok({ url: "https://billing.stripe.com/p/portal" });
+    if (path === "subscriptions/sub_run" && (init?.method ?? "GET") === "GET")
+      return ok({ id: "sub_run", items: { data: [{ id: "si_base", price: { id: "price_p" } }, { id: "si_ai", price: { id: "price_ai" } }] } });
+    if (path === "subscriptions/sub_run") return ok({ id: "sub_run" });
+    return new Response("{}", { status: 404 });
+  }) as typeof fetch;
+  const paths = () => calls.map(c => `${c.method} ${c.path.split("?")[0]}`);
+  const P = plansLib.plans();
+  try {
+    await asCoach("bea");
+    // no customer yet: made once (idempotent per team) and stored; open sessions expired; Checkout with tax
+    assert.match(decodeURIComponent(await thrown(() => actions.choose("premium"))), /checkout\.stripe\.com\/c\/new/);
+    assert.deepEqual(paths(), ["POST customers", "GET subscriptions", "GET checkout/sessions", "POST checkout/sessions/cs_old/expire", "POST checkout/sessions"]);
+    assert.equal(calls[0].idem, `lovtac-customer-${B}`);
+    assert.equal(calls[0].body["metadata[team]"], B);
+    assert.equal((await P.get(B))!.stripe.customer, "cus_new");
+    const co = calls[4].body;
+    assert.deepEqual([co.customer, co.client_reference_id, co["automatic_tax[enabled]"], co.billing_address_collection, co["tax_id_collection[enabled]"], co["customer_update[address]"], co["customer_update[name]"]],
+      ["cus_new", B, "true", "required", "true", "auto", "auto"]);
+    assert.deepEqual([co["line_items[0][price]"], co["line_items[0][quantity]"], co["line_items[1][price]"], co["line_items[1][quantity]"]], ["price_p", "1", "price_ai", undefined]);
+    // a second tab: the same customer, no new one; its older session is expired again
+    calls.length = 0;
+    await thrown(() => actions.choose("premium_unlimited"));
+    assert.deepEqual(paths(), ["GET subscriptions", "GET checkout/sessions", "POST checkout/sessions/cs_old/expire", "POST checkout/sessions"]);
+    assert.deepEqual([calls[3].body["line_items[0][price]"], calls[3].body["line_items[1][price]"]], ["price_u", undefined]);
+    // paid, but the webhook hasn't arrived: Stripe lists a live subscription, so the portal, never a Checkout
+    live = [{ id: "sub_run", status: "active" }];
+    calls.length = 0;
+    assert.match(decodeURIComponent(await thrown(() => actions.choose("premium"))), /billing\.stripe\.com/);
+    assert.deepEqual(paths(), ["GET subscriptions", "POST billing_portal/sessions"]);
+    // past_due after the grace (Gratis again, the subscription still Stripe's): the portal, from the stored row
+    await P.applyStripe(B, { plan: { status: "past_due", ends: "2026-01-01" }, tier: "premium", customer: "cus_new", subscription: "sub_run", eventAt: 10, eventId: "evt_10", reason: "test" });
+    assert.equal(await access.hasPremium(B), false);
+    live = [];
+    calls.length = 0;
+    assert.match(decodeURIComponent(await thrown(() => actions.choose("premium"))), /billing\.stripe\.com/);
+    assert.deepEqual(paths(), ["POST billing_portal/sessions"]);
+    // running Premium, Obegränsad chosen: the subscription is switched, tax kept, the metered item kept (its usage is billed)
+    await P.applyStripe(B, { plan: { status: "premium", ends: null }, tier: "premium", customer: null, subscription: null, eventAt: 11, eventId: "evt_11", reason: "test" });
+    calls.length = 0;
+    assert.equal(await actions.choose("premium_unlimited"), sv.premium.switched);
+    assert.deepEqual(paths(), ["GET subscriptions/sub_run", "POST subscriptions/sub_run"]);
+    const sw = calls[1].body;
+    assert.deepEqual([sw["items[0][id]"], sw["items[0][price]"], sw["automatic_tax[enabled]"], sw.proration_behavior, sw["metadata[tier]"]],
+      ["si_base", "price_u", "true", "create_prorations", "premium_unlimited"]);
+    assert.ok(!Object.keys(sw).some(k => k.startsWith("items[1]")), "the metered item is neither deleted nor added again");
+    // the same tier: the portal
+    calls.length = 0;
+    await thrown(() => actions.choose("premium"));
+    assert.deepEqual(paths(), ["POST billing_portal/sessions"]);
+  } finally {
+    globalThis.fetch = realFetch;
+    for (const k of ["STRIPE_SECRET_KEY", "STRIPE_PRICE_ID", "STRIPE_PRICE_ID_UNLIMITED", "STRIPE_PRICE_ID_AI_OVERAGE"]) delete process.env[k];
+    await P.set(B, { status: "basic", ends: null }, "olof", "test");
+    clear();
+  }
+});
+
 /* ---------- /platform: operator only ---------- */
 
 test("/platform's pages and CSV answer 404 unless the operator is signed in", async () => {

@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { currentUser } from "@/lib/auth";
 import { plans } from "@/lib/plans";
-import { aiQuota, premiumOf, todayIn, unlimitedPrice, DEFAULT_PLAN, STRIPE_STATUSES, type Tier } from "@/lib/access";
+import { aiOveragePrice, aiQuota, normalStatus, premiumOf, todayIn, unlimitedPrice, DEFAULT_PLAN, STRIPE_STATUSES, type Tier } from "@/lib/access";
 import { stripeConfig } from "@/lib/stripe";
 import { getT, locale } from "@/lib/i18n/server";
 import { intlTag } from "@/lib/i18n";
@@ -30,7 +30,8 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
   const fmt = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
   const date = (d: string) => fmt.format(new Date(d + "T00:00:00Z"));
   const cfg = stripeConfig();
-  const paying = now.premium && STRIPE_STATUSES.includes(now.status) && !!row?.stripe.customer;
+  // a Stripe subscription Stripe still bills (also past_due after the grace): manage it, never buy a second
+  const paying = !!row?.stripe.subscription && !!row.stripe.customer && STRIPE_STATUSES.includes(normalStatus(row.status));
   // premium for good from the operator: nothing to buy
   const forGood = now.premium && now.status === "gift" && !now.ends;
   const thanks = (await searchParams).klart === "1";
@@ -39,7 +40,7 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
   /** A paid tier's button for this coach: choose it, switch to it, or nothing (his tier). */
   const button = (tier: Tier) => {
     if (!admin || forGood) return null;
-    if (paying && now.tier === tier) return <p className="prem-yours">{P.yours}</p>;
+    if (paying && now.premium && now.tier === tier) return <p className="prem-yours">{P.yours}</p>;
     const off = !cfg || (tier === "premium_unlimited" && !cfg.priceUnlimited);
     const label = paying ? P.switchTo(names[tier]) : tier === "premium" ? P.choosePremium : P.chooseUnlimited;
     return <PremiumButton tier={tier} label={label} primary={!paying} off={off} />;
@@ -71,7 +72,7 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
           <ul className="l-checks prem-list">
             {P.premiumItems.map(x => <li key={x}><Icon name="check" size={20} />{x}</li>)}
           </ul>
-          <p className="acc-note">{P.aiIncluded(aiQuota())}</p>
+          <p className="acc-note">{P.aiIncluded(aiQuota(), aiOveragePrice())}</p>
           {button("premium")}
         </section>
         <section className="prem-col on" aria-labelledby="prem-unl">
@@ -84,7 +85,7 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
           {button("premium_unlimited")}
         </section>
       </div>
-      <p className="acc-note">{P.perTeam} {P.cancelAnytime}.</p>
+      <p className="acc-note">{P.perTeam} {P.inclVat} {P.cancelAnytime}.</p>
 
       <section className="prem-mine" aria-live="polite">
         {!me ? <p><Rich text={P.visitor} /></p> : <>

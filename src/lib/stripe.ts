@@ -16,7 +16,7 @@
    applies the change. Nothing from an event is trusted unless its signature checks out. */
 import "server-only";
 import { createHmac, timingSafeEqual } from "node:crypto";
-import { GRACE_DAYS, addDays, isTier, todayIn, type Plan, type Tier } from "./access";
+import { GRACE_DAYS, addDays, isTier, premiumOf, todayIn, type Plan, type Tier } from "./access";
 import type { Billing, StripeChange } from "./plans";
 
 export type StripeConfig = {
@@ -107,6 +107,19 @@ const get = (o: unknown, ...path: (string | number)[]): unknown =>
 
 /** What the event names: the team it was made for (our client_reference_id / metadata.team),
     the customer and the subscription. */
+/** Is the event about a Lovtac subscription: one of our two tier prices among a subscription's
+    items, or the team we put in the metadata (a checkout session: client_reference_id)? A
+    subscription that is neither (made by hand in the dashboard, another product) never grants
+    premium or becomes a team's. */
+export function ours(e: StripeEvent, prices: TierPrices): boolean {
+  const o = e.data.object;
+  if (str(o.client_reference_id) || str(get(o, "metadata", "team"))) return true;
+  if (!e.type.startsWith("customer.subscription.")) return false;
+  const items = get(o, "items", "data");
+  const ids = Array.isArray(items) ? items.map(it => idOf(get(it, "price"))) : [];
+  return ids.some(id => !!id && (id === prices.premium || id === prices.unlimited));
+}
+
 export function eventRefs(e: StripeEvent): { team: string | null; customer: string | null; subscription: string | null } {
   const o = e.data.object;
   const team = str(o.client_reference_id) ?? str(get(o, "metadata", "team")) ?? str(get(o, "subscription_details", "metadata", "team"))
@@ -144,15 +157,20 @@ export const dateOf = (s: number) => todayIn(new Date(s * 1000));
     - subscription deleted → basic.
     - invoice.payment_failed on premium or cancelled → past_due (as above); invoice.paid on
       past_due → premium.
+    Only Lovtac's own subscriptions count (ours(): one of our tier prices, or our metadata).
     Events about a subscription other than the team's own (an old one) change nothing but a
-    new active subscription, which becomes the team's. Stripe never takes away premium the
-    operator gave (gift, trial): its basic or past_due leaves such a status as it is. */
+    new active one of ours, which becomes the team's; invoices count only for the team's own
+    subscription. While the operator's premium still runs, Stripe stores its ids and tier but
+    leaves the status: a gift is never replaced, a trial only by a paid Premium. */
 export function stripeChange(e: StripeEvent, plan: Plan, billing: Billing, today: string, prices: TierPrices = tierPrices()): StripeChange | null {
   const o = e.data.object;
   const refs = eventRefs(e);
-  const base = { customer: refs.customer, subscription: refs.subscription, tier: tierOf(e, prices), eventAt: e.created, reason: e.type };
+  const base = { customer: refs.customer, subscription: refs.subscription, tier: tierOf(e, prices), eventAt: e.created, eventId: e.id, reason: e.type };
   const pastDue: Plan = { status: "past_due", ends: plan.status === "past_due" && plan.ends ? plan.ends : addDays(today, GRACE_DAYS) };
-  const other = !!billing.subscription && !!refs.subscription && refs.subscription !== billing.subscription;
+  const own = !!billing.subscription && refs.subscription === billing.subscription;
+  const other = !!billing.subscription && !!refs.subscription && !own;
+  // a subscription that isn't the team's own and isn't Lovtac's: nothing (no ids adopted either)
+  if (!own && !ours(e, prices)) return null;
   let next: Plan | null = null;
 
   switch (e.type) {
@@ -184,18 +202,18 @@ export function stripeChange(e: StripeEvent, plan: Plan, billing: Billing, today
       next = { status: "basic", ends: null };
       break;
     case "invoice.payment_failed":
-      if (other) return null;
+      if (!own) return null;
       next = plan.status === "premium" || plan.status === "cancelled" || plan.status === "past_due" ? pastDue : null;
       break;
     case "invoice.paid":
-      if (other) return null;
+      if (!own) return null;
       next = plan.status === "past_due" ? { status: "premium", ends: null } : null;
       break;
     default:
       return null;
   }
-  // the operator's premium stays when Stripe would take it away
-  if (next && (plan.status === "gift" || plan.status === "trial") && (next.status === "basic" || next.status === "past_due")) next = null;
+  // the operator's premium stays while it runs: a gift always, a trial unless Premium is paid for
+  if (next && premiumOf(plan, today).premium && (plan.status === "gift" || (plan.status === "trial" && next.status !== "premium"))) next = null;
   return { ...base, plan: next };
 }
 
@@ -203,10 +221,14 @@ export function stripeChange(e: StripeEvent, plan: Plan, billing: Billing, today
 
 const API = "https://api.stripe.com/v1/";
 
-async function call(path: string, params: Record<string, string> | null, key: string): Promise<Record<string, unknown>> {
+async function call(path: string, params: Record<string, string> | null, key: string, idempotencyKey?: string): Promise<Record<string, unknown>> {
   const res = await fetch(API + path, {
     method: params ? "POST" : "GET",
-    headers: { authorization: `Bearer ${key}`, ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}) },
+    headers: {
+      authorization: `Bearer ${key}`,
+      ...(params ? { "content-type": "application/x-www-form-urlencoded" } : {}),
+      ...(idempotencyKey ? { "idempotency-key": idempotencyKey } : {}),
+    },
     body: params ? new URLSearchParams(params) : undefined,
     signal: AbortSignal.timeout(10_000),
   });
@@ -222,10 +244,40 @@ function tierItems(cfg: StripeConfig, tier: Tier): { price: string; metered?: bo
   return [{ price: cfg.priceId }, ...(cfg.priceOverage ? [{ price: cfg.priceOverage, metered: true }] : [])];
 }
 
-/** A Checkout Session for the team's subscription in `tier`; its URL. The team (and the tier)
-    go in client_reference_id and the metadata, so every later event finds it; a team that has
-    been a customer before is the same customer again. */
-export async function checkoutUrl(cfg: StripeConfig, o: { team: string; tier: Tier; customer: string | null; origin: string; locale: "sv" | "en" }): Promise<string> {
+const list = (v: Record<string, unknown>) => (Array.isArray(v.data) ? (v.data as Record<string, unknown>[]) : []);
+
+/** The team's Stripe customer, made once: the same idempotency key for the team, so two tabs
+    (or two coaches) at once get the same customer, never two. */
+export async function makeCustomer(cfg: StripeConfig, team: string): Promise<string> {
+  const id = str((await call("customers", { "metadata[team]": team }, cfg.secretKey, `lovtac-customer-${team}`)).id);
+  if (!id) throw new Error("stripe customer: no id");
+  return id;
+}
+
+/** Subscription statuses that still bill or may still bill: a new Checkout would be a second one. */
+export const LIVE_SUBSCRIPTION = ["active", "trialing", "past_due", "unpaid", "incomplete", "paused"];
+
+/** The customer's subscriptions that are still live (LIVE_SUBSCRIPTION), by id. */
+export async function liveSubscriptions(cfg: StripeConfig, customer: string): Promise<string[]> {
+  const r = await call(`subscriptions?customer=${encodeURIComponent(customer)}&status=all&limit=100`, null, cfg.secretKey);
+  return list(r).filter(s => LIVE_SUBSCRIPTION.includes(String(s.status))).map(s => idOf(s.id)).filter((x): x is string => !!x);
+}
+
+/** Expire the customer's open Checkout Sessions, so only the newest one can be paid (two tabs
+    can't end in two subscriptions). */
+export async function expireOpenSessions(cfg: StripeConfig, customer: string): Promise<void> {
+  const r = await call(`checkout/sessions?customer=${encodeURIComponent(customer)}&status=open&limit=100`, null, cfg.secretKey);
+  for (const s of list(r)) {
+    const id = idOf(s.id);
+    if (id) await call(`checkout/sessions/${encodeURIComponent(id)}/expire`, {}, cfg.secretKey);
+  }
+}
+
+/** A Checkout Session for the team's subscription in `tier` on its customer; its URL. The team
+    (and the tier) go in client_reference_id and the metadata, so every later event finds it.
+    Stripe Tax: automatic tax, a billing address, the club's VAT number, and the name and
+    address saved on the customer. Prices are tax-inclusive (set on the prices in Stripe). */
+export async function checkoutUrl(cfg: StripeConfig, o: { team: string; tier: Tier; customer: string; origin: string; locale: "sv" | "en" }): Promise<string> {
   if (o.tier === "premium_unlimited" && !cfg.priceUnlimited) throw new Error("stripe checkout: no unlimited price");
   const params: Record<string, string> = {
     mode: "subscription",
@@ -237,12 +289,17 @@ export async function checkoutUrl(cfg: StripeConfig, o: { team: string; tier: Ti
     success_url: `${o.origin}/premium?klart=1`,
     cancel_url: `${o.origin}/premium`,
     locale: o.locale,
+    customer: o.customer,
+    "automatic_tax[enabled]": "true",
+    billing_address_collection: "required",
+    "tax_id_collection[enabled]": "true",
+    "customer_update[address]": "auto",
+    "customer_update[name]": "auto",
   };
   tierItems(cfg, o.tier).forEach((it, i) => {
     params[`line_items[${i}][price]`] = it.price;
     if (!it.metered) params[`line_items[${i}][quantity]`] = "1";
   });
-  if (o.customer) params.customer = o.customer;
   const url = str((await call("checkout/sessions", params, cfg.secretKey)).url);
   if (!url) throw new Error("stripe checkout: no url");
   return url;
@@ -256,8 +313,10 @@ export async function portalUrl(cfg: StripeConfig, o: { customer: string; origin
 }
 
 /** Move the team's running subscription to `tier`: the base item's price changes (prorated),
-    and Premium's metered AI item is added or removed. Stripe then sends
-    customer.subscription.updated, which sets the tier on the team (the webhook). */
+    automatic tax stays on, and Premium's metered AI item is added if it is missing. The
+    metered item is never removed: usage already reported this period is then billed on the
+    next invoice as usual, and Obegränsad reports none (billing.ts), so it stays at 0 kr.
+    Stripe then sends customer.subscription.updated, which sets the tier (the webhook). */
 export async function switchTier(cfg: StripeConfig, subscription: string, tier: Tier): Promise<void> {
   if (tier === "premium_unlimited" && !cfg.priceUnlimited) throw new Error("stripe switch: no unlimited price");
   const sub = await call(`subscriptions/${encodeURIComponent(subscription)}`, null, cfg.secretKey);
@@ -268,14 +327,12 @@ export async function switchTier(cfg: StripeConfig, subscription: string, tier: 
   const metered = items.find(it => cfg.priceOverage && it.price === cfg.priceOverage);
   const params: Record<string, string> = {
     proration_behavior: "create_prorations",
+    "automatic_tax[enabled]": "true",
     "metadata[tier]": tier,
     "items[0][id]": base.id,
     "items[0][price]": tier === "premium_unlimited" ? cfg.priceUnlimited! : cfg.priceId,
   };
-  if (tier === "premium_unlimited" && metered?.id) {
-    params["items[1][id]"] = metered.id;
-    params["items[1][deleted]"] = "true";
-  } else if (tier === "premium" && !metered && cfg.priceOverage) {
+  if (tier === "premium" && !metered && cfg.priceOverage) {
     params["items[1][price]"] = cfg.priceOverage;
   }
   await call(`subscriptions/${encodeURIComponent(subscription)}`, params, cfg.secretKey);

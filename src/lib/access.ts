@@ -52,6 +52,12 @@ export const unlimitedPrice = (env: Record<string, string | undefined> = process
   const n = Number(env.PRICE_UNLIMITED_SEK);
   return Number.isInteger(n) && n > 0 ? n : 149;
 };
+/** The price of one AI proposal beyond Premium's quota as shown (Stripe's metered price is the
+    real one), kr incl. moms: env PRICE_AI_OVERAGE_SEK. */
+export const aiOveragePrice = (env: Record<string, string | undefined> = process.env) => {
+  const n = Number(env.PRICE_AI_OVERAGE_SEK);
+  return env.PRICE_AI_OVERAGE_SEK?.trim() && Number.isFinite(n) && n > 0 ? n : 2;
+};
 /** AI proposals a month in Premium before each one is billed: env AI_QUOTA_INCLUDED. */
 export const aiQuota = (env: Record<string, string | undefined> = process.env) => {
   const n = Number(env.AI_QUOTA_INCLUDED);
