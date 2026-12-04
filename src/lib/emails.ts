@@ -15,7 +15,7 @@ import { neon } from "@neondatabase/serverless";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
-import { usersReady, normalEmail, OPERATOR, type Expect } from "./users";
+import { usersReady, normalEmail, OPERATOR, type Expect, type Role } from "./users";
 import { gate, quota, LIMITS } from "./ratelimit";
 import { resets } from "./resets";
 
@@ -171,6 +171,18 @@ export async function changeEmail(name: string, raw: string, expect: Expect, mai
   const other = await u.nameByEmail(email);
   if ((!other || other === name) && (await quota("email:mail:" + name, CONFIRM_MAILS))) await mails.confirm(email, name, token);
   return "sent";
+}
+
+/** Must this user give an address (the home page's dialog)? A trainer (an admin account)
+    with neither a confirmed address nor one waiting for its link. Never the team account,
+    the operator or an old player account. An unconfirmed address from before confirmation
+    existed doesn't count: it is never mailed. A pending link that expired unused asks again. */
+export async function needsEmail(me: { name: string; role: Role } | null): Promise<boolean> {
+  if (me?.role !== "admin") return false;
+  const u = await usersReady();
+  if ((await u.account(me.name))?.role !== "admin") return false; // the row decides, not the session
+  if ((await u.email(me.name))?.confirmed) return false;
+  return !(await confirmations().pending(me.name));
 }
 
 /** The confirmation link was used (POST from its page). `ip` from clientKey(). */

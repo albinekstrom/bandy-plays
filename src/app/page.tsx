@@ -21,6 +21,8 @@ import Landing from "@/components/landing/Landing";
 import Icon from "@/components/Icon";
 import PremiumNotice from "@/components/PremiumNotice";
 import { teamPremium } from "@/lib/access";
+import { needsEmail } from "@/lib/emails";
+import EmailPrompt from "@/components/EmailPrompt";
 
 /* "/": a visitor gets the start page (lovtac.se, public: see proxy.ts), a signed-in account
    the team's playbook. Only the visitor's page is indexed. */
@@ -64,6 +66,9 @@ export default async function Home() {
   const shared = admin ? await u.teamPlays(me.team) : [];
   const counts = await comments().counts(plays.map(p => p.id));
   const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
+  // a trainer without an address must give one (EmailPrompt); an old unconfirmed one is offered
+  const askEmail = admin && (await needsEmail(me));
+  const oldEmail = askEmail ? (await u.email(me.name))?.email ?? null : null;
   const now = new Date();
   return (
     <main className="page">
@@ -72,6 +77,8 @@ export default async function Home() {
         <NewPlayButton />
       </>} />
       <PremiumNotice t={t} premium={premium} tag={tag} />
+      {/* always there for a trainer: after saving it stays mounted to show the notice */}
+      {admin && <EmailPrompt open={askEmail} email={oldEmail} />}
       {plays.length === 0 ? (
         admin ? (
           <section className="first-play" aria-labelledby="first-play">

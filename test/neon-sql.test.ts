@@ -387,6 +387,36 @@ test("pg: lock ends the sessions in the same statement; unlock; sign-ins recorde
   assert.ok((await flags.all()).get("daniel")?.lastLogin);
 });
 
+test("pg: news-mail consent: two new columns, no row written; the first yes kept; withdrawn; never team or operator", async () => {
+  const rows = () => pg.query("SELECT * FROM users ORDER BY name").then(r => JSON.stringify(r.rows));
+  const m = (await import("../src/lib/marketing")).marketing();
+  const emails = await import("../src/lib/emails");
+  const before1 = await rows();
+  assert.equal(await m.consent("daniel"), null); // init: the columns, nothing else
+  assert.equal((await rows()).replaceAll(',"marketing_consent_at":null,"marketing_consent_text":null', ""), before1);
+  assert.equal(await m.set("daniel", "Mejla mig A"), true);
+  const first = (await m.consent("daniel"))!;
+  assert.equal(first.text, "Mejla mig A");
+  assert.equal(await m.set("daniel", "Mejla mig B"), true); // ticked again: the first yes stays
+  assert.deepEqual(await m.consent("daniel"), first);
+  assert.equal(await m.set("erik", "Mejla mig A"), true);
+  assert.equal(await m.count(), 2);
+  for (const n of ["laget", "olof", "nobody"]) assert.equal(await m.set(n, "x"), false, n);
+  assert.equal(await m.set("daniel", null), true);
+  assert.equal(await m.consent("daniel"), null);
+  assert.equal(await m.count(), 1);
+  assert.deepEqual(await one(`SELECT marketing_consent_at, marketing_consent_text FROM users WHERE name = 'daniel'`), { marketing_consent_at: null, marketing_consent_text: null });
+  await m.set("erik", null);
+  // the home page's question, on Postgres: no address yet, then a pending one
+  const daniel = { name: "daniel", role: "admin" as const };
+  assert.equal(await emails.needsEmail(daniel), !(await u.email("daniel"))?.confirmed);
+  await emails.confirmations().create("daniel", "daniel@example.se");
+  assert.equal(await emails.needsEmail(daniel), false);
+  assert.equal(await emails.needsEmail({ name: "laget", role: "team" }), false);
+  assert.equal(await emails.needsEmail({ name: "olof", role: "admin" }), false);
+  await emails.confirmations().forget("daniel");
+});
+
 test("pg: the operator's overviews: teams with club, coaches, plays, last save; accounts with teams", async () => {
   const pd = await import("../src/lib/platformdata");
   const list = await pd.teamList();
