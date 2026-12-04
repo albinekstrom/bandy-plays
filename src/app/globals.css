@@ -1052,7 +1052,8 @@ details.share-link[open] > summary .icon{transform:rotate(180deg)}
 .pf-facts dt{font:700 var(--fs-sm) var(--head);letter-spacing:.04em;text-transform:uppercase;color:var(--skiffer)}
 .pf-facts dd{margin:0;font-weight:600}
 .pf-actions{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
-.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff}
+.pf-act{display:flex;flex-direction:column;gap:8px;padding:12px;border:2px solid var(--natt);background:#fff;min-width:0}
+.pf-act .code-row .field{flex:1 1 0;min-width:0}
 .pf-act-h{font-weight:600;font-size:var(--fs-sm);color:var(--skiffer)}
 .pf-act .btn{white-space:nowrap;padding:0 10px}
 .pf-row-acts{display:flex;gap:8px}
