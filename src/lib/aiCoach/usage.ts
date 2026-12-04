@@ -1,26 +1,15 @@
-/* What the AI coach has been used for, per team: Neon when DATABASE_URL is set, otherwise
-   .data/ai-usage.json (dev only).
-   - ai_usage: one row per team and calendar month (Europe/Stockholm): delivered proposals
-     (what "X of 30 included" counts and what is billed beyond that) and the tokens of every
-     call that month, failed ones included.
-   - ai_requests: one row per call to Claude (no prompt text): who, model, tokens, outcome,
-     whether it was beyond the included ones and whether the coach used the proposal. For
-     billing on the team's invoice later and for measuring quality.
-   Tables are made on first use; additive only. */
+/* Every call the AI coach makes to Claude, per team: table ai_requests (Neon when DATABASE_URL
+   is set, otherwise .data/ai_requests.json, dev only). One row per call, never the prompt text:
+   who, model, tokens, outcome, whether it was beyond Premium's quota and whether the coach used
+   the proposal. For cost and quality. The month's count and its billing are billing.ts's (table
+   ai_usage, reportAiUsage), not counted here. Made on first use; additive only. */
 import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "../jsonfile";
 
-/** The calendar month in Stockholm, "YYYY-MM": the month a proposal counts in. */
-export function monthOf(d: Date = new Date()): string {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Stockholm", year: "numeric", month: "2-digit" }).formatToParts(d);
-  return `${parts.find(p => p.type === "year")!.value}-${parts.find(p => p.type === "month")!.value}`;
-}
-
 export type Tokens = { input: number; output: number; cacheRead: number; cacheWrite: number };
 export type Outcome = "ok" | "refused" | "tooLong" | "invalid" | "error";
-export type Usage = { requests: number } & Tokens;
 export interface AiRequest {
   id: string;
   team: string;
@@ -29,17 +18,11 @@ export interface AiRequest {
   model: string;
   tokens: Tokens;
   outcome: Outcome;
-  /** Beyond the month's included proposals (billed). */
+  /** Beyond Premium's monthly quota (billed). */
   extra: boolean;
 }
 
-export interface AiUsageStore {
-  /** Count one more proposal in the month, atomically; the count after it. */
-  reserve(team: string, month: string): Promise<number>;
-  /** Take a counted proposal back (it was not delivered). */
-  release(team: string, month: string): Promise<void>;
-  addTokens(team: string, month: string, t: Tokens): Promise<void>;
-  usage(team: string, month: string): Promise<Usage>;
+export interface AiRequestLog {
   log(r: AiRequest): Promise<void>;
   /** The coach used the proposal. false when the team has no such request. */
   accept(team: string, id: string): Promise<boolean>;
@@ -47,44 +30,12 @@ export interface AiUsageStore {
   requests(team: string): Promise<(AiRequest & { accepted: boolean; createdAt: string })[]>;
 }
 
-const ZERO: Usage = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
-
 /* ---------- file store (dev) ---------- */
-const FILE = join(process.cwd(), ".data", "ai-usage.json");
-type FileData = { usage: Record<string, Usage>; requests: (AiRequest & { accepted: boolean; createdAt: string })[] };
-const readAll = () => readJson<FileData>(FILE, { usage: {}, requests: [] });
-const key = (team: string, month: string) => `${team}|${month}`;
+const FILE = join(process.cwd(), ".data", "ai_requests.json");
+type FileData = { requests: (AiRequest & { accepted: boolean; createdAt: string })[] };
+const readAll = () => readJson<FileData>(FILE, { requests: [] });
 
-const fileStore: AiUsageStore = {
-  reserve(team, month) {
-    return locked(FILE, async () => {
-      const all = await readAll(), k = key(team, month);
-      const u = { ...ZERO, ...all.usage[k] };
-      u.requests += 1;
-      all.usage[k] = u;
-      await writeJson(FILE, all);
-      return u.requests;
-    });
-  },
-  release(team, month) {
-    return locked(FILE, async () => {
-      const all = await readAll(), u = all.usage[key(team, month)];
-      if (!u) return;
-      u.requests = Math.max(0, u.requests - 1);
-      await writeJson(FILE, all);
-    });
-  },
-  addTokens(team, month, t) {
-    return locked(FILE, async () => {
-      const all = await readAll(), k = key(team, month);
-      const u = { ...ZERO, ...all.usage[k] };
-      all.usage[k] = { requests: u.requests, input: u.input + t.input, output: u.output + t.output, cacheRead: u.cacheRead + t.cacheRead, cacheWrite: u.cacheWrite + t.cacheWrite };
-      await writeJson(FILE, all);
-    });
-  },
-  async usage(team, month) {
-    return { ...ZERO, ...(await readAll()).usage[key(team, month)] };
-  },
+const fileStore: AiRequestLog = {
   log(r) {
     return locked(FILE, async () => {
       const all = await readAll();
@@ -108,21 +59,10 @@ const fileStore: AiUsageStore = {
 };
 
 /* ---------- Neon ---------- */
-function neonStore(url: string): AiUsageStore {
+function neonStore(url: string): AiRequestLog {
   const sql = neon(url);
   let ready: Promise<unknown> | null = null;
   const init = () => (ready ??= (async () => {
-    await sql`
-      CREATE TABLE IF NOT EXISTS ai_usage (
-        team_id text NOT NULL,
-        month text NOT NULL,
-        requests integer NOT NULL DEFAULT 0,
-        input_tokens bigint NOT NULL DEFAULT 0,
-        output_tokens bigint NOT NULL DEFAULT 0,
-        cache_read_tokens bigint NOT NULL DEFAULT 0,
-        cache_write_tokens bigint NOT NULL DEFAULT 0,
-        PRIMARY KEY (team_id, month)
-      )`;
     await sql`
       CREATE TABLE IF NOT EXISTS ai_requests (
         id uuid PRIMARY KEY,
@@ -143,34 +83,6 @@ function neonStore(url: string): AiUsageStore {
   })().catch(e => { ready = null; throw e; }));
 
   return {
-    async reserve(team, month) {
-      await init();
-      // one statement: concurrent proposals are counted one after the other (row lock)
-      const rows = (await sql`
-        INSERT INTO ai_usage AS u (team_id, month, requests) VALUES (${team}, ${month}, 1)
-        ON CONFLICT (team_id, month) DO UPDATE SET requests = u.requests + 1
-        RETURNING requests`) as { requests: number }[];
-      return Number(rows[0].requests);
-    },
-    async release(team, month) {
-      await init();
-      await sql`UPDATE ai_usage SET requests = greatest(requests - 1, 0) WHERE team_id = ${team} AND month = ${month}`;
-    },
-    async addTokens(team, month, t) {
-      await init();
-      await sql`
-        INSERT INTO ai_usage AS u (team_id, month, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens)
-        VALUES (${team}, ${month}, ${t.input}, ${t.output}, ${t.cacheRead}, ${t.cacheWrite})
-        ON CONFLICT (team_id, month) DO UPDATE SET
-          input_tokens = u.input_tokens + ${t.input}, output_tokens = u.output_tokens + ${t.output},
-          cache_read_tokens = u.cache_read_tokens + ${t.cacheRead}, cache_write_tokens = u.cache_write_tokens + ${t.cacheWrite}`;
-    },
-    async usage(team, month) {
-      await init();
-      const r = ((await sql`SELECT * FROM ai_usage WHERE team_id = ${team} AND month = ${month}`) as Record<string, unknown>[])[0];
-      // bigint columns come back as strings
-      return r ? { requests: Number(r.requests), input: Number(r.input_tokens), output: Number(r.output_tokens), cacheRead: Number(r.cache_read_tokens), cacheWrite: Number(r.cache_write_tokens) } : { ...ZERO };
-    },
     async log(r) {
       await init();
       await sql`
@@ -194,9 +106,9 @@ function neonStore(url: string): AiUsageStore {
   };
 }
 
-let chosen: AiUsageStore | null = null;
-/** The usage store: Neon when DATABASE_URL is set, else the dev file. */
-export function aiUsage(): AiUsageStore {
+let chosen: AiRequestLog | null = null;
+/** The request log: Neon when DATABASE_URL is set, else the dev file. */
+export function aiRequests(): AiRequestLog {
   if (!chosen) {
     const url = process.env.DATABASE_URL;
     if (url) chosen = neonStore(url);

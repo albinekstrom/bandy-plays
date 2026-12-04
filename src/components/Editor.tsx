@@ -92,7 +92,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   // the open demo: saves stay in this browser, no API calls; daysLeft: of its premium (0 = over)
   demo?: { save: (play: { name: string } & PlayData) => void; daysLeft: number };
   premium?: boolean; // the team has Premium (or the demo's premium days are left): see above
-  ai?: boolean; // the team has the AI coach (aiAllowed): "AI-förslag" in edit mode
+  ai?: boolean; // a trainer: "AI-förslag" in edit mode (without Premium its panel says so, with a link)
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
   shared?: boolean;  // opened from a share link (no login): no way back to the list
@@ -1506,7 +1506,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
 
       {aiOpen && (
         <AiCoach open={{ playId: initial.id, name, pieces: data.pieces, steps, ...(data.sport !== undefined ? { sport: data.sport } : {}) }}
-          onClose={() => setAiOpen(false)} onAccept={acceptAi} />
+          onClose={() => setAiOpen(false)} onAccept={acceptAi} onLeave={leave} />
       )}
 
       {video && <VideoExport name={name} pieces={data.pieces} steps={steps} sport={sport} zone={zone ?? undefined} showThem={showThem} onClose={() => setVideo(false)} />}

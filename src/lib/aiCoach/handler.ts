@@ -4,9 +4,10 @@
 
    Order: signed-in trainer of a team with the AI coach (aiTier) -> set up (API key) -> a
    valid request (for "next steps" a play he may see) -> fair use (per user, per team a day)
-   -> the month's count (premium: past the included ones only with the coach's yes) -> one
-   call -> the draft made into play data and checked. Usage numbers are logged, never the
-   prompt or the play. */
+   -> the month's count (paid Premium: past the included ones only with the coach's yes,
+   billing.ts) -> one call -> the draft made into play data and checked -> a delivered
+   proposal counted and, beyond the quota, billed (reportAiUsage). Every call is logged with
+   its tokens (ai_requests), never the prompt or the play. */
 import "server-only";
 import { randomUUID } from "node:crypto";
 import type { Me } from "../auth";
@@ -15,8 +16,10 @@ import type { Piece, Step } from "../types";
 import { knownSport, sportById, sportOf } from "../sports";
 import { parsePlayData } from "../schema";
 import { quota } from "../ratelimit";
-import { aiTier, dailyCeiling, includedPerMonth, onExtraProposal, overageSek, type AiTier } from "./access";
-import { aiUsage, monthOf, type Outcome, type Tokens } from "./usage";
+import { aiOveragePrice } from "../access";
+import { aiBilledQuota, reportAiUsage, usagePeriod } from "../billing";
+import { aiTier, dailyCeiling, type AiTier } from "./access";
+import { aiRequests, type Outcome, type Tokens } from "./usage";
 import { askForDraft, aiModel, unbilled, type AiClient } from "./claude";
 import { draftToNewPlay, draftToNextSteps } from "./draft";
 import { newPlayMessage, nextStepsMessage } from "./prompt";
@@ -38,26 +41,27 @@ export interface Deps {
   now?: Date;
 }
 
-/** What the panel shows before asking: whether it works, and for "premium" the month's count. */
+/** What the panel shows before asking: whether it works, and on paid Premium the month's count. */
 export async function status(me: Me | null, deps: Pick<Deps, "client" | "now">): Promise<Reply> {
   if (!me) return err(401, "unauthorized");
   if (me.role !== "admin") return err(403, "forbidden");
-  const tier = await aiTier(me.team);
+  const tier = await aiTier(me.team, deps.now);
   if (!tier) return err(403, "notAllowed");
   return { status: 200, body: { ...(await counts(me.team, tier, deps.now)), configured: !!deps.client } };
 }
 
+/** The tier, and when proposals beyond the quota are billed: the month, its count, the quota and the price. */
 async function counts(team: string, tier: AiTier, now?: Date) {
-  if (tier === "unlimited") return { tier };
-  const month = monthOf(now);
-  return { tier, month, used: (await aiUsage().usage(team, month)).requests, included: includedPerMonth(), priceSek: overageSek() };
+  const q = tier === "premium" ? await aiBilledQuota(team, now) : null;
+  if (!q) return { tier };
+  return { tier, month: usagePeriod(now), used: q.used, included: q.included, priceSek: aiOveragePrice() };
 }
 
 /** Ask for a proposal. body: { mode: "new" | "next", text, confirmExtra?, playId?, name?, pieces?, steps?, sport? }. */
 export async function suggest(me: Me | null, body: Record<string, unknown> | null, deps: Deps): Promise<Reply> {
   if (!me) return err(401, "unauthorized");
   if (me.role !== "admin") return err(403, "forbidden"); // the team login, players: never
-  const tier = await aiTier(me.team);
+  const tier = await aiTier(me.team, deps.now);
   if (!tier) return err(403, "notAllowed");
   if (!deps.client) return err(503, "notSetUp");
 
@@ -84,15 +88,10 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
     return err(429, "dailyCeiling");
   }
 
-  // the month's count: taken now, given back unless a proposal is delivered
-  const store = aiUsage();
-  const month = monthOf(deps.now);
-  const n = await store.reserve(me.team, month);
-  const extra = tier === "premium" && n > includedPerMonth();
-  if (extra && body?.confirmExtra !== true) {
-    await store.release(me.team, month);
-    return err(402, "confirmExtra", { priceSek: overageSek(), included: includedPerMonth() });
-  }
+  // the month's count (billing.ts): on paid Premium, past the quota only with the coach's yes
+  const q = tier === "premium" ? await aiBilledQuota(me.team, deps.now) : null;
+  const extra = !!q && q.used >= q.included;
+  if (extra && body?.confirmExtra !== true) return err(402, "confirmExtra", { priceSek: aiOveragePrice(), included: q.included });
 
   const id = randomUUID();
   const model = aiModel();
@@ -128,12 +127,17 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
     reply = err(502, "failed");
   }
 
-  if (outcome !== "ok") await store.release(me.team, month);
-  else if (extra) await onExtraProposal(me.team);
-  await store.addTokens(me.team, month, tokens);
-  await store.log({ id, team: me.team, account: me.name, mode, model: served, tokens, outcome, extra: extra && outcome === "ok" });
+  // only a delivered proposal counts (and, beyond paid Premium's quota, is billed); a failed
+  // count never takes back a proposal the call has already paid for
+  let billed = 0;
+  if (outcome === "ok") {
+    try { billed = (await reportAiUsage(me.team, 1, deps.now)).billed; }
+    catch (e) { console.error("[ai:usage] AI_USAGE_NOT_COUNTED", { id, team: me.team, errorClass: e instanceof Error ? e.constructor.name : "unknown" }); }
+  }
+  const beyond = outcome === "ok" && (extra || billed > 0);
+  await aiRequests().log({ id, team: me.team, account: me.name, mode, model: served, tokens, outcome, extra: beyond });
   // usage only: no description, no play
-  console.info("[ai:usage]", { id, team: me.team, mode, model: served, outcome, extra: extra && outcome === "ok", ...tokens });
+  console.info("[ai:usage]", { id, team: me.team, mode, model: served, outcome, extra: beyond, ...tokens });
   return { status: reply.status, body: { ...reply.body, ...(await counts(me.team, tier, deps.now)) } };
 }
 
@@ -141,6 +145,6 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
 export async function accepted(me: Me | null, id: unknown): Promise<Reply> {
   if (!me) return err(401, "unauthorized");
   if (me.role !== "admin") return err(403, "forbidden");
-  if (typeof id !== "string" || !(await aiUsage().accept(me.team, id))) return err(404, "notFound");
+  if (typeof id !== "string" || !(await aiRequests().accept(me.team, id))) return err(404, "notFound");
   return { status: 200, body: { ok: true } };
 }

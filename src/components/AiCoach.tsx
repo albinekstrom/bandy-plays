@@ -3,13 +3,15 @@
    server asks Claude (src/lib/aiCoach) and the proposal plays on a preview rink. Nothing is
    saved before "Använd förslaget": a new play then goes through POST /api/plays, next steps
    through the editor's own commit and autosave (onAccept). */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type MouseEvent } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { Piece, PlayData, Step } from "@/lib/types";
 import { useT } from "@/lib/i18n/client";
 import PlayPreview from "./PlayPreview";
 import Rich from "./Rich";
 
+/* month, used, included and priceSek only when proposals beyond the quota are billed (paid Premium) */
 type Status = { tier: "premium" | "unlimited"; configured: boolean; month?: string; used?: number; included?: number; priceSek?: number };
 type Proposal =
   | { id: string; mode: "new"; name: string; data: PlayData }
@@ -17,10 +19,12 @@ type Proposal =
 
 export type NextProps = { playId: string; name: string; pieces: Piece[]; steps: Step[]; sport?: string };
 
-export default function AiCoach({ open, onClose, onAccept }: {
+export default function AiCoach({ open, onClose, onAccept, onLeave }: {
   /** The open play's line being edited ("next steps"), or nothing for a new play. */
   open?: NextProps;
   onClose: () => void;
+  /** The editor's way out through a link (saves first). */
+  onLeave?: (e: MouseEvent<HTMLAnchorElement>) => void;
   /** Next steps: put them in the play; false when the play changed meanwhile. */
   onAccept?: (base: number, steps: Step[]) => boolean;
 }) {
@@ -31,6 +35,7 @@ export default function AiCoach({ open, onClose, onAccept }: {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [locked, setLocked] = useState(false); // the team has no Premium
   const [confirm, setConfirm] = useState(false);
   const [proposal, setProposal] = useState<Proposal | null>(null);
 
@@ -40,6 +45,7 @@ export default function AiCoach({ open, onClose, onAccept }: {
       const body = await res.json().catch(() => ({}));
       if (!live) return;
       if (res.ok) setStatus(body as Status);
+      else if (body.error === "notAllowed") setLocked(true);
       else setError(t.ai.errors[body.error] ?? t.ai.errors.other);
     }).catch(() => { if (live) setError(t.ai.errors.other); });
     return () => { live = false; };
@@ -54,7 +60,7 @@ export default function AiCoach({ open, onClose, onAccept }: {
   // one yes a month for proposals beyond the included ones, remembered in this browser
   const extraKey = status?.month ? `lovtac-ai-extra:${status.month}` : null;
   const saidYes = () => !!extraKey && localStorage.getItem(extraKey) === "1";
-  const willCost = status?.tier === "premium" && (status.used ?? 0) >= (status.included ?? 0);
+  const willCost = status?.included !== undefined && (status.used ?? 0) >= status.included;
 
   async function ask(yes = false) {
     if (yes && extraKey) localStorage.setItem(extraKey, "1");
@@ -71,7 +77,12 @@ export default function AiCoach({ open, onClose, onAccept }: {
       });
       const body = await res.json().catch(() => ({}));
       if (body.tier) setStatus(s => (s ? { ...s, ...body } : s));
-      if (res.status === 402) { if (extraKey) localStorage.removeItem(extraKey); setConfirm(true); }
+      if (res.status === 402) {
+        if (extraKey) localStorage.removeItem(extraKey);
+        setStatus(s => (s ? { ...s, priceSek: body.priceSek ?? s.priceSek } : s));
+        setConfirm(true);
+      }
+      else if (body.error === "notAllowed") setLocked(true);
       else if (!res.ok) setError(t.ai.errors[body.error] ?? t.ai.errors.other);
       else setProposal(body as Proposal);
     } catch {
@@ -104,7 +115,7 @@ export default function AiCoach({ open, onClose, onAccept }: {
   const preview: { data: PlayData; name: string } | null = !proposal ? null
     : proposal.mode === "new" ? { data: proposal.data, name: proposal.name }
     : { data: { pieces: open!.pieces, steps: proposal.steps, sport: open!.sport }, name: open!.name };
-  const left = status?.tier === "premium" ? Math.max(0, (status.included ?? 0) - (status.used ?? 0)) : null;
+  const left = status?.included !== undefined ? Math.max(0, status.included - (status.used ?? 0)) : null;
   const usable = !!status?.configured;
 
   return (
@@ -127,6 +138,7 @@ export default function AiCoach({ open, onClose, onAccept }: {
         )}
         {left !== null && status && <p className="ai-count">{t.ai.included(left, status.included ?? 0, status.priceSek ?? 0)}</p>}
         {busy && <p className="ai-busy" role="status">{t.ai.busy}</p>}
+        {locked && <p className="msg" role="alert">{t.ai.errors.notAllowed} <Link href="/premium" onClick={onLeave}>{t.ai.toPremium}</Link></p>}
         {error && <p className="msg" role="alert">{error}</p>}
         {confirm && !busy ? (
           <div className="ai-confirm" role="alert">

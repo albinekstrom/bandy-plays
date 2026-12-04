@@ -999,6 +999,7 @@ export const en: Dict = {
     confirmYes: (price: number) => `Draw the proposal (${price} SEK)`,
     privacy: "The description and the play are sent to Anthropic (Claude) to make the proposal. [Privacy policy](/integritet)",
     loading: "Loading …",
+    toPremium: "About Premium",
     errors: {
       notSetUp: "AI proposals aren't set up yet. Tell whoever runs Lovtac.",
       notAllowed: "AI proposals are part of Premium.",

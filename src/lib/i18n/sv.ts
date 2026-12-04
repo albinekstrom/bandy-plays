@@ -1009,6 +1009,7 @@ export const sv = {
     confirmYes: (price: number) => `Rita förslaget (${price} kr)`,
     privacy: "Beskrivningen och spelet skickas till Anthropic (Claude) för att göra förslaget. [Integritetspolicy](/integritet)",
     loading: "Hämtar …",
+    toPremium: "Läs om Premium",
     errors: {
       notSetUp: "AI-förslag är inte inställt än. Säg till den som sköter Lovtac.",
       notAllowed: "AI-förslag ingår i Premium.",

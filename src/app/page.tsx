@@ -14,7 +14,6 @@ import EmptyState from "@/components/EmptyState";
 import { shortWhen } from "@/lib/when";
 import NewPlayButton from "@/components/NewPlayButton";
 import { AiNewPlayButton } from "@/components/AiCoach";
-import { aiAllowed } from "@/lib/aiCoach/access";
 import PlayList from "@/components/PlayList";
 import AppHeader from "@/components/AppHeader";
 import { shownAs } from "@/lib/clubLogin";
@@ -66,13 +65,12 @@ export default async function Home() {
   const shared = admin ? await u.teamPlays(me.team) : [];
   const counts = await comments().counts(plays.map(p => p.id));
   const premium = admin ? await teamPremium(me.team) : null; // a failed payment or a trial's last days
-  const ai = admin && await aiAllowed(me.team);
   const now = new Date();
   return (
     <main className="page">
       <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" actions={admin && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
-        {ai && <AiNewPlayButton />}
+        <AiNewPlayButton />
         <NewPlayButton />
       </>} />
       <PremiumNotice t={t} premium={premium} tag={tag} />

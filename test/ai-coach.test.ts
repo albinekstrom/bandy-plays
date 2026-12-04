@@ -4,14 +4,16 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-/* The AI coach (src/lib/aiCoach): the draft -> play conversion and its checks, the gate, the
-   month's count and the server side with a stand-in for the Claude client (no API calls).
-   File stores, in a scratch directory. */
+/* The AI coach (src/lib/aiCoach): the draft -> play conversion and its checks, the gate (the
+   team's plan), the month's count and billing (billing.ts) and the server side with a stand-in
+   for the Claude client (no API calls, Stripe's stubbed). File stores, in a scratch directory. */
 let draft: typeof import("../src/lib/aiCoach/draft");
 let fixture: typeof import("../src/lib/aiCoach/fixture");
 let access: typeof import("../src/lib/aiCoach/access");
 let usage: typeof import("../src/lib/aiCoach/usage");
 let handler: typeof import("../src/lib/aiCoach/handler");
+let billing: typeof import("../src/lib/billing");
+let plans: typeof import("../src/lib/plans");
 let prompt: typeof import("../src/lib/aiCoach/prompt");
 let play: typeof import("../src/lib/play");
 let schema: typeof import("../src/lib/schema");
@@ -26,6 +28,10 @@ before(async () => {
   access = await import("../src/lib/aiCoach/access");
   usage = await import("../src/lib/aiCoach/usage");
   handler = await import("../src/lib/aiCoach/handler");
+  billing = await import("../src/lib/billing");
+  plans = await import("../src/lib/plans");
+  // "first": Fri premium (unlimited AI) for the tests that aren't about the plan
+  await plans.plans().set("first", { status: "gift", ends: null }, "olof", "gift");
   prompt = await import("../src/lib/aiCoach/prompt");
   play = await import("../src/lib/play");
   schema = await import("../src/lib/schema");
@@ -33,8 +39,13 @@ before(async () => {
 });
 
 beforeEach(() => {
-  for (const k of ["AI_COACH_TEAMS", "AI_COACH_PREMIUM_TEAMS", "AI_QUOTA_INCLUDED", "AI_DAILY_CEILING", "AI_OVERAGE_SEK", "AI_MODEL", "AI_EFFORT"]) delete process.env[k];
+  for (const k of ["AI_COACH_TEAMS", "AI_QUOTA_INCLUDED", "AI_DAILY_CEILING", "PRICE_AI_OVERAGE_SEK", "AI_MODEL", "AI_EFFORT", "STRIPE_SECRET_KEY", "STRIPE_PRICE_ID"]) delete process.env[k];
 });
+
+let at = 0;
+/** A team on Stripe's Premium (or Obegränsad), as the webhook stores it. */
+const stripeTeam = (team: string, tier: "premium" | "premium_unlimited" = "premium") =>
+  plans.plans().applyStripe(team, { plan: { status: "premium", ends: null }, tier, customer: "cus_" + team, subscription: "sub_" + team, eventAt: ++at, eventId: `evt_ai_${at}`, reason: "test" });
 
 const clone = <T>(v: T): T => JSON.parse(JSON.stringify(v));
 
@@ -169,37 +180,25 @@ test("the system prompt is frozen: the same bytes every time, no date, sizes fro
 
 /* ---------- the gate ---------- */
 
-test("aiTier / aiAllowed: the first team and AI_COACH_TEAMS unlimited, AI_COACH_PREMIUM_TEAMS premium, others none", async () => {
-  assert.equal(await access.aiTier("first"), "unlimited");
-  assert.equal(await access.aiAllowed("first"), true);
-  assert.equal(await access.aiAllowed("t2"), false);
-  assert.equal(await access.aiAllowed(""), false);
-  process.env.AI_COACH_TEAMS = " t2 , t3";
-  process.env.AI_COACH_PREMIUM_TEAMS = "t4";
-  assert.equal(await access.aiTier("t3"), "unlimited");
-  assert.equal(await access.aiTier("t4"), "premium");
-  assert.equal(await access.aiTier("t5"), null);
-  assert.equal(access.includedPerMonth(), 30);
-  assert.equal(access.overageSek(), 2);
+test("aiTier: the team's plan; Obegränsad and Fri premium unlimited, Premium and a trial premium, Gratis none", async () => {
+  assert.equal(await access.aiTier("first"), "unlimited"); // Fri premium
+  await stripeTeam("tu", "premium_unlimited");
+  assert.equal(await access.aiTier("tu"), "unlimited");
+  await stripeTeam("tpp");
+  assert.equal(await access.aiTier("tpp"), "premium");
+  await plans.plans().set("ttr", { status: "trial", ends: "2099-01-01" }, "olof", "trial");
+  assert.equal(await access.aiTier("ttr"), "premium");
+  await plans.plans().set("tend", { status: "trial", ends: "2020-01-01" }, "olof", "trial");
+  assert.equal(await access.aiTier("tend"), null); // the trial is over
+  assert.equal(await access.aiTier("t2"), null); // Gratis
+  assert.equal(await access.aiTier(""), null);
   assert.equal(access.dailyCeiling(), 60);
-  process.env.AI_QUOTA_INCLUDED = "nonsense";
-  assert.equal(access.includedPerMonth(), 30);
-});
-
-/* ---------- the month's count ---------- */
-
-test("the month is Stockholm's: a proposal late on New Year's Eve (UTC) counts in January", async () => {
-  assert.equal(usage.monthOf(new Date("2026-12-31T22:59:00Z")), "2026-12");
-  assert.equal(usage.monthOf(new Date("2026-12-31T23:30:00Z")), "2027-01"); // 00:30 in Stockholm
-  assert.equal(usage.monthOf(new Date("2026-06-30T22:30:00Z")), "2026-07"); // summer time
-  const s = usage.aiUsage();
-  assert.equal(await s.reserve("rollover", "2026-12"), 1);
-  assert.equal(await s.reserve("rollover", "2026-12"), 2);
-  assert.equal(await s.reserve("rollover", "2027-01"), 1); // a new month starts over
-  await s.release("rollover", "2026-12");
-  await s.addTokens("rollover", "2026-12", { input: 10, output: 20, cacheRead: 30, cacheWrite: 5 });
-  assert.deepEqual(await s.usage("rollover", "2026-12"), { requests: 1, input: 10, output: 20, cacheRead: 30, cacheWrite: 5 });
-  assert.deepEqual(await s.usage("rollover", "2027-02"), { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+  // local dev only: AI_COACH_TEAMS gives a team the AI coach whatever its plan
+  process.env.AI_COACH_TEAMS = " t2 , t3";
+  assert.equal(await access.aiTier("t3"), "unlimited");
+  const env = process.env as Record<string, string | undefined>, node = env.NODE_ENV;
+  env.NODE_ENV = "production";
+  try { assert.equal(await access.aiTier("t3"), null); } finally { env.NODE_ENV = node; }
 });
 
 /* ---------- the server side ---------- */
@@ -240,13 +239,13 @@ test("a proposal: the call as the docs say, a play that can be saved, usage logg
   assert.equal(p.output_config.format.type, "json_schema");
   assert.deepEqual(p.system[0].cache_control, { type: "ephemeral" });
   assert.ok(p.messages[0].content.includes("kontring via vänsterkanten"));
-  const log = (await usage.aiUsage().requests("first")).find(x => x.id === r.body.id)!;
+  const log = (await usage.aiRequests().requests("first")).find(x => x.id === r.body.id)!;
   assert.equal(log.outcome, "ok");
   assert.equal(log.account, "bo");
   assert.equal(log.tokens.output, 1800);
   assert.ok(!JSON.stringify(log).includes("vänsterkanten"));
   assert.equal((await handler.accepted(trainer("first", "bo"), r.body.id)).status, 200);
-  assert.equal((await usage.aiUsage().requests("first")).find(x => x.id === r.body.id)!.accepted, true);
+  assert.equal((await usage.aiRequests().requests("first")).find(x => x.id === r.body.id)!.accepted, true);
   assert.equal((await handler.accepted(trainer("t9"), r.body.id)).status, 404); // another team's
   assert.equal((await handler.accepted({ name: "laget", role: "team", team: "first" }, r.body.id)).status, 403);
 });
@@ -263,8 +262,7 @@ test("next steps need a play the trainer may see, and come back as the line from
 });
 
 test("a refused, cut off or broken answer is reported, not counted, and nothing else happens", async () => {
-  const s = usage.aiUsage(), month = usage.monthOf();
-  process.env.AI_COACH_PREMIUM_TEAMS = "tr";
+  await stripeTeam("tr");
   const msg = (stop: string, text: string) => ({ beta: { messages: { stream: () => ({ finalMessage: async () => ({ model: "m", stop_reason: stop, content: [{ type: "text", text }], usage: { input_tokens: 5, output_tokens: 7 } }) }) } } });
   for (const [stop, text, err] of [["refusal", "", "refused"], ["max_tokens", "{\"ti", "tooLong"], ["end_turn", "{}", "invalid"], ["end_turn", "nope", "invalid"]]) {
     const r = await handler.suggest(trainer("tr", "dan"), ask(), deps({ client: msg(stop, text) as never }));
@@ -276,31 +274,55 @@ test("a refused, cut off or broken answer is reported, not counted, and nothing 
   assert.deepEqual([r.status, r.body.error], [422, "invalid"]);
   const thrown = { beta: { messages: { stream: () => ({ finalMessage: async () => { throw new Error("boom"); } }) } } };
   assert.equal((await handler.suggest(trainer("tr", "dan"), ask(), deps({ client: thrown }))).status, 502);
-  const u = await s.usage("tr", month);
-  assert.equal(u.requests, 0); // nothing delivered
-  assert.equal(u.output, 7 * 4 + 1800); // but every call's tokens are kept
-  assert.deepEqual((await s.requests("tr")).map(x => x.outcome), ["error", "invalid", "invalid", "invalid", "tooLong", "refused"]);
+  assert.equal(await billing.aiUsage("tr"), 0); // nothing delivered, nothing counted
+  const logged = await usage.aiRequests().requests("tr");
+  assert.deepEqual(logged.map(x => x.outcome), ["error", "invalid", "invalid", "invalid", "tooLong", "refused"]);
+  assert.equal(logged.reduce((n, x) => n + x.tokens.output, 0), 7 * 4 + 1800); // but every call's tokens are kept
 });
 
-test("premium: past the included proposals only after the coach's yes, each one reported once", async () => {
-  process.env.AI_COACH_PREMIUM_TEAMS = "tp";
+test("paid Premium: past the included proposals only after the coach's yes, each one billed once at its price", async () => {
+  await stripeTeam("tp");
   process.env.AI_QUOTA_INCLUDED = "2";
-  process.env.AI_OVERAGE_SEK = "3";
-  const me = trainer("tp", "eva");
-  for (let i = 0; i < 2; i++) assert.equal((await handler.suggest(me, ask(), deps())).status, 200);
-  const st = await handler.status(me, { client: fixture.fakeClient() });
-  assert.deepEqual([st.body.tier, st.body.used, st.body.included, st.body.priceSek], ["premium", 2, 2, 3]);
-  const no = await handler.suggest(me, ask(), deps());
-  assert.deepEqual([no.status, no.body.error, no.body.priceSek], [402, "confirmExtra", 3]);
-  const yes = await handler.suggest(me, { ...ask(), confirmExtra: true }, deps());
-  assert.equal(yes.status, 200);
-  assert.equal(yes.body.used, 3);
-  const logged = await usage.aiUsage().requests("tp");
-  assert.deepEqual(logged.map(x => x.extra), [true, false, false]);
-  // unlimited never asks and shows no count
-  const un = await handler.suggest(trainer("first", "fia"), ask(), deps());
-  assert.equal(un.status, 200);
-  assert.equal(un.body.used, undefined);
+  process.env.PRICE_AI_OVERAGE_SEK = "3";
+  process.env.STRIPE_SECRET_KEY = "sk_test_k";
+  process.env.STRIPE_PRICE_ID = "price_p";
+  const sent: Record<string, string>[] = [];
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = (async (url: string | URL, init?: RequestInit) => {
+    assert.equal(String(url), "https://api.stripe.com/v1/billing/meter_events");
+    sent.push(Object.fromEntries(new URLSearchParams(String(init?.body))));
+    return new Response("{}", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const me = trainer("tp", "eva");
+    for (let i = 0; i < 2; i++) assert.equal((await handler.suggest(me, ask(), deps())).status, 200);
+    const st = await handler.status(me, { client: fixture.fakeClient() });
+    assert.deepEqual([st.body.tier, st.body.used, st.body.included, st.body.priceSek, st.body.month], ["premium", 2, 2, 3, billing.usagePeriod()]);
+    assert.equal(sent.length, 0); // the included ones
+    const no = await handler.suggest(me, ask(), deps());
+    assert.deepEqual([no.status, no.body.error, no.body.priceSek], [402, "confirmExtra", 3]);
+    assert.equal(await billing.aiUsage("tp"), 2); // asking isn't counted
+    const yes = await handler.suggest(me, { ...ask(), confirmExtra: true }, deps());
+    assert.equal(yes.status, 200);
+    assert.equal(yes.body.used, 3);
+    assert.deepEqual(sent.map(x => [x.identifier, x["payload[value]"]]), [[`ai:tp:${billing.usagePeriod()}:p3`, "1"]]);
+    const logged = await usage.aiRequests().requests("tp");
+    assert.deepEqual(logged.map(x => x.extra), [true, false, false]);
+  } finally { globalThis.fetch = realFetch; }
+});
+
+test("a trial and the unlimited tiers never ask and show no count; Gratis gets no proposal", async () => {
+  process.env.AI_QUOTA_INCLUDED = "0";
+  await plans.plans().set("tt", { status: "trial", ends: "2099-01-01" }, "olof", "trial");
+  const tr = await handler.suggest(trainer("tt", "fia"), ask(), deps());
+  assert.equal(tr.status, 200);
+  assert.deepEqual([tr.body.tier, tr.body.used], ["premium", undefined]);
+  await stripeTeam("tun", "premium_unlimited");
+  const un = await handler.suggest(trainer("tun", "gus"), ask(), deps());
+  assert.deepEqual([un.status, un.body.tier, un.body.used], [200, "unlimited", undefined]);
+  assert.equal(await billing.aiUsage("tun"), 1); // counted all the same
+  const free = await handler.status(trainer("tfree"), { client: fixture.fakeClient() });
+  assert.deepEqual([free.status, free.body.error], [403, "notAllowed"]);
 });
 
 test("fair use: per user in 10 minutes, per team in a day", async () => {
