@@ -172,12 +172,3 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
   );
 }
 
-/** The "AI-förslag" button next to "Nytt spel" on the home page. */
-export function AiNewPlayButton() {
-  const t = useT();
-  const [openPanel, setOpenPanel] = useState(false);
-  return <>
-    <button className="btn ghost" type="button" onClick={() => setOpenPanel(true)}>{t.ai.button}</button>
-    {openPanel && <AiCoach onClose={() => setOpenPanel(false)} />}
-  </>;
-}

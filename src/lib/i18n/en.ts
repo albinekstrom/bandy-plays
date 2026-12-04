@@ -73,6 +73,8 @@ export const en: Dict = {
     roleWord: { admin: "coach", player: "player", team: "the team" } as Record<string, string>,
     logout: "Sign out",
     newPlay: "New play",
+    newBlank: "Blank rink",
+    newWithAi: "With an AI suggestion",
     noPlays: "No plays yet.",
     noPlaysTeam: "The coaches have not shared any plays with the team yet.",
     firstPlay: "Draw your first play",

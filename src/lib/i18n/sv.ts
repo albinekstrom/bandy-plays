@@ -75,6 +75,8 @@ export const sv = {
     roleWord: { admin: "tränare", player: "spelare", team: "laget" } as Record<string, string>,
     logout: "Logga ut",
     newPlay: "Nytt spel",
+    newBlank: "Tom plan",
+    newWithAi: "Med AI-förslag",
     noPlays: "Inga spel än.",
     noPlaysTeam: "Tränarna har inte delat några spel med laget än.",
     firstPlay: "Rita ert första spel",

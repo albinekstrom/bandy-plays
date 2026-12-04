@@ -13,7 +13,6 @@ import { intlTag } from "@/lib/i18n";
 import EmptyState from "@/components/EmptyState";
 import { shortWhen } from "@/lib/when";
 import NewPlayButton from "@/components/NewPlayButton";
-import { AiNewPlayButton } from "@/components/AiCoach";
 import PlayList from "@/components/PlayList";
 import AppHeader from "@/components/AppHeader";
 import { shownAs } from "@/lib/clubLogin";
@@ -70,7 +69,6 @@ export default async function Home() {
     <main className="page">
       <AppHeader t={t} team={teamName} me={me} shown={await shownAs(u, me.name)} current="plays" actions={admin && <>
         <ShareTeam plays={plays.map(p => ({ id: p.id, name: p.name }))} shared={shared} url={url} qr={qr} />
-        <AiNewPlayButton />
         <NewPlayButton />
       </>} />
       <PremiumNotice t={t} premium={premium} tag={tag} />

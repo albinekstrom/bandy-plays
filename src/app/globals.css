@@ -267,6 +267,7 @@ select.field{appearance:auto}
 .play-meta:empty{display:none}
 .play-shared,.play-comments{display:inline-flex;align-items:center;gap:6px;color:var(--natt)}
 .play-shared{font-weight:600}
+.newplay{position:relative;display:inline-flex}
 .pmenu-btn{display:flex;align-items:center;justify-content:center;width:var(--h-md);min-width:var(--h-md);padding:0;background:#fff;text-indent:0}
 .pmenu-btn[aria-expanded="true"]{background:var(--natt);color:#fff}
 .pmenu-list{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:240px;display:flex;flex-direction:column;padding:6px 0;
