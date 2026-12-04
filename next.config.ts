@@ -52,6 +52,8 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: securityHeaders },
+      // the service worker (public/sw.js): always checked for a newer one
+      { source: "/sw.js", headers: [{ key: "Cache-Control", value: "no-cache" }] },
       { source: "/platform", headers: platformHeaders },
       { source: "/platform/:path*", headers: platformHeaders },
     ];

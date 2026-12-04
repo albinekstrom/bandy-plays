@@ -48,6 +48,7 @@ const PATHS = {
   lock: "M5 11h14v10H5zM8 11V7.5a4 4 0 0 1 8 0V11",
   open: "M4 12h15M13 6l6 6-6 6",
   phone: "M7 2.5h10v19H7zM11 18.5h2",
+  save: "M12 4v11M7 10l5 5 5-5M4 20h16", // keep on this device (offline)
 } satisfies Record<string, string | readonly Part[]>;
 
 /* dots need a wider pen to read as dots */
