@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Barlow, Barlow_Condensed } from "next/font/google";
 import "./globals.css";
 import UpdateNotice from "@/components/UpdateNotice";
+import OfflineStatus from "@/components/OfflineStatus";
 import { I18nProvider } from "@/lib/i18n/client";
 import { getT, locale } from "@/lib/i18n/server";
 
@@ -29,6 +30,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
         <I18nProvider locale={lang}>
           {children}
           <UpdateNotice />
+          <OfflineStatus />
         </I18nProvider>
       </body>
     </html>
