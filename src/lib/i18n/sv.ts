@@ -394,7 +394,7 @@ export const sv = {
             "behandlar uppgifterna bara enligt klubbens dokumenterade instruktioner, det vill säga genom att tillhandahålla tjänsten som klubben använder den;",
             "ser till att de som behandlar uppgifterna har tystnadsplikt;",
             "skyddar uppgifterna med lämpliga tekniska och organisatoriska åtgärder;",
-            "anlitar bara de godkända underbiträdena Vercel, Neon och Resend, och informerar klubben innan ett underbiträde byts eller läggs till, så att klubben kan invända;",
+            "anlitar bara de godkända underbiträdena Vercel, Neon, Resend och Anthropic (bara för AI-förslag), och informerar klubben innan ett underbiträde byts eller läggs till, så att klubben kan invända;",
             "hjälper klubben att svara på de registrerades begäranden och meddelar klubben utan onödigt dröjsmål vid en personuppgiftsincident;",
             "raderar eller lämnar tillbaka uppgifterna när klubben slutar använda tjänsten;",
             "ger klubben den information som behövs för att visa att detta följs.",

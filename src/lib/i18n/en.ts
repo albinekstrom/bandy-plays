@@ -393,7 +393,7 @@ export const en: Dict = {
             "processes the data only on the club's documented instructions, that is, by providing the service as the club uses it;",
             "ensures that the people processing the data are bound by confidentiality;",
             "protects the data with appropriate technical and organisational measures;",
-            "uses only the approved sub-processors Vercel, Neon and Resend, and informs the club before a sub-processor is replaced or added, so the club can object;",
+            "uses only the approved sub-processors Vercel, Neon, Resend and Anthropic (only for AI proposals), and informs the club before a sub-processor is replaced or added, so the club can object;",
             "helps the club answer requests from data subjects and notifies the club without undue delay of a personal data breach;",
             "deletes or returns the data when the club stops using the service;",
             "gives the club the information needed to show that all this is followed.",
