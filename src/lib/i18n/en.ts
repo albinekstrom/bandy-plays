@@ -356,7 +356,8 @@ export const en: Dict = {
           after: ["We sell no data and use it for nothing else."],
         },
         { h: "Cookies", p: ["Only essential cookies: a sign-in cookie and a language cookie (lang). That is why there is no cookie banner. Some choices, such as text size, 3D surroundings, your comment name and the demo plays, are kept only in your browser."] },
-        { h: "Where the data is", p: ["The web service runs at **Vercel** in Frankfurt (fra1) and the database at **Neon** (Postgres) in Frankfurt (AWS eu-central-1). Password-reset e-mail is sent through **Resend** from Ireland (AWS eu-west-1). They are our only sub-processors. All three are US companies; any transfer to the US relies on the EU–US Data Privacy Framework or the European Commission's standard contractual clauses."] },
+        { h: "Where the data is", p: ["The web service runs at **Vercel** in Frankfurt (fra1) and the database at **Neon** (Postgres) in Frankfurt (AWS eu-central-1). Password-reset e-mail is sent through **Resend** from Ireland (AWS eu-west-1). They, and Anthropic for AI proposals (below), are our only sub-processors. All four are US companies; any transfer to the US relies on the EU–US Data Privacy Framework or the European Commission's standard contractual clauses."] },
+        { h: "AI proposals", p: ["When a coach uses AI proposals, the description he types and the play (the players' positions and the step texts) are sent to **Anthropic** (Claude API) to make the proposal. Anthropic does not use the data to train its models. AI proposals are only available to teams with Premium. We don't keep the description, only how many proposals the team made and how large they were, for billing and to improve the feature."] },
         {
           h: "How long",
           list: [

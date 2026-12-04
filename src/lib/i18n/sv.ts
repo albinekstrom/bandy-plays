@@ -357,7 +357,8 @@ export const sv = {
           after: ["Vi säljer inga uppgifter och använder dem inte till något annat."],
         },
         { h: "Kakor", p: ["Bara nödvändiga kakor: en inloggningskaka och en språkkaka (lang). Därför visas ingen kakbanner. Vissa val, som textstorlek, 3D-miljö, ditt kommentarsnamn och demospelen, sparas bara i din webbläsare."] },
-        { h: "Var uppgifterna finns", p: ["Webbtjänsten körs hos **Vercel** i Frankfurt (fra1) och databasen hos **Neon** (Postgres) i Frankfurt (AWS eu-central-1). E-post för att återställa lösenord skickas via **Resend** från Irland (AWS eu-west-1). De är våra enda underbiträden. Alla tre är amerikanska företag; om uppgifter förs över till USA sker det med stöd av EU–US Data Privacy Framework eller EU-kommissionens standardavtalsklausuler."] },
+        { h: "Var uppgifterna finns", p: ["Webbtjänsten körs hos **Vercel** i Frankfurt (fra1) och databasen hos **Neon** (Postgres) i Frankfurt (AWS eu-central-1). E-post för att återställa lösenord skickas via **Resend** från Irland (AWS eu-west-1). De, och Anthropic för AI-förslag (nedan), är våra enda underbiträden. Alla fyra är amerikanska företag; om uppgifter förs över till USA sker det med stöd av EU–US Data Privacy Framework eller EU-kommissionens standardavtalsklausuler."] },
+        { h: "AI-förslag", p: ["När en tränare använder AI-förslag skickas beskrivningen han skriver och spelet (spelarnas positioner och stegens texter) till **Anthropic** (Claude API) för att göra förslaget. Anthropic använder inte uppgifterna för att träna sina modeller. AI-förslag finns bara för lag med Premium. Vi sparar inte beskrivningen, bara hur många förslag laget gjort och hur stora de var, för fakturering och för att förbättra funktionen."] },
         {
           h: "Hur länge",
           list: [
