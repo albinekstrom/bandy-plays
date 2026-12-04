@@ -104,6 +104,21 @@ test("the quota counts only proposals made on paid Premium: a team moving to Pre
   assert.deepEqual(await Bl.reportAiUsage("ptq", 3, now), { used: 6, included: 3, billed: 0 });
 });
 
+test("aiBilledQuota: the Premium count and the quota on paid Premium only, for the AI coach's yes", async () => {
+  const now = new Date("2026-12-10T12:00:00Z");
+  await stripeTeam("pq", "premium_unlimited");
+  await Bl.reportAiUsage("pq", 2, now); // not on paid Premium: not against the quota
+  assert.equal(await Bl.aiBilledQuota("pq", now), null);
+  await stripeTeam("pq", "premium");
+  assert.deepEqual(await Bl.aiBilledQuota("pq", now), { used: 0, included: 3 });
+  await Bl.reportAiUsage("pq", 3, now);
+  assert.deepEqual(await Bl.aiBilledQuota("pq", now), { used: 3, included: 3 });
+  assert.deepEqual(await Bl.aiBilledQuota("pq", new Date("2027-01-02T12:00:00Z")), { used: 0, included: 3 }); // a new month
+  await P.plans().set("pqt", { status: "trial", ends: "2099-01-01" }, "olof", "trial");
+  assert.equal(await Bl.aiBilledQuota("pqt", now), null); // a trial is never billed
+  assert.equal(await Bl.aiBilledQuota("nobody", now), null);
+});
+
 test("a failed meter event is tried again once; failing twice it is kept, shown and resent with the same identifier", async () => {
   const now = new Date("2026-12-04T12:00:00Z");
   await stripeTeam("pr", "premium");

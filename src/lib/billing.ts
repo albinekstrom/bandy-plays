@@ -1,6 +1,7 @@
-/* The AI coach's usage and what it costs (the AI coach itself is on its own branch; it calls
-   reportAiUsage() once per proposal made). Usage is counted per team and calendar month
-   (Stockholm) in table ai_usage: `used`, every proposal, and `premium_used`, those made while
+/* The AI coach's usage and what it costs (the AI coach, src/lib/aiCoach, calls reportAiUsage()
+   once per proposal delivered, and aiBilledQuota() before one to ask the coach's yes). Usage
+   is counted per team and calendar month (Stockholm) in table ai_usage: `used`, every
+   proposal, and `premium_used`, those made while
    the team paid for Premium (tier "premium", access.ts, through Stripe). Only those count
    against AI_QUOTA_INCLUDED, so a team that moves to Premium mid-month still gets its quota.
    Each proposal beyond it is sent to Stripe as a Billing Meter event (STRIPE_AI_METER_EVENT)
@@ -27,6 +28,8 @@ interface UsageStore {
       both counts after. */
   add(team: string, period: string, n: number, premium: boolean): Promise<{ used: number; premiumUsed: number }>;
   get(team: string, period: string): Promise<number>;
+  /** Both counts for `period`, as add() returns them. */
+  counts(team: string, period: string): Promise<{ used: number; premiumUsed: number }>;
   addFailure(f: Omit<MeterFailure, "id" | "at">): Promise<void>;
   /** Not yet resent, oldest first. */
   failures(): Promise<MeterFailure[]>;
@@ -56,6 +59,10 @@ const fileStore: UsageStore = {
     });
   },
   async get(team, period) { return (await readFile()).usage[`${team}|${period}`] ?? 0; },
+  async counts(team, period) {
+    const u = (await readFile()).usage, k = `${team}|${period}`;
+    return { used: u[k] ?? 0, premiumUsed: u[`${k}|premium`] ?? 0 };
+  },
   async addFailure(f) {
     await locked(FILE, async () => {
       const d = await readFile();
@@ -115,6 +122,11 @@ function neonStore(url: string): UsageStore {
       const rows = (await sql`SELECT used FROM ai_usage WHERE team_id = ${team} AND period = ${period}`) as { used: number }[];
       return Number(rows[0]?.used ?? 0);
     },
+    async counts(team, period) {
+      await init();
+      const rows = (await sql`SELECT used, premium_used FROM ai_usage WHERE team_id = ${team} AND period = ${period}`) as { used: number; premium_used: number }[];
+      return { used: Number(rows[0]?.used ?? 0), premiumUsed: Number(rows[0]?.premium_used ?? 0) };
+    },
     async addFailure(f) {
       await init();
       await sql`INSERT INTO ai_meter_failures (team_id, customer, value, identifier, error) VALUES (${f.team}, ${f.customer}, ${f.value}, ${f.identifier}, ${f.error})
@@ -158,6 +170,25 @@ export type AiUsage = {
   billed: number;
 };
 
+/** The team's premium now, its Stripe customer, and whether it pays for Premium through Stripe
+    (a trial has no customer, a gift is unlimited): only then is a proposal beyond the quota billed. */
+async function payerOf(team: string, now: Date) {
+  const row = await plans().get(team);
+  const p = premiumOf(row ?? DEFAULT_PLAN, todayIn(now));
+  const customer = row?.stripe.customer ?? null;
+  const paying = p.premium && p.tier === "premium" && STRIPE_STATUSES.includes(p.status) && !!customer;
+  return { p, customer, paying };
+}
+
+/** Where the team stands before its next proposal (the AI coach asks, to get the coach's yes
+    first): on paid Premium, the month's proposals counted against the quota and the quota, and
+    the next one is billed once `used` >= `included`. null when no proposal would be billed
+    (Obegränsad, Fri premium, a trial, Gratis). */
+export async function aiBilledQuota(team: string, now: Date = new Date()): Promise<{ used: number; included: number } | null> {
+  if (!(await payerOf(team, now)).paying) return null;
+  return { used: (await usage().counts(team, usagePeriod(now))).premiumUsed, included: aiQuota() };
+}
+
 const errorText = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 500);
 
 /** Count `count` AI proposals for the team and bill those beyond Premium's monthly quota.
@@ -166,11 +197,7 @@ const errorText = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 50
 export async function reportAiUsage(team: string, count = 1, now: Date = new Date()): Promise<AiUsage> {
   if (!Number.isInteger(count) || count < 1 || count > 1000) throw new Error("reportAiUsage: count must be 1-1000");
   const period = usagePeriod(now);
-  const row = await plans().get(team);
-  const p = premiumOf(row ?? DEFAULT_PLAN, todayIn(now));
-  const customer = row?.stripe.customer ?? null;
-  // paid Premium through Stripe (a trial has no customer, a gift is unlimited)
-  const paying = p.premium && p.tier === "premium" && STRIPE_STATUSES.includes(p.status) && !!customer;
+  const { p, customer, paying } = await payerOf(team, now);
   const { used, premiumUsed } = await usage().add(team, period, count, paying);
   if (p.tier !== "premium" || !p.premium) return { used, included: null, billed: 0 };
   const quota = aiQuota();
