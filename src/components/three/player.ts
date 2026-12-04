@@ -105,6 +105,8 @@ export interface Frame {
   ankle: [THREE.Vector3, THREE.Vector3]; yaw: [number, number];
   /** Where the hands hold the club: left (top), right (lower). */
   hand: [THREE.Vector3, THREE.Vector3];
+  /** The head turned from straight ahead: yaw (to his right) and pitch (up), radians. */
+  look: [number, number];
 }
 
 /* the stance: how far each part of the trunk leans forward (radians, about M's x) */
@@ -186,6 +188,7 @@ export function buildModelBody(m: PlayerModel, kitMap: THREE.Texture) {
   // per-player scratch, reused every frame
   const qM = BONES.map(() => new THREE.Quaternion()), pM = BONES.map(() => new THREE.Vector3());
   const q = new THREE.Quaternion(), qi = new THREE.Quaternion(), lean = new THREE.Quaternion(), roll = new THREE.Quaternion();
+  const nod = new THREE.Quaternion(), turn = new THREE.Quaternion();
   const a = new THREE.Vector3(), f = new THREE.Vector3(), v = new THREE.Vector3(), mid = new THREE.Vector3();
   const end = new THREE.Vector3(), hint = new THREE.Vector3(), grip = new THREE.Vector3();
   const LEG_BEND = [new THREE.Vector3(0.15, 0.2, 1), new THREE.Vector3(-0.15, 0.2, 1)];
@@ -226,8 +229,15 @@ export function buildModelBody(m: PlayerModel, kitMap: THREE.Texture) {
     set(B.pelvis, q.copy(roll).multiply(lean).multiply(m.restQ[B.pelvis]), v.set(-fr.roll * 0.04, fr.hipY + 0.03, -0.04));
     for (const n of ["spine_01", "spine_02", "spine_03", "neck_01", "Head"] as const) {
       lean.setFromAxisAngle(X, LEAN[n]);
-      roll.setFromAxisAngle(Z, fr.roll * (n === "Head" || n === "neck_01" ? 0.2 : 0.6));
-      set(B[n], q.copy(roll).multiply(lean).multiply(m.restQ[B[n]]));
+      const neck = n === "Head" || n === "neck_01";
+      roll.setFromAxisAngle(Z, fr.roll * (neck ? 0.2 : 0.6));
+      q.copy(roll).multiply(lean).multiply(m.restQ[B[n]]);
+      if (neck) {
+        // the gaze: the neck takes part of the turn, the head all of it (to the right is M's -y)
+        const k = n === "Head" ? 1 : 0.4;
+        q.premultiply(nod.setFromAxisAngle(X, -fr.look[1] * k)).premultiply(turn.setFromAxisAngle(Y, -fr.look[0] * k));
+      }
+      set(B[n], q);
     }
     // legs to the skates, the feet flat on them
     for (let s = 0; s < 2; s++) {

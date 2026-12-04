@@ -1,6 +1,7 @@
 "use client";
-/* Stand in a player's skates: the rink in 3D from his eye height, looking the way
-   he faces in the current step. Drag to turn the head. Teammates hidden behind
+/* Stand in a player's skates: the rink in 3D from his eye height, looking the way a
+   player looks: ahead along where he skates, the head turned to the ball when he can
+   (lib/gaze; every skater's head does the same). Drag to turn the head further. Teammates hidden behind
    someone get a ring; teammates off-screen get an arrow at the edge.
    The play can run in 3D (step by step or all of it), seen from his eyes or from
    a camera in the stands, behind our goal or above the rink. The scene is built
@@ -16,6 +17,7 @@ import { ballPoint, frameAt, plan as planMove, type Plan } from "@/lib/play";
 import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments";
 import { buildBall, buildRink } from "./three/rink";
 import { buildSkater, KIT_THEM, KIT_US } from "./three/skater";
+import { GAZE, angleDiff, damp, newGaze, smoothHeading, stepGaze, type Gaze } from "@/lib/gaze";
 import Icon from "./Icon";
 
 const EYE = 1.55; // eye height in a skating stance
@@ -109,6 +111,8 @@ interface Player {
   sk: ReturnType<typeof buildSkater>;
   t: number;          // stride clock
   moved: boolean;     // moved since the last frame: stride faster
+  heading: number;    // where his body faces (radians): his direction, smoothed
+  gaze: Gaze;
   self: boolean;
   tag: string;
   label: THREE.Sprite | null;
@@ -193,7 +197,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         onReady: () => { renderer.shadowMap.needsUpdate = true; dirty = true; },
       });
       scene.add(sk.root);
-      return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
+      return { id: pc.id, sk, t: 0, moved: false, heading: NaN, gaze: newGaze(), self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });
     let mates: Player[] = [];
     const drop = (s: THREE.Sprite | null) => { if (s) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); } };
@@ -221,6 +225,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
 
     const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
     let dirty = true, hudDirty = true, sight: Record<string, Status> | null = null;
+    let tick = 0; // seconds since the last apply() while playing; 0 = a jump (smoothing restarts)
 
     /** Put everything where the current pose says. */
     const apply = () => {
@@ -233,7 +238,8 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         if (!q) continue;
         p.moved ||= Math.abs(root.position.x - q.x) + Math.abs(root.position.z - q.y) > 1e-3;
         root.position.set(q.x, 0, q.y);
-        root.rotation.y = -q.dir * DEG;
+        p.heading = smoothHeading(p.heading, q.dir * DEG, tick);
+        root.rotation.y = -p.heading;
         p.label?.position.set(q.x, 2.05, q.y);
         p.chest.set(q.x, 1.15, q.y);
         if (p.rings) { p.rings[0].position.copy(p.chest); p.rings[1].position.copy(p.chest); }
@@ -316,9 +322,11 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       fx += (pose.ball[0] - fx) * a;
       fz += (pose.ball[1] - fz) * a;
       if (mode === "eyes") {
-        const q = pose.pos[viewerRef.current];
+        const q = pose.pos[viewerRef.current], me = players.find(p => p.self);
         if (q) from.set(q.x, EYE, q.y);
-        const yaw = (q ? q.dir * DEG : 0) + off.yaw, pitch = clamp(-0.12 + off.pitch, -1.2, 0.6);
+        // his gaze (body heading + head), and the drag on top
+        const yaw = (me && q ? me.heading + me.gaze.yaw : 0) + off.yaw;
+        const pitch = clamp((me ? me.gaze.pitch : GAZE.rest) + off.pitch, -1.2, 0.6);
         look.set(Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch), Math.sin(yaw) * Math.cos(pitch));
         camera.position.copy(from);
         camera.lookAt(at.copy(from).add(look));
@@ -414,7 +422,9 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       const t = end ? pl.plan.T : pl.t;
       const f = frameAt(pl.plan, t);
       poseRef.current = { pos: f.pos, ball: f.ball, holder: holderAt(pl.plan, t), lift: f.lift };
+      tick = dt;
       apply();
+      tick = 0;
       if (!end) return;
       const next = pl.idx + 1, all = live.current.steps;
       live.current.onStep(next);
@@ -427,21 +437,43 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     };
 
     /* ---------- the loop ---------- */
+    let drag: { x: number; y: number; yaw: number; pitch: number } | null = null; // see "drag" below
+    let lookHold = false; // a still framed by the dev hook below keeps its offset
+    const offV = { yaw: 0, pitch: 0 }; // the drag offset's rate while it eases back
     let raf = 0, last = performance.now(), lastHud = -1e9;
     const frame = (now: number) => {
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.25, (now - last) / 1000); // a long gap (hidden tab) is not a jump
       last = now;
       advance(dt);
-      if (!still) {
-        for (const p of players) {
-          if (p.moved && p.sk.root.visible) {
-            p.t += dt * 1.9;
-            p.sk.update(p.t);
-            renderer.shadowMap.needsUpdate = true;
-          }
-          p.moved = false;
+      const pose = poseRef.current, eyes = camRef.current === "eyes";
+      // reduced motion: no strides, and the head is where it ends up at once
+      const ease = still ? 10 : dt;
+      const ballY = (pose.lift ?? 0) * 3 + 0.03;
+      // the eyes camera's own field: what this screen shows either side, less a margin
+      const myField = Math.min(GAZE.field, Math.atan(Math.tan((camera.fov * DEG) / 2) * camera.aspect) * 0.8);
+      for (const p of players) {
+        const q = pose.pos[p.id];
+        if (!q) { p.moved = false; continue; }
+        // his head to the ball, as far as a neck turns
+        const bx = pose.ball[0] - q.x, by = pose.ball[1] - q.y, d = Math.hypot(bx, by);
+        const head = stepGaze(p.gaze, d > 0.3 ? angleDiff(Math.atan2(by, bx), p.heading) : 0, Math.atan2(ballY - EYE, d), ease, p.self && eyes ? myField : GAZE.field);
+        if (head && p.self && eyes) dirty = true;
+        if ((p.moved || head) && p.sk.root.visible) {
+          if (!still && p.moved) p.t += dt * 1.9;
+          p.sk.update(p.t, p.gaze);
+          renderer.shadowMap.needsUpdate = true;
+          dirty = true;
         }
+        p.moved = false;
+      }
+      // eyes: a released drag eases back to his own gaze
+      const off = lookRef.current;
+      if (eyes && !drag && !lookHold && (off.yaw || off.pitch)) {
+        [off.yaw, offV.yaw] = damp(off.yaw, offV.yaw, 0, GAZE.smooth * 2, ease);
+        [off.pitch, offV.pitch] = damp(off.pitch, offV.pitch, 0, GAZE.smooth * 2, ease);
+        if (Math.abs(off.yaw) + Math.abs(off.pitch) < 1e-3) { off.yaw = off.pitch = offV.yaw = offV.pitch = 0; }
+        dirty = hudDirty = true;
       }
       if (!dirty) return;
       place(dt);
@@ -460,26 +492,27 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
     // local development only: lets a script frame a still (the start page's 3D picture is made this way)
     if (process.env.NODE_ENV !== "production") {
       (window as unknown as Record<string, unknown>).__lovtac3d = {
-        look: (yaw: number, pitch: number) => { Object.assign(lookRef.current, { yaw, pitch }); dirty = true; },
+        look: (yaw: number, pitch: number) => { Object.assign(lookRef.current, { yaw, pitch }); lookHold = true; dirty = true; },
         info: () => ({ ...renderer.info.render, lite }),
         labels: (on: boolean) => { if (on) camera.layers.enable(OVERLAY); else camera.layers.disable(OVERLAY); dirty = true; },
       };
     }
 
     /* ---------- drag: turn the head, or swing the camera ---------- */
-    let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
     const el = renderer.domElement;
     el.style.touchAction = "none";
     const down = (e: PointerEvent) => {
       const o = lookRef.current;
       drag = { x: e.clientX, y: e.clientY, yaw: o.yaw, pitch: o.pitch };
+      lookHold = false;
+      offV.yaw = offV.pitch = 0;
       el.setPointerCapture?.(e.pointerId);
     };
     const move = (e: PointerEvent) => {
       if (!drag) return;
       const o = lookRef.current, dx = e.clientX - drag.x, dy = e.clientY - drag.y;
       if (camRef.current === "eyes") {
-        // the gaze stays where you leave it, also while he skates
+        // on top of his own gaze; let go and it eases back (the loop)
         const kk = (camera.fov * DEG) / h;
         o.yaw = drag.yaw - dx * kk;
         o.pitch = clamp(drag.pitch + dy * kk, -1.08, 0.72);

@@ -1,14 +1,16 @@
 /* A bandy player: helmet with a face cage, a shirt with his number on the back, padded
    pants, long socks, skates and a club, in a forward-leaning skating stance.
    The body is a rigged model (player.ts), loaded when the 3D view first opens; until it
-   has loaded, or if it can't be, a body of simple shapes stands in. update(t) runs a slow
-   skating stride in place (legs by two-bone IK, so the skates stay on the ice).
+   has loaded, or if it can't be, a body of simple shapes stands in. update(t, look) runs a
+   slow skating stride in place (legs by two-bone IK, so the skates stay on the ice), the
+   head turned to the ball (lib/gaze).
    Local frame: x forward, y up, z to the player's right. */
 import * as THREE from "three";
 import { canvasTex } from "./common";
 import { REGION, SHIRT_MARGIN, SHIRT_U, STRIP_W, stripU } from "./kitlayout";
 import { buildModelBody, joint, playerModel, whenPlayerModel, type Frame, type PlayerModel } from "./player";
 import { buildStick } from "./stick";
+import { GAZE } from "@/lib/gaze";
 
 export interface Kit {
   jersey: number; sleeve: number; pants: number; socks: number; helmet: number; glove: number;
@@ -215,6 +217,8 @@ function simpleBody(kit: Kit, number: number, root: THREE.Object3D, helmet: THRE
         fores[i](elbow, f.hand[i]);
         gloves[i].position.copy(f.hand[i]);
       }
+      // the head turns to where he looks (yaw to his right, pitch up)
+      head.rotation.set(0, -f.look[0], LEAN * 0.8 + f.look[1]);
     },
     remove() {
       head.remove(helmet);
@@ -293,13 +297,15 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
 
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const PERIOD = 1.6;
-  let holder = opts.holder, last = 0;
+  let holder = opts.holder, last = 0, look = { yaw: 0, pitch: GAZE.rest };
   // per-player scratch, reused every frame
   const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0);
-  const frame: Frame = { hipY: 0, roll: 0, ankle: [v(0, 0, 0), v(0, 0, 0)], yaw: [0, 0], hand: [top, low] };
+  const frame: Frame = { hipY: 0, roll: 0, ankle: [v(0, 0, 0), v(0, 0, 0)], yaw: [0, 0], hand: [top, low], look: [0, 0] };
 
-  function update(t: number) {
-    last = t;
+  /** Pose him at stride clock t, the head where `l` looks (lib/gaze: yaw from his heading,
+      pitch); without it, where it looked last. */
+  function update(t: number, l: { yaw: number; pitch: number } = look) {
+    last = t; look = l;
     const ph = (t / PERIOD) * Math.PI * 2 + opts.phase;
     const hipY = 0.8 + 0.02 * Math.sin(ph * 2);
     const roll = 0.06 * Math.sin(ph);
@@ -317,6 +323,8 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
       skates[i].position.set(fx, fy - 0.07, fz);
       skates[i].rotation.y = frame.yaw[i];
     }
+    frame.look[0] = l.yaw;
+    frame.look[1] = l.pitch - GAZE.rest;
 
     // club: blade on the ice ahead (at the ball for the ball carrier), swaying a little
     const sweep = holder ? 0.18 * Math.sin(ph * 2) : 0.05 * Math.sin(ph);
