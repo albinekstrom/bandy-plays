@@ -187,7 +187,11 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
 
     /* ---------- players and ball: built once, moved every frame ---------- */
     const players: Player[] = pieces.map((pc, i) => {
-      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, { phase: (i * 2.399) % (Math.PI * 2), holder: false, number: numbers[pc.id] });
+      const sk = buildSkater(pc.side === "us" ? KIT_US : KIT_THEM, {
+        phase: (i * 2.399) % (Math.PI * 2), holder: false, number: numbers[pc.id],
+        // the body model came after the first frame: draw again
+        onReady: () => { renderer.shadowMap.needsUpdate = true; dirty = true; },
+      });
       scene.add(sk.root);
       return { id: pc.id, sk, t: 0, moved: false, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });

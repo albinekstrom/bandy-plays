@@ -1,9 +1,13 @@
-/* A bandy player: helmet with a face cage, a jersey with his number on the back,
-   padded pants, socks, skates and a club, in a forward-leaning skating stance.
-   update(t) runs a slow skating stride in place (legs by two-bone IK, so the skates
-   stay on the ice). Local frame: x forward, y up, z to the player's right. */
+/* A bandy player: helmet with a face cage, a shirt with his number on the back, padded
+   pants, long socks, skates and a club, in a forward-leaning skating stance.
+   The body is a rigged model (player.ts), loaded when the 3D view first opens; until it
+   has loaded, or if it can't be, a body of simple shapes stands in. update(t) runs a slow
+   skating stride in place (legs by two-bone IK, so the skates stay on the ice).
+   Local frame: x forward, y up, z to the player's right. */
 import * as THREE from "three";
 import { canvasTex } from "./common";
+import { REGION, SHIRT_MARGIN, SHIRT_U, STRIP_W, stripU } from "./kitlayout";
+import { buildModelBody, joint, loadPlayerModel, playerModel, type Frame, type PlayerModel } from "./player";
 import { buildStick } from "./stick";
 
 export interface Kit {
@@ -23,34 +27,24 @@ const mat = (c: number, roughness = 0.85) => {
   return mats.get(key)!;
 };
 const hex = (c: number) => "#" + c.toString(16).padStart(6, "0");
+const NUMBER_FONT = "'Barlow Condensed', 'Arial Narrow', sans-serif";
 
 /* scratch vectors: update() runs for every player every frame, so it allocates nothing */
-const _u = new THREE.Vector3(), _p = new THREE.Vector3(), _d = new THREE.Vector3();
+const _d = new THREE.Vector3();
 const UP = new THREE.Vector3(0, 1, 0);
-
-/** Knee/elbow for a two-bone limb from a to b, bending towards `bend`; written to `out`. */
-function joint(a: THREE.Vector3, b: THREE.Vector3, l1: number, l2: number, bend: THREE.Vector3, out: THREE.Vector3) {
-  _u.subVectors(b, a);
-  const d = Math.min(_u.length(), l1 + l2 - 1e-3);
-  _u.normalize();
-  const along = (l1 * l1 - l2 * l2 + d * d) / (2 * d);
-  const h = Math.sqrt(Math.max(0, l1 * l1 - along * along));
-  _p.copy(_u).multiplyScalar(bend.dot(_u));
-  _p.subVectors(bend, _p).normalize();
-  return out.copy(a).addScaledVector(_u, along).addScaledVector(_p, h);
-}
 
 /** A capsule that is re-aimed between two points every frame. */
 function limb(radius: number, material: THREE.Material, parent: THREE.Object3D) {
   const m = new THREE.Mesh(new THREE.CapsuleGeometry(radius, 1, 4, 10), material);
   parent.add(m);
-  return (a: THREE.Vector3, b: THREE.Vector3) => {
+  const place = (a: THREE.Vector3, b: THREE.Vector3) => {
     _d.subVectors(b, a);
     const len = _d.length();
     m.position.addVectors(a, b).multiplyScalar(0.5);
     m.quaternion.setFromUnitVectors(UP, _d.normalize());
     m.scale.y = Math.max(0.01, len) / (1 + 2 * radius); // capsule is 1 + 2r tall unscaled
   };
+  return Object.assign(place, { mesh: m });
 }
 
 /* The trunk from the hips (y = 0) to the neck, turned on a lathe. The heights are evenly
@@ -64,7 +58,7 @@ const trunkGeo = () => {
   return g;
 };
 
-/** The jersey laid flat: u goes round the body (right side, chest, left side, back), v up. */
+/** The simple body's jersey laid flat: u goes round the body (right side, chest, left side, back), v up. */
 function jerseyTex(kit: Kit, number: number) {
   const W = 256, H = 128, y = (m: number) => H - ((m - TRUNK_Y0) / TRUNK_H) * H; // metres above the hips to canvas y
   return canvasTex(W, H, g => {
@@ -75,9 +69,43 @@ function jerseyTex(kit: Kit, number: number) {
     g.fillStyle = hex(kit.pants); g.fillRect(0, y(0.1), W, H);
     g.fillStyle = hex(kit.trim);
     g.textAlign = "center"; g.textBaseline = "middle";
-    g.font = "bold 44px 'Barlow Condensed', 'Arial Narrow', sans-serif";
+    g.font = `bold 44px ${NUMBER_FONT}`;
     g.fillText(String(number), W * 0.75, y(0.33)); // back
   });
+}
+
+/** The model's kit (see kitlayout.ts): the shirt round the body with the number on the back,
+    then a strip each for sleeves, pants, socks, gloves, boots and the neck. */
+function kitTex(kit: Kit, number: number, m: PlayerModel) {
+  const W = 256, H = 128;
+  const t = canvasTex(W, H, g => {
+    g.fillStyle = hex(kit.jersey); g.fillRect(0, 0, W, H);
+    g.fillStyle = hex(kit.trim);
+    g.fillRect(0, H * 0.955, W * SHIRT_MARGIN, H * 0.045); // hem
+    // the number: as tall as a fifth of the shirt, not stretched by the unwrap
+    const [round, high] = m.shirt, pxU = (W * SHIRT_U) / round, pxV = H / high;
+    g.save();
+    g.translate(W * SHIRT_U * 0.5, H * 0.36);
+    g.scale(pxU / pxV, 1);
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = `bold ${Math.round(H * 0.4)}px ${NUMBER_FONT}`;
+    g.fillText(String(number), 0, 0);
+    g.restore();
+    const strip = (region: number, colour: number | string) => {
+      g.fillStyle = typeof colour === "number" ? hex(colour) : colour;
+      g.fillRect(Math.floor(W * (stripU(region) - STRIP_W / 2)), 0, Math.ceil(W * STRIP_W) + 1, H);
+    };
+    strip(REGION.sleeve, kit.sleeve);
+    g.fillStyle = hex(kit.trim); g.fillRect(W * (stripU(REGION.sleeve) - STRIP_W / 2), H * 0.88, W * STRIP_W, H * 0.07); // cuff
+    strip(REGION.shorts, kit.pants);
+    strip(REGION.socks, kit.socks);
+    g.fillStyle = hex(kit.trim); g.fillRect(W * (stripU(REGION.socks) - STRIP_W / 2), H * 0.24, W * STRIP_W, H * 0.07); // band
+    strip(REGION.glove, kit.glove);
+    strip(REGION.boot, BOOT);
+    strip(REGION.neck, m.skin);
+  });
+  t.flipY = false; // glTF's UVs
+  return t;
 }
 
 /** The face cage: a see-through grid. One texture for everybody. */
@@ -103,23 +131,13 @@ const blobTex = () => (blob ??= (() => {
   return t;
 })());
 
-export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; number: number }) {
-  const root = new THREE.Group();
-
-  // trunk: leaning forward, built around the hips
-  const LEAN = 0.62; // radians (~35°)
-  const torso = new THREE.Group();
-  torso.add(new THREE.Mesh(trunkGeo(), new THREE.MeshStandardMaterial({ map: jerseyTex(kit, opts.number), roughness: 0.85 })));
-  // head with helmet and cage, tilted back up to look ahead
-  const head = new THREE.Group();
-  head.position.y = 0.76;
-  head.rotation.z = LEAN * 0.8;
-  const face = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), mat(SKIN, 0.7));
-  face.scale.set(1, 1.12, 0.92);
-  const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(kit.helmet, 0.35));
-  helmet.position.set(-0.012, 0.022, 0);
-  helmet.scale.set(1.1, 1, 0.98);
-  helmet.rotation.z = 0.22; // the peak up off the forehead, the back down over the neck
+/** Helmet with ear pieces and a face cage, around a head of radius ~0.1 at the origin. */
+function buildHelmet(kit: Kit) {
+  const g = new THREE.Group();
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(0.118, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), mat(kit.helmet, 0.35));
+  shell.position.set(-0.012, 0.022, 0);
+  shell.scale.set(1.1, 1, 0.98);
+  shell.rotation.z = 0.22; // the peak up off the forehead, the back down over the neck
   // the helmet's sides, down over the ears
   const ears = new THREE.Mesh(new THREE.SphereGeometry(0.112, 16, 8, -Math.PI * 0.62, Math.PI * 1.24, Math.PI * 0.4, Math.PI * 0.3), mat(kit.helmet, 0.35));
   ears.position.set(-0.012, 0.022, 0);
@@ -129,16 +147,105 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
     new THREE.MeshStandardMaterial({ map: cageTex(), alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.4, metalness: 0.5 }),
   );
   grid.position.x = 0.012;
-  head.add(face, helmet, ears, grid);
+  g.add(shell, ears, grid);
+  g.traverse(o => { o.castShadow = true; });
+  return g;
+}
+
+interface Body {
+  pose(f: Frame): void;
+  /** Take it off the skater and free what is its own. */
+  remove(): void;
+}
+
+/** The stand-in body: capsules and a lathed trunk. */
+function simpleBody(kit: Kit, number: number, root: THREE.Object3D, helmet: THREE.Object3D, boots: THREE.Object3D[]): Body {
+  const LEAN = 0.62; // radians (~35°)
+  const jersey = new THREE.MeshStandardMaterial({ map: jerseyTex(kit, number), roughness: 0.85 });
+  const torso = new THREE.Group();
+  torso.add(new THREE.Mesh(trunkGeo(), jersey));
+  // head, tilted back up to look ahead
+  const head = new THREE.Group();
+  head.position.y = 0.76;
+  head.rotation.z = LEAN * 0.8;
+  const face = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), mat(SKIN, 0.7));
+  face.scale.set(1, 1.12, 0.92);
+  head.add(face, helmet);
   torso.add(head);
   torso.rotation.z = -LEAN;
   root.add(torso);
-
-  // limbs and kit pieces placed every frame
   const thighs = [limb(0.098, mat(kit.pants), root), limb(0.098, mat(kit.pants), root)];
   const shins = [limb(0.062, mat(kit.socks), root), limb(0.062, mat(kit.socks), root)];
   const uppers = [limb(0.074, mat(kit.sleeve), root), limb(0.074, mat(kit.sleeve), root)];
   const fores = [limb(0.06, mat(kit.sleeve), root), limb(0.06, mat(kit.sleeve), root)];
+  const gloves = [0, 1].map(() => {
+    const g = new THREE.Mesh(new THREE.SphereGeometry(0.066, 10, 8), mat(kit.glove, 0.7));
+    g.scale.set(1.15, 1, 0.9);
+    root.add(g);
+    return g;
+  });
+  const own = [torso, face, ...[thighs, shins, uppers, fores].flat().map(l => l.mesh), ...gloves];
+  own.forEach(o => o.traverse(x => { x.castShadow = true; }));
+  boots.forEach(b => { b.visible = true; });
+
+  const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
+  const hip = v(0, 0, 0), foot = v(0, 0, 0), knee = v(0, 0, 0), shoulderC = v(0, 0, 0), sh = v(0, 0, 0), elbow = v(0, 0, 0);
+  const legBend = [v(1, 0.2, -0.15), v(1, 0.2, 0.15)], armBend = [v(-0.3, -1, -0.8), v(-0.3, -1, 0.8)];
+  const lean = v(Math.sin(LEAN), Math.cos(LEAN), 0);
+  return {
+    pose(f) {
+      torso.position.set(0, f.hipY, 0);
+      torso.rotation.x = f.roll;
+      for (let i = 0; i < 2; i++) {
+        const s = i ? 1 : -1;
+        hip.set(-0.02, f.hipY - 0.05, s * 0.11 + f.roll * s * 0.3);
+        foot.copy(f.ankle[i]).y -= 0.08;
+        joint(hip, foot, THIGH, SHIN, legBend[i], knee);
+        thighs[i](hip, knee);
+        shins[i](knee, f.ankle[i]);
+      }
+      // arms reach from the shoulders to the hands on the club
+      shoulderC.set(0, f.hipY, 0).addScaledVector(lean, 0.5);
+      shoulderC.z += f.roll * 0.3;
+      for (let i = 0; i < 2; i++) {
+        sh.copy(shoulderC);
+        sh.z += (i ? 1 : -1) * 0.23;
+        joint(sh, f.hand[i], UPPER, FORE, armBend[i], elbow);
+        uppers[i](sh, elbow);
+        fores[i](elbow, f.hand[i]);
+        gloves[i].position.copy(f.hand[i]);
+      }
+    },
+    remove() {
+      head.remove(helmet);
+      for (const o of own) {
+        o.removeFromParent();
+        o.traverse(x => { if ((x as THREE.Mesh).isMesh) (x as THREE.Mesh).geometry.dispose(); });
+      }
+      jersey.map?.dispose();
+      jersey.dispose();
+    },
+  };
+}
+
+/** The model's body in his kit, the helmet on its head. */
+function modelBody(m: PlayerModel, kit: Kit, number: number, root: THREE.Object3D, helmet: THREE.Object3D, boots: THREE.Object3D[]): Body {
+  const body = buildModelBody(m, kitTex(kit, number, m));
+  root.add(body.root);
+  boots.forEach(b => { b.visible = false; }); // the model's feet are the boots
+  body.head.add(helmet);
+  return {
+    pose: body.pose,
+    remove() { body.root.removeFromParent(); },
+  };
+}
+
+export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; number: number; onReady?: () => void }) {
+  const root = new THREE.Group();
+  const helmet = buildHelmet(kit);
+
+  const boots: THREE.Object3D[] = [];
+  const steel = new THREE.MeshStandardMaterial({ color: BLADE, roughness: 0.25, metalness: 0.8 });
   const skates = [0, 1].map(() => {
     const g = new THREE.Group();
     const boot = new THREE.Mesh(new THREE.CapsuleGeometry(0.046, 0.16, 4, 10), mat(BOOT, 0.5));
@@ -148,15 +255,10 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
     cuff.position.set(-0.04, 0.165, 0);
     const holder = new THREE.Mesh(new THREE.BoxGeometry(0.27, 0.03, 0.022), mat(0xe9ecef, 0.5));
     holder.position.set(0.035, 0.043, 0);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.028, 0.008), new THREE.MeshStandardMaterial({ color: BLADE, roughness: 0.25, metalness: 0.8 }));
+    const blade = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.028, 0.008), steel);
     blade.position.set(0.045, 0.014, 0);
     g.add(boot, cuff, holder, blade);
-    root.add(g);
-    return g;
-  });
-  const gloves = [0, 1].map(() => {
-    const g = new THREE.Mesh(new THREE.SphereGeometry(0.066, 10, 8), mat(kit.glove, 0.7));
-    g.scale.set(1.15, 1, 0.9);
+    boots.push(boot, cuff);
     root.add(g);
     return g;
   });
@@ -174,36 +276,49 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
   shadow.position.set(0.12, 0.011, 0);
   root.add(shadow);
 
+  /* the body: the model if it is here, else the simple one until it comes */
+  const model = playerModel();
+  let body: Body = model ? modelBody(model, kit, opts.number, root, helmet, boots) : simpleBody(kit, opts.number, root, helmet, boots);
+  if (!model) {
+    // the view disposes the scene's materials when it closes: then nobody wants the model any more
+    let closed = false;
+    const onClose = () => { closed = true; };
+    steel.addEventListener("dispose", onClose);
+    loadPlayerModel().then(m => {
+      if (closed) return;
+      steel.removeEventListener("dispose", onClose);
+      body.remove();
+      body = modelBody(m, kit, opts.number, root, helmet, boots);
+      update(last);
+      opts.onReady?.();
+    }, () => { /* keep the simple body */ });
+  }
+
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const PERIOD = 1.6;
-  let holder = opts.holder;
+  let holder = opts.holder, last = 0;
   // per-player scratch, reused every frame
-  const hip = v(0, 0, 0), foot = v(0, 0, 0), knee = v(0, 0, 0), ankle = v(0, 0, 0);
   const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0);
-  const shoulderC = v(0, 0, 0), sh = v(0, 0, 0), elbow = v(0, 0, 0);
-  const legBend = [v(1, 0.2, -0.15), v(1, 0.2, 0.15)], armBend = [v(-0.3, -1, -0.8), v(-0.3, -1, 0.8)];
-  const lean = v(Math.sin(LEAN), Math.cos(LEAN), 0);
-  const hands = [top, low];
+  const frame: Frame = { hipY: 0, roll: 0, ankle: [v(0, 0, 0), v(0, 0, 0)], yaw: [0, 0], hand: [top, low] };
 
   function update(t: number) {
+    last = t;
     const ph = (t / PERIOD) * Math.PI * 2 + opts.phase;
     const hipY = 0.8 + 0.02 * Math.sin(ph * 2);
     const roll = 0.06 * Math.sin(ph);
-    torso.position.set(0, hipY, 0);
-    torso.rotation.x = roll;
+    frame.hipY = hipY;
+    frame.roll = roll;
 
     // legs: each pushes out to the side and back, then returns lifted
     for (let i = 0; i < 2; i++) {
       const s = i ? 1 : -1;
       const lp = ph + (i ? Math.PI : 0);
       const push = Math.max(0, Math.sin(lp)), back = Math.max(0, -Math.sin(lp));
-      hip.set(-0.02, hipY - 0.05, s * 0.11 + roll * s * 0.3);
-      foot.set(0.1 - 0.32 * push + 0.05 * back, 0.07 + 0.09 * back, s * (0.16 + 0.28 * push));
-      joint(hip, foot, THIGH, SHIN, legBend[i], knee);
-      thighs[i](hip, knee);
-      shins[i](knee, ankle.set(foot.x, foot.y + 0.08, foot.z));
-      skates[i].position.set(foot.x, foot.y - 0.07, foot.z);
-      skates[i].rotation.y = -s * 0.35 * push;
+      const fx = 0.1 - 0.32 * push + 0.05 * back, fy = 0.07 + 0.09 * back, fz = s * (0.16 + 0.28 * push);
+      frame.ankle[i].set(fx, fy + 0.08, fz);
+      frame.yaw[i] = -s * 0.35 * push;
+      skates[i].position.set(fx, fy - 0.07, fz);
+      skates[i].rotation.y = frame.yaw[i];
     }
 
     // club: blade on the ice ahead (at the ball for the ball carrier), swaying a little
@@ -213,18 +328,7 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
     top.set(0.28, hipY + 0.28, -0.12);
     stick.place(top, heel, low, 0.42); // the lower hand on the shaft
 
-    // arms reach from the shoulders to the hands on the club
-    shoulderC.set(0, hipY, 0).addScaledVector(lean, 0.5);
-    shoulderC.z += roll * 0.3;
-    for (let i = 0; i < 2; i++) {
-      sh.copy(shoulderC);
-      sh.z += (i ? 1 : -1) * 0.23;
-      const hand = hands[i];
-      joint(sh, hand, UPPER, FORE, armBend[i], elbow);
-      uppers[i](sh, elbow);
-      fores[i](elbow, hand);
-      gloves[i].position.copy(hand);
-    }
+    body.pose(frame);
   }
   update(0);
   /** The ball carrier holds the club further out, at the ball. */
