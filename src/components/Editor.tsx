@@ -24,7 +24,8 @@ import {
 } from "@/lib/play";
 import { choicesAt, everyStep, lineName, lineSteps, ownFrom, receiverAt, settleLines, writeLine, type Line } from "@/lib/lines";
 import { laneStatus, type Lane } from "@/lib/lanes";
-import { autoPlace } from "@/lib/auto";
+import { autoPlacedBy, setStepAuto, withAuto } from "@/lib/defence";
+import { appendProposal } from "@/lib/aiCoach/draft";
 import { spaceControl, CELL } from "@/lib/space";
 import { AHEAD, frameAhead, holderAhead, timeline } from "@/lib/future";
 import { suggestPasses } from "@/lib/suggest";
@@ -107,7 +108,14 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const readOnly = readOnlyProp || unknownSport;
   const [name, setName] = useState(initial.name);
   // all of the play's data, fields this version doesn't know included, so saving never drops them
-  const [data, setData] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
+  const [data, setDataRaw] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
+  // every change goes through here: the steps that have "Motståndare automatiskt" or "Placera
+  // egna övriga automatiskt" on are placed again after it (src/lib/defence.ts). Opening a play
+  // never comes here, so it is never rewritten.
+  const setData = useCallback((fn: (d: PlayData) => PlayData) => setDataRaw(prev => {
+    const next = fn(prev);
+    return next === prev ? prev : withAuto(next);
+  }), []);
   const [past, setPast] = useState<PlayData[]>([]);
   const [line, setLine] = useState<Line>(null);
   const [k, setK] = useState(0);
@@ -161,7 +169,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   }, [sizeKey]);
   const pickSize = (v: number) => { setBigness(v); try { localStorage.setItem(sizeKey, String(v)); } catch { /* storage blocked */ } };
   const [video, setVideo] = useState(false);
-  const [autoOpts, setAutoOpts] = useState({ us: true, them: true });
   const [sel, setSel] = useState<string | null>(null);
   const [selArrow, setSelArrow] = useState<string | null>(null); // run tapped to reshape
   const [aiOpen, setAiOpen] = useState(false); // "AI-förslag": next steps proposed from the last step
@@ -207,7 +214,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const commit = useCallback((fn: (d: PlayData) => PlayData) => {
     setPast(p => [...p.slice(-49), dataRef.current]);
     setData(fn);
-  }, []);
+  }, [setData]);
   /** Change the steps of the line being edited (shared steps land in the main line). */
   // an edit in step kk is carried through the later steps (and branches sharing it), so nobody teleports
   const commitLine = (fn: (s: Step[], d: PlayData) => Step[]) => commit(d => settleLines(d, writeLine(d, line, fn(lineSteps(d, line), d)), line, kk));
@@ -215,7 +222,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   const undo = useCallback(() => {
     if (!past.length) return;
     const prev = past[past.length - 1];
-    setData(prev);
+    setDataRaw(prev);
     setPast(past.slice(0, -1));
     const ln = prev.variants?.some(v => v.id === lineRef.current) ? lineRef.current : null;
     setLine(ln);
@@ -579,7 +586,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       // the ball can't be dragged: it follows its holder and only moves with a pass
       const id = nearestPiece(visible, pos, p, REACH);
       setSelArrow(null);
-      if (id && kk > 0 && skatedBefore(steps, kk, id)) {
+      const placed = id && kk > 0 ? autoPlacedBy(steps, data.pieces, kk, id) : null;
+      if (id && placed) {
+        // placed automatically on the way here: dragging him would only be undone
+        setSel(id);
+        setNotice(placed === "them" ? t.editor.autoThemMove : t.editor.autoUsMove);
+      } else if (id && kk > 0 && skatedBefore(steps, kk, id)) {
         setSel(id);
         setNotice(t.editor.skatedBefore(labelOf(id)));
       } else if (id) { d = { kind: "piece", id }; setSel(id); setNotice(null); }
@@ -747,10 +759,13 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
   /** An accepted AI proposal: the line from step `base` (its last) on, through the same commit
       and autosave as any edit. false if the line changed since it was asked for. */
   const acceptAi = (base: number, add: Step[]) => {
-    const cur = lineSteps(dataRef.current, line);
-    if (cur.length - 1 !== base || cur[base]?.id !== add[0]?.id) return false;
+    // appended after the line's last step: the steps the play has are never replaced
+    if (!appendProposal(lineSteps(dataRef.current, line), base, add)) return false;
     stop();
-    commit(d => writeLine(d, line, [...lineSteps(d, line).slice(0, base), ...add]));
+    commit(d => {
+      const next = appendProposal(lineSteps(d, line), base, add);
+      return next ? writeLine(d, line, next) : d;
+    });
     setK(base);
     return true;
   };
@@ -767,9 +782,12 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
       s => ({ ...s, pos: { ...s.pos, [id]: { x: L / 2 + 8, y: MIDY, dir: 180 } } })));
     setShowThem(true);
   };
-  const runAuto = () => {
-    commitLine((s, d) => autoPlace(s, d.pieces, autoOpts, sportOf(d)));
-    setViewMenu(false);
+  /** This step's "Motståndare automatiskt" / "Placera egna övriga automatiskt". */
+  const toggleAuto = (side: "us" | "them") => {
+    setNotice(null);
+    setSelArrow(null);
+    const on = !(side === "them" ? step.autoThem : step.autoUs);
+    commitLine((s, d) => setStepAuto(s, d.pieces, kk, side, on));
   };
   const setNote = (id: string, text: string) =>
     setSteps(s => s.map((x, i) => (i === kk ? { ...x, notes: { ...x.notes, [id]: text.slice(0, 120) } } : x)));
@@ -1068,10 +1086,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
         {premium ? <label className="vm-check"><input type="checkbox" checked={suggest} onChange={() => setSuggest(v => !v)} /><span>{t.editor.suggest}<small>{t.editor.suggestNote}</small></span></label>
           : lockedCheck(t.editor.suggest)}
       </div>
-      <div className="vm-legend">
-        <span><i className="vm-sq" aria-hidden="true" />{t.board.legendRun}</span>
-        <span><i className="vm-rd" aria-hidden="true" />{t.board.legendPass}</span>
-      </div>
       {mode === "edit" && <>
         <hr className="vm-sep" />
         <span className="vm-lbl">{t.editor.pitch}</span>
@@ -1085,13 +1099,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
             <span className="more-note">{t.editor.zoneNote(zone)}</span>
           </div>
         )}
-        <span className="vm-lbl">{t.editor.others}</span>
-        <div className="more-row">
-          <button className="tg" type="button" aria-pressed={autoOpts.us} onClick={() => setAutoOpts(o => ({ ...o, us: !o.us }))}>{t.editor.ours}</button>
-          <button className="tg" type="button" aria-pressed={autoOpts.them} onClick={() => setAutoOpts(o => ({ ...o, them: !o.them }))}>{t.editor.opponents}</button>
-        </div>
-        <button className="btn ghost" type="button" onClick={runAuto} disabled={playing || steps.length < 2 || (!autoOpts.us && !autoOpts.them)}>{t.editor.autoPlace}</button>
-        <p className="more-note">{t.editor.autoNote}</p>
       </>}
       {mode === "play" && !present && <>
         <hr className="vm-sep" />
@@ -1370,6 +1377,13 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, shared
                 <Icon name={id} />{t.editor.tools[id].label}
               </button>
             ))}
+          </div>
+          {/* this step's automatic placement: each step is turned on by itself (not step 1, the start) */}
+          <div className="tools-auto" role="group" aria-label={t.editor.autoStep(kk + 1)}>
+            <button className="tg" type="button" aria-pressed={step.autoThem === true} onClick={() => toggleAuto("them")}
+              disabled={playing || kk === 0 || (!!line && kk < own)} title={kk === 0 ? t.editor.autoFirst : t.editor.autoThemNote}>{t.editor.autoThem}</button>
+            <button className="tg" type="button" aria-pressed={step.autoUs === true} onClick={() => toggleAuto("us")}
+              disabled={playing || kk === 0 || (!!line && kk < own)} title={kk === 0 ? t.editor.autoFirst : t.editor.autoUsNote}>{t.editor.autoUs}</button>
           </div>
           <span className="tools-end">
             <button className="btn ghost" type="button" onClick={undo} disabled={!past.length || playing}><Icon name="undo" />{t.editor.undo}</button>

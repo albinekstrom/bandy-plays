@@ -9,7 +9,6 @@ import { useRouter } from "next/navigation";
 import type { Piece, PlayData, Step } from "@/lib/types";
 import { useT } from "@/lib/i18n/client";
 import PlayPreview from "./PlayPreview";
-import Rich from "./Rich";
 
 /* month, used, included and billed with a monthly quota (Premium, a trial); priceSek when proposals beyond it are billed */
 type Status = { tier: "premium" | "unlimited"; configured: boolean; month?: string; used?: number; included?: number; billed?: boolean; priceSek?: number };
@@ -119,7 +118,7 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
 
   const preview: { data: PlayData; name: string } | null = !proposal ? null
     : proposal.mode === "new" ? { data: proposal.data, name: proposal.name }
-    : { data: { pieces: open!.pieces, steps: proposal.steps, sport: open!.sport }, name: open!.name };
+    : { data: { pieces: open!.pieces, steps: proposal.steps, sport: open!.sport }, name: open!.name }; // from the last step on
   const left = status?.included !== undefined ? Math.max(0, status.included - (status.used ?? 0)) : null;
   const usable = !!status?.configured && !locked;
 
@@ -166,7 +165,6 @@ export default function AiCoach({ open, onClose, onAccept, onLeave }: {
             <button className="btn ghost" type="button" onClick={onClose} disabled={busy}>{t.ai.cancel}</button>
           </div>
         )}
-        <p className="ai-privacy"><Rich text={t.ai.privacy} /></p>
       </div>
     </div>
   );

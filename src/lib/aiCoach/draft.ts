@@ -3,13 +3,22 @@
    anybody stands after step 1: a player only moves through his runs, which start where he
    is, and a pass goes from the ball holder to a teammate. The conversion builds the steps the
    way the editor does (arrows on the step, the next one from stepAfter), then everything is
-   checked again (checkMotion, parsePlayData) before the coach sees it. Pure: used by the
-   server (route, tests, scripts/ai-eval.ts) and the types by the client. */
+   checked again (checkMotion, parsePlayData) before the coach sees it.
+
+   Claude draws our play only. The opponents (their start in a new play is Claude's) are
+   moved by the defence model (src/lib/defence.ts): runs the draft gives them are left out,
+   and every step the draft makes has "Motståndare automatiskt" on (Step.autoThem).
+
+   Next steps never redo the play: every existing step is kept as it stands, and the new
+   steps start from where the last one ends (`draftToNextSteps`, `appendProposal`).
+
+   Pure: used by the server (route, tests, scripts/ai-eval.ts) and by the client. */
 import type { Arrow, Piece, PlayData, Pos, Pt, Step } from "../types";
 import type { Sport } from "../sports";
 import { ballPoint, endState, movePiece, stepAfter, uid } from "../play";
 import { dist, heading } from "../geom";
 import { parsePlayData } from "../schema";
+import { defend } from "../defence";
 
 export interface DraftPoint { x: number; y: number }
 export interface DraftPiece { ref: string; side: "us" | "them"; code: string; x: number; y: number }
@@ -121,7 +130,7 @@ export function parseDraft(v: unknown): Draft | null {
 export type Problem =
   | "noPieces" | "tooManyPieces" | "badRef" | "duplicateRef" | "unknownCode" | "duplicateCode" | "outside"
   | "noBall" | "unknownRef" | "duplicateRun" | "passNotHolder" | "passToSelf" | "passToOpponent"
-  | "emptyDraft" | "teleport" | "ballJump" | "badPlay" | "piecesGiven";
+  | "emptyDraft" | "teleport" | "ballJump" | "badPlay" | "piecesGiven" | "changedExisting";
 export type Result<T> = { ok: true; value: T; repairs: number } | { ok: false; problems: Problem[] };
 
 const round = (v: number) => Math.round(v * 10) / 10;
@@ -155,13 +164,17 @@ export function refsFor(pieces: Piece[]): Map<string, string> {
 
 /** Add the draft's steps after step `base` of `steps`, the way the editor builds them: the
     moves go on the last step (a step that has moves already gets a new step after it first)
-    and each next step comes from stepAfter. The steps from `base` on are returned. */
+    and each next step comes from stepAfter. The steps from `base` on are returned. Of step
+    `base` only its (empty) list of moves and an empty text are filled in: where everyone
+    stands and faces, the ball, a text it has and its notes stay as they are. */
 function addSteps(pieces: Piece[], steps: Step[], base: number, draft: DraftStep[], refs: Map<string, string>, sport: Sport, fix: { n: number }): Result<Step[]> {
   const problems = new Set<Problem>();
   const side = new Map(pieces.map(p => [p.id, p.side]));
   const s = steps.slice(0, base + 1);
   let k = base;
-  if (s[k].arrows.length) { s.push(stepAfter(s, k, pieces)); k++; }
+  /** A step the proposal makes: the opponents in it are the defence model's. */
+  const made = (): Step => ({ ...stepAfter(s, k, pieces), autoThem: true });
+  if (s[k].arrows.length) { s.push(made()); k++; }
   const used = draft.filter(d => d.runs.length || d.pass);
   if (!used.length) return { ok: false, problems: ["emptyDraft"] };
   if (used.length < draft.length) fix.n++; // empty steps are left out
@@ -173,6 +186,7 @@ function addSteps(pieces: Piece[], steps: Step[], base: number, draft: DraftStep
     for (const r of d.runs) {
       const id = refs.get(r.ref);
       if (!id || !cur.pos[id]) { problems.add("unknownRef"); continue; }
+      if (side.get(id) === "them") { fix.n++; continue; } // the opponents are moved by the defence model
       if (ran.has(id)) { problems.add("duplicateRun"); continue; }
       ran.add(id);
       const from: Pt = [cur.pos[id].x, cur.pos[id].y];
@@ -207,12 +221,12 @@ function addSteps(pieces: Piece[], steps: Step[], base: number, draft: DraftStep
     if (problems.size) continue;
     const text = (k === base && cur.text) ? cur.text : d.text.trim().slice(0, MAX_TEXT);
     s[k] = { ...cur, text, arrows };
-    const next = stepAfter(s, k, pieces);
+    const next = made();
     if (receiver) {
       next.ball = { holder: receiver, x: next.pos[receiver].x, y: next.pos[receiver].y };
       const passer = cur.ball.holder!;
-      // a passer standing still faces the pass (as in the editor)
-      if (!ran.has(passer) && passDir !== null) s.splice(k, 1, movePiece(s, k, passer, { dir: passDir })[k]);
+      // a passer standing still faces the pass (as in the editor); never in a step the play had
+      if (k > base && !ran.has(passer) && passDir !== null) s.splice(k, 1, movePiece(s, k, passer, { dir: passDir })[k]);
     }
     s.push(next);
     k++;
@@ -257,22 +271,66 @@ export function draftToNewPlay(draft: Draft, sport: Sport): Result<PlayData> {
   const first: Step = { id: uid(), text: "", pos, ball: { holder: holder!, x: pos[holder!].x, y: pos[holder!].y }, arrows: [] };
   const built = addSteps(pieces, [first], 0, draft.steps, refs, sport, fix);
   if (!built.ok) return built;
-  const data: PlayData = { sport: sport.id, pieces, steps: built.value };
+  // the opponents from step 2 on: the defence model (every step after the first has its switch on)
+  const data: PlayData = { sport: sport.id, pieces, steps: defend(built.value, pieces, sport) };
   return checked(data, data.steps, 0, sport, fix.n);
 }
 
-/** The next steps of an open play (the line being edited: `steps`) from a draft. The value
-    replaces the line from `base` (its last step, which gets the first moves unless it has
-    moves already) to the end. */
+/** The next steps of an open play (the line being edited: `steps`) from a draft. Nothing the
+    play has is redone: the value's steps are the line from `base` (its last step) to the end,
+    where steps[0] is that last step with only the new moves added (when it had none; a step
+    that has moves gets a new step after it instead) and the rest are new. The opponents in
+    the new steps come from the defence model, from where they stand in the last step. */
 export function draftToNextSteps(pieces: Piece[], steps: Step[], draft: Draft, sport: Sport): Result<{ base: number; steps: Step[] }> {
   if (draft.pieces.length) return { ok: false, problems: ["piecesGiven"] };
   const fix = { n: 0 };
   const base = steps.length - 1;
   const built = addSteps(pieces, steps, base, draft.steps, refsFor(pieces), sport, fix);
   if (!built.ok) return built;
-  const all = [...steps.slice(0, base), ...built.value];
+  // only the new steps are placed: the play's own are read as they stand
+  const all = defend([...steps.slice(0, base), ...built.value], pieces, sport, base);
+  if (!keepsExisting(steps, all)) return { ok: false, problems: ["changedExisting"] };
   const res = checked({ pieces, steps: all, sport: sport.id }, all, base, sport, fix.n);
-  return res.ok ? { ok: true, value: { base, steps: built.value }, repairs: res.repairs } : res;
+  return res.ok ? { ok: true, value: { base, steps: all.slice(base) }, repairs: res.repairs } : res;
+}
+
+/* ---------- existing steps are never redone ---------- */
+/** What a proposal may add to the play's last step: the first new moves when it had none,
+    their curves (`glide`) and a text when it had none. Everything else is the play's. */
+const lastStepKept = (was: Step, now: Step) => {
+  const strip = (s: Step) => Object.fromEntries(Object.entries(s).filter(([k]) => k !== "arrows" && k !== "glide" && k !== "text"));
+  return JSON.stringify(strip(was)) === JSON.stringify(strip(now))
+    && (was.arrows.length === 0 || JSON.stringify(was.arrows) === JSON.stringify(now.arrows))
+    && (!was.text || was.text === now.text);
+};
+
+/** Is every step of `before` still in `after`, unchanged (the last one as `lastStepKept` allows)? */
+export function keepsExisting(before: Step[], after: Step[]): boolean {
+  const base = before.length - 1;
+  if (after.length < before.length) return false;
+  for (let i = 0; i < base; i++) if (after[i] !== before[i] && JSON.stringify(after[i]) !== JSON.stringify(before[i])) return false;
+  return lastStepKept(before[base], after[base]);
+}
+
+/** Put an accepted proposal (the value of draftToNextSteps) into the line it was made for:
+    the line's own steps stay, the last one takes only the new moves, and the new steps are
+    appended. null when the line isn't the one the proposal continues (it changed meanwhile). */
+export function appendProposal(line: Step[], base: number, proposal: Step[]): Step[] | null {
+  const last = line[base], first = proposal[0];
+  if (line.length - 1 !== base || !last || !first || first.id !== last.id || proposal.length < 2) return null;
+  const ids = new Set(line.map(s => s.id));
+  if (proposal.slice(1).some(s => ids.has(s.id))) return null;
+  const takesMoves = last.arrows.length === 0;
+  const { glide: _old, ...rest } = last;
+  void _old;
+  const merged: Step = {
+    ...rest,
+    arrows: takesMoves ? first.arrows : last.arrows,
+    text: last.text || first.text,
+    ...(first.glide ? { glide: first.glide } : last.glide ? { glide: last.glide } : {}),
+  };
+  const out = [...line.slice(0, base), merged, ...proposal.slice(1)];
+  return keepsExisting(line, out) ? out : null;
 }
 
 function checked(data: PlayData, steps: Step[], from: number, sport: Sport, repairs: number): Result<PlayData> {
@@ -285,7 +343,10 @@ function checked(data: PlayData, steps: Step[], from: number, sport: Sport, repa
 
 /** The motion rules, checked on finished steps from step `from` on: everyone on the rink,
     nobody moves without a run of his own (and a run ends where he stands next), the ball
-    only changes hands through a pass from its holder to a teammate. Empty = fine. */
+    only changes hands through a pass from its holder to a teammate. Empty = fine. Into a
+    step with "Motståndare automatiskt" (or "Placera egna övriga automatiskt") that side is
+    moved by the model, without runs, so there only the other side is held to "no move
+    without a run". */
 export function checkMotion(pieces: Piece[], steps: Step[], sport: Sport, from = 0): Problem[] {
   const problems = new Set<Problem>();
   const ids = new Set(pieces.map(p => p.id));
@@ -303,6 +364,7 @@ export function checkMotion(pieces: Piece[], steps: Step[], sport: Sport, from =
       const p = s.pos[id], q = n.pos[id];
       if (!p || !q) continue;
       const run = movers.find(a => a.piece === id);
+      if (!run && (side.get(id) === "them" ? n.autoThem === true : n.autoUs === true)) continue;
       const target: Pt = run ? run.pts[run.pts.length - 1] : [p.x, p.y];
       if (dist(target, [q.x, q.y]) > (run ? 0.5 : 0.05)) problems.add("teleport");
     }

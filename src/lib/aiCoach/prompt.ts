@@ -51,7 +51,7 @@ Shift the shape to fit the situation (for example the whole team higher up when 
 - The ball holder's run is a dribble: he keeps the ball.
 - A pass is played after all runs of the step are done, from the ball holder to a teammate on the same side, and reaches the receiver where his run ends in that same step. The receiver has the ball in the next step. "lob" true lifts it over players.
 - A shot on goal is not a pass: let the shooter get into position (with the ball) in the last step, and say in that step's text that he shoots and where.
-- Opponents may also run, to show how they react; usually move only the ones that matter.
+- You draw our team's play only. Never give an opponent a run: the board moves the opponents itself in every step (their nearest forward presses the ball carrier and steers him towards the side line, the rest shift with the ball). In a new play you only say where the opponents stand in step 1.
 - 2-6 steps is typical, at most ${MAX_DRAFT_STEPS}. One clear idea per step.
 - Each step's text is one short sentence for the players (at most 120 characters), in the language you are asked for; so is the title (at most 60 characters).
 
@@ -60,7 +60,7 @@ Shift the shape to fit the situation (for example the whole team higher up when 
 - pieces: new play only: every player, ref (our players: their position code; opponents: T1, T2, ...), side "us" or "them", code (ours: position code; opponents: ""), x, y where he stands in step 1. Give all ${sport.players} of ours and all ${sport.players} opponents unless the coach asks for fewer.
 - ball: new play only: ref of our player who has the ball in step 1.
 - steps: each with text, runs (ref and path of {x, y}) and pass ({from, to, lob} or null). from must be whoever has the ball at that moment.
-- Next steps of an existing play: pieces must be an empty list and ball "". Use only the refs you are given, and continue from where everyone stands after the play's last step.
+- Next steps of an existing play: pieces must be an empty list and ball "". Use only the refs you are given. You continue the play: your first step starts exactly where everyone and the ball are after the play's last step. Never redraw, repeat or change what the play already has, even if the coach's description retells it: draw only what comes after.
 
 Follow the coach's description as closely as the rules above allow. If something in it is impossible on the board (a pass to an opponent, a player who isn't there), choose the closest thing that works.`;
 }
@@ -102,6 +102,7 @@ The play: <name>${plain(name, PROMPT_NAME_CHARS)}</name>, ${steps.length} steps 
 Where everyone stands after its last step (ref side (x, y) facing degrees):
 ${pieces.map(p => line(p.id)).filter(Boolean).join("\n")}
 Ball: ${holder ? `with ${holder}` : `free at (${f(now.ball.x)}, ${f(now.ball.y)})`}.
+Draw only the steps that come after this; the play's own steps stay as they are.
 The coach's description of what happens next:
 <description>
 ${description}

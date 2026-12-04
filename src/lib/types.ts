@@ -47,6 +47,15 @@ export interface Step {
   passAt?: number;
   /** Per-player task for this step ("Din uppgift"), by piece id. */
   notes?: Record<string, string>;
+  /** Points a player passes on his way to the next step when he moves without a drawn run
+      (the automatic opponents' curved runs, src/lib/defence.ts), by piece id. */
+  glide?: Record<string, Pt[]>;
+  /** "Motståndare automatiskt" for this step: where the opponents stand in it is worked out
+      by the defence model (src/lib/defence.ts) from the step before. Without it: off. */
+  autoThem?: boolean;
+  /** "Placera egna övriga automatiskt" for this step: our players who take no part in the
+      play are placed in it by src/lib/auto.ts from the step before. Without it: off. */
+  autoUs?: boolean;
 }
 
 /* An alternative ending: branches off the main line at step `from`.

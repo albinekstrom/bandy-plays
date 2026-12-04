@@ -125,6 +125,17 @@ export function runHandles(a: Arrow, step: Step, next: Step | undefined): Pt[] {
 /** The ball holder's run in a step, if he skates (dribbles). */
 export const holderRun = (step: Step) => (step.ball.holder ? moveArrow(step, step.ball.holder) : undefined);
 
+/** The way a player moves to the next step without a drawn run: straight, or through the
+    step's `glide` points for him (the automatic opponents' curved runs, src/lib/defence.ts).
+    Points that would make it much longer than the straight way (stale after an edit by an
+    older version) are ignored, so they can never stretch the step. */
+export function glidePath(from: Pt, via: Pt[] | undefined, to: Pt): Pt[] {
+  const straight = curvePts(from, to, null);
+  if (!Array.isArray(via) || !via.length || via.length > 8) return straight;
+  const curved = spline([from, ...via, to]);
+  return polyLength(curved) <= dist(from, to) * 1.6 + 0.5 ? curved : straight;
+}
+
 interface Mover { path: ReturnType<typeof measurePath>; dur: number; startDir: number; endDir: number }
 export interface Plan {
   a: Step;
@@ -145,7 +156,7 @@ export function plan(a: Step, b: Step): Plan {
     const p = a.pos[id], q = b.pos[id] ?? p;
     const arrow = moveArrow(a, id);
     const moved = dist([p.x, p.y], [q.x, q.y]) > 0.05;
-    const path = arrow ? arrowCurve(arrow, a, b) : moved ? curvePts([p.x, p.y], [q.x, q.y], null) : [[p.x, p.y] as Pt];
+    const path = arrow ? arrowCurve(arrow, a, b) : moved ? glidePath([p.x, p.y], a.glide?.[id], [q.x, q.y]) : [[p.x, p.y] as Pt];
     const measured = measurePath(path);
     const dur = measured.length / SKATE;
     lastSkate = Math.max(lastSkate, dur);

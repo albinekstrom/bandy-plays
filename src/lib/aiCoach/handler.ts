@@ -61,7 +61,9 @@ async function counts(team: string, tier: AiTier, now?: Date) {
   return { tier, month: usagePeriod(now), used: q.used, included: q.included, billed: q.billed, ...(q.billed ? { priceSek: aiOveragePrice() } : {}) };
 }
 
-/** Ask for a proposal. body: { mode: "new" | "next", text, confirmExtra?, playId?, name?, pieces?, steps?, sport? }. */
+/** Ask for a proposal. body: { mode: "new" | "next", text, confirmExtra?, playId?, name?, pieces?, steps?, sport? }.
+    "next" continues the line it is sent (as the editor shows it, saved or not) after its last
+    step; the answer's steps are that last step (with only the new moves added) and the new ones. */
 export async function suggest(me: Me | null, body: Record<string, unknown> | null, deps: Deps): Promise<Reply> {
   if (!me) return err(401, "unauthorized");
   if (me.role !== "admin") return err(403, "forbidden"); // the team login, players: never
@@ -117,6 +119,7 @@ export async function suggest(me: Me | null, body: Record<string, unknown> | nul
       outcome = res.outcome;
       reply = err(422, res.outcome);
     } else if (open) {
+      // only new steps: draftToNextSteps keeps every step the play has (else "changedExisting")
       const made = draftToNextSteps(open.pieces, open.steps, res.draft, sport);
       if (!made.ok) console.warn("[ai:draft] AI_DRAFT_REJECTED", { id, problems: made.problems });
       outcome = made.ok ? "ok" : "invalid";
