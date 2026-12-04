@@ -50,7 +50,7 @@ type Drag =
   | { kind: "bend"; arrow: string; piece: string; index: number; handles: Pt[] }
   | { kind: "stroke"; arrow: ArrowKind; piece: string | null; pts: Pt[]; lob?: boolean };
 
-type Save = "saved" | "saving" | "dirty" | "error" | "tooBig" | "conflict" | "readOnly";
+type Save = "saved" | "saving" | "dirty" | "error" | "tooBig" | "conflict";
 type PlayOpts = { line?: Line; skipAsk?: number; onDone?: () => void };
 interface Choice { k: number; sub: string; options: { line: Line; name: string; badge: string | null }[]; pick: (l: Line) => void }
 interface Quiz {
@@ -83,12 +83,11 @@ function usePopover(open: boolean, box: React.RefObject<HTMLElement | null>, but
   }, [open, box, button]);
 }
 
-export default function Editor({ initial, readOnly: readOnlyProp = false, teamReadOnly = false, shared = false, role, present = false, remote = false, me, demo }: {
+export default function Editor({ initial, readOnly: readOnlyProp = false, shared = false, role, present = false, remote = false, me, demo }: {
   initial: Play;
   demo?: { save: (play: { name: string } & PlayData) => void }; // the open demo: saves stay in this browser, no API calls
   me?: { name: string; role: Role }; // the logged-in user (not on shared links): comments
   readOnly?: boolean;
-  teamReadOnly?: boolean; // the team has no valid access (access.ts): shown read-only, with a note
   shared?: boolean;  // opened from a share link (no login): no way back to the list
   role?: string;     // a shared "Min uppgift" link: the id of the player it is for (older links: his label)
   present?: boolean; // presentation mode: big screen, keyboard/clicker and phone remote
@@ -98,10 +97,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
   const club = useClub(); // the team's name, on a shared link
   // a play from a newer version (unknown sport): watch only, never write to it
   const unknownSport = !knownSport(initial);
-  // a save answered 402 (the team lost its access while the play was open): read-only from
-  // then on, as if opened that way; what wasn't saved is given up (lost: the same, for the save loop)
-  const [lostAccess, setLostAccess] = useState(false);
-  const readOnly = readOnlyProp || unknownSport || lostAccess;
+  const readOnly = readOnlyProp || unknownSport;
   const [name, setName] = useState(initial.name);
   // all of the play's data, fields this version doesn't know included, so saving never drops them
   const [data, setData] = useState<PlayData>(() => ({ ...dataOf(initial as unknown as Record<string, unknown>), variants: initial.variants ?? [] }));
@@ -123,8 +119,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
   const [choice, setChoice] = useState<Choice | null>(null);
   const [quiz, setQuiz] = useState<Quiz | null>(null);
   // the public link: the first click only explains it and asks; "Skapa länk" makes it (failed: the request did not)
-  // failed "readOnly": the team has no valid access (402)
-  const [share, setShare] = useState<{ open: boolean; token: string | null; copied: boolean; busy: boolean; failed?: boolean | "readOnly"; copiedRole?: string }>(
+  const [share, setShare] = useState<{ open: boolean; token: string | null; copied: boolean; busy: boolean; failed?: boolean; copiedRole?: string }>(
     { open: false, token: initial.shareToken ?? null, copied: false, busy: false });
   const [speed, setSpeed] = useState(1);
   const [space, setSpace] = useState(false);
@@ -230,19 +225,14 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
   useLayoutEffect(() => { demoRef.current = demo; });
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const conflict = useRef(false);
-  // tooBig: the server refused the size (413)
-  const failed = useRef<false | "error" | "tooBig">(false);
-  // the team has no valid access (402, access.ts): no more saves, and nothing counts as unsaved,
-  // so every way out leaves at once (no save, no "leave the page?" prompt)
-  const lost = useRef(false);
-  const unsaved = useCallback(() => !lost.current && acked.current !== null && (shown.current !== acked.current || inFlight.current !== null), []);
-  const status = useCallback((): Save => (lost.current ? "readOnly" : conflict.current ? "conflict" : failed.current ? failed.current
+  const failed = useRef<false | "error" | "tooBig">(false); // tooBig: the server refused the size (413)
+  const unsaved = useCallback(() => acked.current !== null && (shown.current !== acked.current || inFlight.current !== null), []);
+  const status = useCallback((): Save => (conflict.current ? "conflict" : failed.current ? failed.current
     : inFlight.current ? "saving" : shown.current !== acked.current ? "dirty" : "saved"), []);
 
   /** Save until the server has what the editor shows; resolves when idle. force: overwrite after a conflict. */
   const saveNow = useCallback((force = false): Promise<void> => {
     if (timer.current) { clearTimeout(timer.current); timer.current = null; }
-    if (lost.current) return Promise.resolve();
     if (inFlight.current) return inFlight.current; // it checks the draft again when it's done
     if ((conflict.current && !force) || shown.current === acked.current) { setSave(status()); return Promise.resolve(); }
     const run = (async () => {
@@ -258,19 +248,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
             body: JSON.stringify({ ...JSON.parse(sent), rev: overwrite ? undefined : revRef.current }),
           });
           if (res.status === 409) { conflict.current = true; break; }
-          // the team has no valid access: stop here and turn read-only (retrying can't help)
-          if (res.status === 402) {
-            lost.current = true;
-            // read-only in place, as if opened that way: back to watching, nothing to undo or half-drawn
-            setLostAccess(true);
-            setMode("play");
-            setDraft(null);
-            dragRef.current = null;
-            setPast([]);
-            setShare(s => ({ ...s, open: false }));
-            break;
-          }
-          // nothing is dropped: what the coach drew stays on screen (and unsaved) until he leaves
           if (!res.ok) { failed.current = res.status === 413 ? "tooBig" : "error"; break; }
           revRef.current = ((await res.json()) as { revision: number }).revision;
           acked.current = sent;
@@ -786,7 +763,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
     setShare(s => ({ ...s, busy: true, failed: false }));
     const res = await fetch(`/api/plays/${initial.id}/share`, { method: "POST" }).catch(() => null);
     const token = res?.ok ? (await res.json()).token as string : null;
-    setShare({ open: true, token, copied: false, busy: false, failed: res?.status === 402 ? "readOnly" : !token });
+    setShare({ open: true, token, copied: false, busy: false, failed: !token });
   }
   async function stopSharing() {
     setShare(s => ({ ...s, busy: true }));
@@ -1137,7 +1114,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
         </div>
       )}
       {save === "tooBig" && <div className="update conflict" role="alert"><span>{t.editor.saveTooBig}</span></div>}
-      {save === "readOnly" && <div className="update conflict" role="alert"><span>{t.editor.saveReadOnly}</span></div>}
       <header className={"top" + (present && strip ? " strip" : "")}>
         {/* phone: the way back is a square at the start of the button row; the title goes under it */}
         {!present && !shared && <Link className="btn ghost icon-only back-sq" href={backHref} onClick={leave} aria-label={backText}><Icon name="left" /></Link>}
@@ -1189,7 +1165,7 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
               {/* nothing is public yet: say what a link does, and make it only when asked */}
               <h2 className="share-h">{t.board.shareButton}</h2>
               <p>{t.board.shareIntro}</p>
-              {share.failed && <p className="msg" role="status">{share.failed === "readOnly" ? t.access.readOnlyAction : t.editor.shareFailed}</p>}
+              {share.failed && <p className="msg" role="status">{t.editor.shareFailed}</p>}
               <button className="btn" type="button" onClick={createShare} disabled={share.busy}><Icon name="link" />{t.board.shareCreate}</button>
             </> : <>
               <p>{t.editor.shareInfo}</p>
@@ -1216,7 +1192,6 @@ export default function Editor({ initial, readOnly: readOnlyProp = false, teamRe
       {unknownSport && (
         <p className="sport-unknown" role="note">{t.editor.unknownSport}</p>
       )}
-      {(teamReadOnly || lostAccess) && !unknownSport && <p className="sport-unknown" role="note">{t.editor.readOnlyNote}</p>}
 
       <figure className="rink">
         {mode === "edit" && <span className="edit-flag" aria-hidden="true">{t.editor.editFlag}</span>}

@@ -79,10 +79,10 @@ export default function PlayList({ plays, canEdit = false }: { plays: PlayItem[]
     setErr("");
     try {
       const r = await fetch(`/api/plays/${id}/tags`, { method: "PUT", headers: { "content-type": "application/json" }, body: JSON.stringify({ tags: clean }) });
-      if (!r.ok) throw new Error(r.status === 402 ? "readOnly" : ""); // 402: the team has no valid access
-    } catch (e) {
+      if (!r.ok) throw new Error();
+    } catch {
       setOver(o => { const n = { ...o }; if (prev) n[id] = prev; else delete n[id]; return n; });
-      setErr((e as Error).message === "readOnly" ? t.access.readOnlyAction : t.list.saveTagsFailed);
+      setErr(t.list.saveTagsFailed);
     }
   }
 
