@@ -1,15 +1,16 @@
 /* A bandy player: helmet with a face cage, a shirt with his number on the back, padded
    pants, long socks, skates and a club, in a forward-leaning skating stance.
    The body is a rigged model (player.ts), loaded when the 3D view first opens; until it
-   has loaded, or if it can't be, a body of simple shapes stands in. update(t, look) runs a
-   slow skating stride in place (legs by two-bone IK, so the skates stay on the ice), the
-   head turned to the ball (lib/gaze).
+   has loaded, or if it can't be, a body of simple shapes stands in. update(t, gait, look)
+   poses him in place: the legs in the gait the view picked from his path (lib/gait; by
+   two-bone IK, so the skates stay on the ice), the head turned to the ball (lib/gaze).
    Local frame: x forward, y up, z to the player's right. */
 import * as THREE from "three";
 import { canvasTex } from "./common";
 import { REGION, SHIRT_MARGIN, SHIRT_U, STRIP_W, stripU } from "./kitlayout";
 import { buildModelBody, joint, playerModel, whenPlayerModel, type Frame, type PlayerModel } from "./player";
 import { buildStick } from "./stick";
+import { footAt, gaitBody, newGait, type Foot, type Gait } from "@/lib/gait";
 import { GAZE } from "@/lib/gaze";
 
 export interface Kit {
@@ -297,31 +298,27 @@ export function buildSkater(kit: Kit, opts: { phase: number; holder: boolean; nu
 
   const v = (x: number, y: number, z: number) => new THREE.Vector3(x, y, z);
   const PERIOD = 1.6;
-  let holder = opts.holder, last = 0, look = { yaw: 0, pitch: GAZE.rest };
+  let holder = opts.holder, last = 0, gait = newGait(), look = { yaw: 0, pitch: GAZE.rest };
   // per-player scratch, reused every frame
-  const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0);
+  const heel = v(0, 0, 0), top = v(0, 0, 0), low = v(0, 0, 0), foot: Foot = { x: 0, lift: 0, z: 0, yaw: 0 };
   const frame: Frame = { hipY: 0, roll: 0, ankle: [v(0, 0, 0), v(0, 0, 0)], yaw: [0, 0], hand: [top, low], look: [0, 0] };
 
-  /** Pose him at stride clock t, the head where `l` looks (lib/gaze: yaw from his heading,
-      pitch); without it, where it looked last. */
-  function update(t: number, l: { yaw: number; pitch: number } = look) {
-    last = t; look = l;
+  /** Pose him at stride clock t: the legs in `g`'s gait (lib/gait), the head where `l` looks
+      (lib/gaze: yaw from his heading, pitch). Without them, the last ones. */
+  function update(t: number, g: Gait = gait, l: { yaw: number; pitch: number } = look) {
+    last = t; gait = g; look = l;
     const ph = (t / PERIOD) * Math.PI * 2 + opts.phase;
-    const hipY = 0.8 + 0.02 * Math.sin(ph * 2);
-    const roll = 0.06 * Math.sin(ph);
+    const { hipY, roll } = gaitBody(g, ph);
     frame.hipY = hipY;
     frame.roll = roll;
 
-    // legs: each pushes out to the side and back, then returns lifted
+    // legs: strides, crossovers or standing ready, blended; the skates on the ice under the ankles
     for (let i = 0; i < 2; i++) {
-      const s = i ? 1 : -1;
-      const lp = ph + (i ? Math.PI : 0);
-      const push = Math.max(0, Math.sin(lp)), back = Math.max(0, -Math.sin(lp));
-      const fx = 0.1 - 0.32 * push + 0.05 * back, fy = 0.07 + 0.09 * back, fz = s * (0.16 + 0.28 * push);
-      frame.ankle[i].set(fx, fy + 0.08, fz);
-      frame.yaw[i] = -s * 0.35 * push;
-      skates[i].position.set(fx, fy - 0.07, fz);
-      skates[i].rotation.y = frame.yaw[i];
+      footAt(g, i ? 1 : -1, ph, foot);
+      frame.ankle[i].set(foot.x, foot.lift + 0.15, foot.z);
+      frame.yaw[i] = foot.yaw;
+      skates[i].position.set(foot.x, foot.lift, foot.z);
+      skates[i].rotation.y = foot.yaw;
     }
     frame.look[0] = l.yaw;
     frame.look[1] = l.pitch - GAZE.rest;

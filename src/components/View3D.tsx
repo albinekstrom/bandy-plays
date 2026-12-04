@@ -18,6 +18,7 @@ import { ENVIRONMENTS, loadEnv, saveEnv, type EnvId } from "./three/environments
 import { buildBall, buildRink } from "./three/rink";
 import { buildSkater, KIT_THEM, KIT_US } from "./three/skater";
 import { GAZE, angleDiff, damp, newGaze, smoothHeading, stepGaze, type Gaze } from "@/lib/gaze";
+import { measure, newGait, stepGait, type Gait } from "@/lib/gait";
 import Icon from "./Icon";
 
 const EYE = 1.55; // eye height in a skating stance
@@ -112,7 +113,10 @@ interface Player {
   t: number;          // stride clock
   moved: boolean;     // moved since the last frame: stride faster
   heading: number;    // where his body faces (radians): his direction, smoothed
+  gait: Gait;
   gaze: Gaze;
+  /** His motion since the last frame (speed, curvature), from where he was then. */
+  m: { heading: number; v: number; k: number }; px: number; py: number;
   self: boolean;
   tag: string;
   label: THREE.Sprite | null;
@@ -197,7 +201,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
         onReady: () => { renderer.shadowMap.needsUpdate = true; dirty = true; },
       });
       scene.add(sk.root);
-      return { id: pc.id, sk, t: 0, moved: false, heading: NaN, gaze: newGaze(), self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
+      return { id: pc.id, sk, t: 0, moved: false, heading: NaN, gait: newGait(), gaze: newGaze(), m: { heading: NaN, v: 0, k: 0 }, px: NaN, py: NaN, self: false, tag: pc.label ? positionCode(t, sport, pc.label) : t.editor.opponentCode, label: null, rings: null, chest: new THREE.Vector3() };
     });
     let mates: Player[] = [];
     const drop = (s: THREE.Sprite | null) => { if (s) { scene.remove(s); s.material.map?.dispose(); s.material.dispose(); } };
@@ -446,7 +450,7 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       const dt = Math.min(0.25, (now - last) / 1000); // a long gap (hidden tab) is not a jump
       last = now;
       advance(dt);
-      const pose = poseRef.current, eyes = camRef.current === "eyes";
+      const pose = poseRef.current, running = !!playRef.current?.running, eyes = camRef.current === "eyes";
       // reduced motion: no strides, and the head is where it ends up at once
       const ease = still ? 10 : dt;
       const ballY = (pose.lift ?? 0) * 3 + 0.03;
@@ -455,13 +459,18 @@ export default function View3D({ sport, pieces, step, steps, speed = 1, viewer, 
       for (const p of players) {
         const q = pose.pos[p.id];
         if (!q) { p.moved = false; continue; }
+        // speed and curvature of his path this frame: they pick strides, crossovers or a stand
+        if (running && Number.isFinite(p.px)) measure(p.px, p.py, q.x, q.y, dt, p.m);
+        else { p.m.v = p.m.k = 0; p.m.heading = NaN; }
+        p.px = q.x; p.py = q.y;
+        const legs = stepGait(p.gait, p.m.v, p.m.k, ease);
         // his head to the ball, as far as a neck turns
         const bx = pose.ball[0] - q.x, by = pose.ball[1] - q.y, d = Math.hypot(bx, by);
         const head = stepGaze(p.gaze, d > 0.3 ? angleDiff(Math.atan2(by, bx), p.heading) : 0, Math.atan2(ballY - EYE, d), ease, p.self && eyes ? myField : GAZE.field);
         if (head && p.self && eyes) dirty = true;
-        if ((p.moved || head) && p.sk.root.visible) {
-          if (!still && p.moved) p.t += dt * 1.9;
-          p.sk.update(p.t, p.gaze);
+        if ((p.moved || legs || head) && p.sk.root.visible) {
+          if (!still) p.t += dt * (1 - p.gait.w.ready) * clamp(0.9 + 0.2 * p.gait.v, 1.2, 2.6);
+          p.sk.update(p.t, p.gait, p.gaze);
           renderer.shadowMap.needsUpdate = true;
           dirty = true;
         }
