@@ -11,7 +11,7 @@ export default function ClubFields({ clubs, club }: { clubs: string[]; club: str
     <label htmlFor="club">{t.auth.club}</label>
     <ClubPicker clubs={clubs} club={club} autoFocus={!club} />
     <label htmlFor="name">{t.auth.name}</label>
-    <input id="name" name="name" className="field" autoComplete="username" autoCorrect="off" spellCheck={false} maxLength={60} autoFocus={!!club} required />
+    <input id="name" name="name" className="field field-name" autoComplete="username" autoCorrect="off" spellCheck={false} maxLength={60} autoFocus={!!club} required />
   </>;
 }
 
