@@ -198,6 +198,24 @@ select.field{appearance:auto}
 .gate-form .row input[aria-invalid="true"]{border-color:var(--rod)}
 .gate-form .row .btn{min-width:var(--h-lg)}
 .gate-form > .btn{width:100%}
+/* the Klubb field: its own list right below it, a sign board like the menus (components/ClubPicker.tsx) */
+.club-pick{position:relative;margin-bottom:8px}
+.club-pick .field{width:100%;padding-right:var(--h-md)}
+.gate-form .club-pick .field{margin-bottom:0}
+.club-pick-btn{position:absolute;top:2px;right:2px;bottom:2px;width:var(--h-md);display:grid;place-items:center;padding:0;border:0;background:none;
+  color:var(--skiffer);cursor:pointer}
+.club-pick-btn:hover{color:var(--natt)}
+.club-pick-btn[aria-expanded="true"] .icon{transform:rotate(180deg)}
+.club-pick-list,.club-pick-none{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:20;margin:0;background:#fff;
+  border:2px solid var(--natt);border-top:var(--sign-rule);box-shadow:var(--sign-shadow)}
+.club-pick-list{max-height:min(254px, 45dvh);overflow-y:auto;overscroll-behavior:contain;padding:4px 0;list-style:none}
+.club-pick-list[hidden]{display:none}
+.club-pick-list li{display:flex;align-items:center;min-height:var(--h-md);padding:10px 12px;line-height:1.25;cursor:pointer;
+  -webkit-user-select:none;user-select:none}
+.club-pick-list li:hover{background:var(--frost)}
+.club-pick-list li[aria-selected="true"]{background:var(--natt);color:#fff;box-shadow:inset 4px 0 0 var(--rosa)}
+.club-pick-list mark{background:none;color:inherit;font-weight:700;text-decoration:underline 2px var(--rosa);text-underline-offset:3px}
+.club-pick-none{padding:12px;font-size:var(--fs-sm);font-weight:600;color:var(--skiffer)}
 .btn.big{min-height:var(--h-lg);padding:0 28px;font-size:var(--fs-lg)}
 /* a code is typed like a code */
 .gate-form #code{font:600 var(--fs-xl) ui-monospace,Menlo,monospace;letter-spacing:.3em;text-indent:.3em;text-align:center}
