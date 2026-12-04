@@ -16,6 +16,9 @@ import { logoutEverywhere, withdrawInvite } from "./actions";
 import { logout } from "../login/actions";
 import { ChangePasswordForm, DisplayNameForm, EmailForm, InviteForm, RemoveAccount, TeamNameForm, TwoFactorForm } from "./forms";
 import { shownNames } from "@/lib/clubLogin";
+import { clubs } from "@/lib/clubs";
+import { clubOfTeam } from "@/lib/clubadmin";
+import { AskForm } from "../klubb/forms";
 
 /* Inställningar in two groups: "Laget" (trainers, invites, old player accounts, the team's
    name; admins only) and "Mitt konto" (language, password, two-factor, logging out, removing
@@ -47,10 +50,14 @@ export default async function Settings() {
   const clubName = (clubId && (await u.loginClubs()).find(c => c.id === clubId)?.name) || teamName;
   const day = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "short", timeZone: "Europe/Stockholm" });
   const premium = admin ? await teamPremium(me.team) : null;
+  // the club (#60): his club's admin, or the request to become one (a confirmed address first)
+  const club = admin ? await clubOfTeam(me.team, u) : null;
+  const clubAdmin = !!club && (await clubs().isAdmin(club.id, me.name));
+  const asked = club && !clubAdmin ? (await clubs().requests({ club: club.id, name: me.name, status: "pending" }))[0] ?? null : null;
   const long = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" }); // a plan's date as it is
   return (
     <main className="page">
-      <AppHeader t={t} team={teamName} me={me} shown={shown.get(me.name)!} current="settings" />
+      <AppHeader t={t} team={teamName} me={me} shown={shown.get(me.name)!} current="settings" club={clubAdmin} />
       {admin && (
         <section className="acc-group" aria-labelledby="g-team">
           <h2 id="g-team" className="acc-group-h">{t.accounts.groupTeam}</h2>
@@ -109,6 +116,18 @@ export default async function Settings() {
             <p className="acc-note">{premium && premiumState(t, premium, d => long.format(new Date(d + "T00:00:00Z")))}</p>
             <Link className="gate-go" href="/premium">{t.premium.settingsLink}<Icon name="right" size={18} /></Link>
           </section>
+          {club && (
+            <section className="acc" id="klubb">
+              <h3 className="acc-h3">{t.club.requestTitle}</h3>
+              <p className="acc-note">{t.club.requestNote}</p>
+              {clubAdmin ? <>
+                <p className="acc-note">{t.club.isAdmin}</p>
+                <Link className="gate-go" href="/klubb">{t.club.open}<Icon name="right" size={18} /></Link>
+              </> : asked ? <p className="acc-note">{t.club.pendingSince(day.format(new Date(asked.createdAt)))}</p>
+                : !email?.confirmed ? <p className="acc-note">{t.club.needEmail}</p>
+                : <AskForm />}
+            </section>
+          )}
         </section>
       )}
       <section className="acc-group" aria-labelledby="g-me">

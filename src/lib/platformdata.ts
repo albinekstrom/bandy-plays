@@ -22,6 +22,8 @@ interface Backend {
   playStats(): Promise<Map<string, { plays: number; last: string | null }>>;
   /** Every account but the operator, with its teams (the first team's TEAM_NAME: the first team). */
   people(): Promise<{ name: string; role: Role; twoFactor: boolean; teams: string[] }[]>;
+  /** When each account was made (users.created_at; the file store has none). */
+  created(): Promise<Map<string, string>>;
 }
 
 /* ---------- file store ---------- */
@@ -58,6 +60,7 @@ const fileStore: Backend = {
       teams: u.teams?.length ? u.teams : u.name === TEAM_NAME ? [FIRST_TEAM] : [],
     })).sort((a, b) => a.name.localeCompare(b.name));
   },
+  async created() { return new Map(); },
 };
 
 /* ---------- Neon: SELECTs only ---------- */
@@ -97,6 +100,10 @@ function neonStore(url: string): Backend {
         ORDER BY u.name`) as { name: string; role: Role; tf: boolean; teams: string[] }[];
       return rows.map(r => ({ name: r.name, role: r.role, twoFactor: r.tf, teams: r.teams.length ? r.teams : r.name === TEAM_NAME ? [FIRST_TEAM] : [] }));
     },
+    async created() {
+      const rows = (await sql`SELECT name, created_at FROM users WHERE role <> ${OPERATOR}`) as { name: string; created_at: string | Date }[];
+      return new Map(rows.map(r => [r.name, iso(r.created_at)!]));
+    },
   };
 }
 
@@ -107,6 +114,9 @@ async function backend() {
 }
 
 export async function clubList() { return (await backend()).clubs(); }
+
+/** When each account was made, by name (empty on the file store). */
+export async function accountsCreated() { return (await backend()).created(); }
 
 /** Every team with its club, trainers, plays and last save, oldest first. */
 export async function teamList(): Promise<TeamInfo[]> {

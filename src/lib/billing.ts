@@ -6,6 +6,8 @@
    Each proposal beyond it is sent to Stripe as a Billing Meter event (STRIPE_AI_METER_EVENT)
    and lands on the team's next invoice through the metered price on its subscription.
    Premium Obegränsad, Fri premium, a trial (no customer) and Gratis are never billed here.
+   A team with a club's Premium licence (#60) has the same quota per team; what goes beyond
+   it is sent for the club's customer, so it lands on the club's invoice.
    Without STRIPE_SECRET_KEY nothing is sent (usage is still counted).
    A meter event that fails twice is kept in ai_meter_failures with its identifier (Stripe
    drops a second event with the same identifier, so resending is safe); the operator sees
@@ -15,8 +17,9 @@ import "server-only";
 import { neon } from "@neondatabase/serverless";
 import { join } from "node:path";
 import { readJson, writeJson, locked } from "./jsonfile";
-import { aiQuota, premiumOf, todayIn, DEFAULT_PLAN, STRIPE_STATUSES } from "./access";
+import { aiQuota, premiumOf, todayIn, withClub, DEFAULT_PLAN, STRIPE_STATUSES } from "./access";
 import { plans } from "./plans";
+import { clubs } from "./clubs";
 import { meterEvent, stripeConfig } from "./stripe";
 
 /** A meter event Stripe didn't take: to be resent. */
@@ -166,11 +169,14 @@ const errorText = (e: unknown) => String((e as Error)?.message ?? e).slice(0, 50
 export async function reportAiUsage(team: string, count = 1, now: Date = new Date()): Promise<AiUsage> {
   if (!Number.isInteger(count) || count < 1 || count > 1000) throw new Error("reportAiUsage: count must be 1-1000");
   const period = usagePeriod(now);
-  const row = await plans().get(team);
-  const p = premiumOf(row ?? DEFAULT_PLAN, todayIn(now));
-  const customer = row?.stripe.customer ?? null;
-  // paid Premium through Stripe (a trial has no customer, a gift is unlimited)
-  const paying = p.premium && p.tier === "premium" && STRIPE_STATUSES.includes(p.status) && !!customer;
+  const [row, lic] = await Promise.all([plans().get(team), clubs().licenceOf(team)]);
+  const today = todayIn(now);
+  const p = withClub(premiumOf(row ?? DEFAULT_PLAN, today), lic, today);
+  // a club licence bills the club's customer (#60); else the team's own
+  const customer = (p.source === "club" ? lic?.billing?.customer : row?.stripe.customer) ?? null;
+  // paid Premium through Stripe (a trial has no customer, a gift is unlimited); a club
+  // licence only counts while the club's billing runs (withClub)
+  const paying = p.premium && p.tier === "premium" && (p.source === "club" || STRIPE_STATUSES.includes(p.status)) && !!customer;
   const { used, premiumUsed } = await usage().add(team, period, count, paying);
   if (p.tier !== "premium" || !p.premium) return { used, included: null, billed: 0 };
   const quota = aiQuota();

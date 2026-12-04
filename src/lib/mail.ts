@@ -10,15 +10,18 @@ import type { Dict } from "./i18n/sv";
 import { RESET_MINUTES } from "./resets";
 import { CONFIRM_HOURS, type EmailMails } from "./emails";
 import { mailUrl } from "./siteUrl";
-import { usersReady } from "./users";
+import { usersReady, normalEmail } from "./users";
 import { shownAs } from "./clubLogin";
+import { VERIFY_DAYS, type ClubRole } from "./clubs";
+import type { ClubMails } from "./clubadmin";
+import { dictOf, isLocale } from "./i18n";
 
 const API = "https://api.resend.com/emails";
 const REPLY_TO = "info@lovtac.se";
 export const DEFAULT_FROM = "Lovtac <no-reply@lovtac.se>";
 
 export type Mail = { to: string; subject: string; text: string; html: string };
-type T = Pick<Dict, "mail" | "app">;
+type T = Pick<Dict, "mail" | "app" | "club">;
 
 const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
 
@@ -91,6 +94,65 @@ async function linkTo(path: string) {
 export async function deliverReset(t: T, to: { name: string; email: string }, token: string) {
   const url = await linkTo(`/login/aterstall/${token}`);
   if (url) await sendMail(resetMail(t, to.email, await shownAs(await usersReady(), to.name), url));
+}
+
+/** A new club admin request, to the operator (in Swedish) or a club admin (in `t`): who, his
+    role in the club and phone, then the link. */
+export function clubRequestMail(t: T, to: string, o: { shown: string; team: string; club: string; role: ClubRole | null; phone: string | null }, link: string, operator: boolean): Mail {
+  const m = t.mail;
+  const who = [m.clubRequestBody(o.shown, o.team, o.club), ...(o.role ? [m.clubRequestRole(t.club.roles[o.role], o.phone ?? "")] : [])];
+  return compose(t, to, m.clubRequestSubject(o.club), [...who, operator ? m.clubRequestOperator : m.clubRequestAdmins], { url: link, before: who.length + 1 });
+}
+/** The decision on a club admin request, to the applicant. */
+export function clubDecisionMail(t: T, to: string, club: string, approved: boolean, link: string): Mail {
+  const m = t.mail;
+  return approved
+    ? compose(t, to, m.clubDecisionSubject(club), [m.clubApproved(club)], { url: link, before: 1 })
+    : compose(t, to, m.clubDecisionSubject(club), [m.clubDenied(club), m.clubDeniedHelp]);
+}
+/** The operator's verification link to the club's official address. */
+export function clubVerifyMail(t: T, to: string, o: { shown: string; club: string }, link: string): Mail {
+  const m = t.mail;
+  return compose(t, to, m.clubVerifySubject(o.club), [m.clubVerifyIntro(o.shown, o.club), m.clubVerifyAction, m.clubVerifyExpiry(VERIFY_DAYS), m.clubVerifyIgnore], { url: link, before: 2 });
+}
+
+/** The operator's own address for notices (env OPERATOR_EMAIL), or null: then none is sent. */
+export const operatorEmail = (env: Record<string, string | undefined> = process.env) => normalEmail(env.OPERATOR_EMAIL ?? "");
+
+/** The mails of the club admin request flow (clubadmin.ts), each sent after the response.
+    `t`: the language of whoever acts; the operator's notice is Swedish, the decision is in
+    the language the applicant asked in. */
+export function clubMails(t: T): ClubMails {
+  return {
+    async request(r, o) {
+      later("club request", async () => {
+        const op = operatorEmail();
+        const toOp = await linkTo("/platform/klubbar");
+        const who = { ...o, role: r.role, phone: r.phone };
+        if (op && toOp) await sendMail(clubRequestMail(dictOf("sv"), op, who, toOp, true));
+        const toClub = await linkTo("/klubb");
+        if (toClub) for (const a of o.admins) await sendMail(clubRequestMail(t, a, who, toClub, false));
+      });
+    },
+    async decision(r, o) {
+      later("club decision", async () => {
+        const url = await linkTo("/klubb");
+        if (url) await sendMail(clubDecisionMail(dictOf(isLocale(r.locale) ? r.locale : "sv"), o.to, o.club, r.status === "approved", url));
+      });
+    },
+    async verify(to, token, o) {
+      later("club verification", async () => {
+        const url = await linkTo(`/login/klubb/${token}`);
+        if (url) await sendMail(clubVerifyMail(t, to, o, url));
+      });
+    },
+    async added(to, o) {
+      later("club admin added", async () => {
+        const url = await linkTo("/klubb");
+        if (url) await sendMail(clubDecisionMail(t, to, o.club, true, url));
+      });
+    },
+  };
 }
 
 /** The mails of an address change (emails.ts), each sent after the response. */
