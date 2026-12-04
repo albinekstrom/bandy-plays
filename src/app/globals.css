@@ -222,7 +222,7 @@ select.field{appearance:auto}
 .msg{margin:0;min-height:24px;color:var(--rod);font-weight:600}
 .msg.ok{color:var(--gron)}
 .gate-alt{margin:0;font-size:var(--fs-sm);color:var(--skiffer)}
-.gate-alt a,.gate-go{color:var(--morkrosa);font-weight:600}
+.gate-alt a,.gate-go,.l-body a,.prem-mine a{color:var(--morkrosa);font-weight:600}
 .gate-go{display:inline-flex;align-items:center;gap:8px;min-height:var(--h-md);text-decoration:none}
 .gate-go:hover{text-decoration:underline}
 .gate-new{margin:0;display:flex;flex-wrap:wrap;align-items:center;gap:0 10px}
