@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { currentUser } from "@/lib/auth";
 import { usersReady } from "@/lib/users";
 import { plans } from "@/lib/plans";
-import { clubs } from "@/lib/clubs";
+import { clubs, FIRST_INVOICE_CAP } from "@/lib/clubs";
 import { clubAdminOf } from "@/lib/clubadmin";
 import { accountList, teamList } from "@/lib/platformdata";
 import { aiUsage } from "@/lib/billing";
@@ -56,7 +56,8 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
   const tierName: Record<Tier, string> = { premium: t.premium.name, premium_unlimited: t.premium.unlimitedName };
   const qty = billing?.qty ?? { premium: 0, premium_unlimited: 0 };
   const used = (tier: Tier) => licences.filter(l => l.tier === tier).length;
-  const free = tiers.filter(x => used(x) < qty[x]);
+  const free = running ? tiers.filter(x => used(x) < qty[x]) : [];
+  const capped = !billing?.paidAt; // an invoice is capped until the club has paid once
   const thanks = (await searchParams).klart === "1";
   const teamName = (id: string) => teams.find(x => x.id === id)?.name ?? "";
   const state = !billing?.subscription ? C.billing.none
@@ -86,7 +87,7 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
         {live ? (
           <section className="acc">
             <h3 className="acc-h3">{C.changeQty}</h3>
-            <p className="acc-note">{C.changeQtyNote}</p>
+            <p className="acc-note">{C.changeQtyNote}{billing?.collection === "invoice" && capped ? ` ${C.invoiceCap(FIRST_INVOICE_CAP)}` : ""}</p>
             <ActForm action={setQuantities} className="acc-form">
               <div className="club-qty">
                 <label>{t.premium.name}<input name="premium" type="number" inputMode="numeric" min={0} max={200} defaultValue={qty.premium} className="field" /></label>
@@ -99,7 +100,7 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
           <section className="acc">
             <h3 className="acc-h3">{C.buyTitle}</h3>
             <p className="acc-note">{t.premium.price}, {t.premium.unlimitedName} {t.premium.unlimitedPrice(unlimitedPrice())}. {t.premium.inclVat}</p>
-            {cfg ? <BuyForm unlimited={!!cfg.priceUnlimited} clubName={a.clubName} /> : <p className="acc-note">{t.premium.notSetUp}</p>}
+            {cfg ? <BuyForm unlimited={!!cfg.priceUnlimited} clubName={a.clubName} cap={capped ? FIRST_INVOICE_CAP : null} /> : <p className="acc-note">{t.premium.notSetUp}</p>}
           </section>
         )}
         {billing?.customer && (
@@ -121,7 +122,9 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
             const source = p.source === "club" ? C.sources.club
               : !p.premium ? C.sources.free
               : p.status === "gift" ? C.sources.gift : p.status === "trial" ? C.sources.trial : C.sources.own;
-            const others = teams.filter(o => o.id !== x.id && !lic.has(o.id));
+            const others = running ? teams.filter(o => o.id !== x.id && !lic.has(o.id)) : [];
+            // the operator's gift wins over a licence (withClub): say so; for good, none to give
+            const gift = own.premium && own.status === "gift" ? (own.ends ? C.giftUntil(date(own.ends)) : C.giftForGood) : null;
             return (
               <li key={x.id} className="club-team">
                 <div className="club-team-head">
@@ -129,6 +132,7 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
                   <span className={"club-chip" + (p.premium ? " on" : "")}>{source}{p.tier ? ` · ${tierName[p.tier]}` : ""}</span>
                 </div>
                 <p className="acc-note">{C.ai(usage.get(x.id) ?? 0)}{l ? ` · ${C.licences}: ${tierName[l.tier]}` : ""}</p>
+                {gift && <p className="acc-note">{gift}</p>}
                 <div className="club-team-acts">
                   {l ? <>
                     <ActForm action={removeLicence} className="club-act">
@@ -148,9 +152,9 @@ export default async function ClubPage({ searchParams }: PageProps<"/klubb">) {
                     <ActForm action={giveLicence} className="club-act">
                       <input type="hidden" name="team" value={x.id} />
                       <select name="tier" className="field" aria-label={t.platform.tier}>{free.map(f => <option key={f} value={f}>{tierName[f]}</option>)}</select>
-                      <button className="btn sm" type="submit">{C.give}</button>
+                      <button className="btn sm" type="submit" disabled={own.premium && own.status === "gift" && !own.ends}>{C.give}</button>
                     </ActForm>
-                  ) : <span className="acc-note">{C.noFree}</span>}
+                  ) : <span className="acc-note">{running ? C.noFree : C.notRunning}</span>}
                 </div>
               </li>
             );

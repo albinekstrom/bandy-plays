@@ -2,10 +2,13 @@
 /* /klubb's buttons, for an admin of the club of the team he works in (clubAdminOf), checked
    here on every call: a server action can be called from anywhere. A team, request or admin
    of another club is refused like a missing one. Every change goes to platform_log.
-   - Licences: give (a free one of the tier; a team that pays for itself has its own
-     subscription ended with a proration credit, or the licence is taken back), remove, move.
-   - The club's subscription: buy (card through Checkout, or invoice: send_invoice, 30 days),
-     change the numbers (prorated; never below the licences in use), the Billing Portal.
+   - Licences: give (a free one of the tier, only while the club's subscription runs; a team
+     that pays for itself has its open Checkout Sessions expired and every live subscription
+     on its customer ended with a proration credit, or the licence is taken back), remove, move.
+   - The club's subscription: buy (card through Checkout, or invoice: send_invoice, 30 days, at
+     most FIRST_INVOICE_CAP per tier until the club has paid once), change the numbers
+     (prorated; never below the licences in use; the same cap on an unpaid invoice
+     subscription), the Billing Portal.
    - Requests to become club admin: approve, deny. Admins: add another coach of the club,
      remove (never the last), hand over.
    Also the coaches' request from Inställningar (askClubAdmin). */
@@ -14,7 +17,7 @@ import { revalidatePath } from "next/cache";
 import { currentUser } from "@/lib/auth";
 import { usersReady } from "@/lib/users";
 import { plans } from "@/lib/plans";
-import { clubs, MAX_LICENCES, type Quantities } from "@/lib/clubs";
+import { clubs, billingRuns, FIRST_INVOICE_CAP, MAX_LICENCES, type ClubBilling, type Quantities } from "@/lib/clubs";
 import { addClubAdmin, clubAdminOf, decideRequest, requestClubAdmin, type ClubAdminMe } from "@/lib/clubadmin";
 import { isTier, normalStatus, STRIPE_STATUSES, type Tier } from "@/lib/access";
 import {
@@ -48,21 +51,55 @@ async function clubTeam(a: ClubAdminMe, id: string) {
   const t = id ? await (await usersReady()).team(id) : null;
   return t && t.clubId === a.club ? t : null;
 }
-/** The team's own Stripe subscription that Stripe still bills (plans.ts), or null. */
-async function ownSubscription(team: string) {
+/** What a team pays for itself and must end before it gets a club licence: every live
+    subscription on its customer (whatever its stored status says: a gift can sit on top of
+    a running one), or, without a customer, its stored subscription if Stripe still bills it.
+    null: that can't be read now (no Stripe, or Stripe failed). */
+async function ownSubscriptions(team: string): Promise<{ customer: string | null; subs: string[] } | null> {
   const row = await plans().get(team);
-  return row?.stripe.subscription && STRIPE_STATUSES.includes(normalStatus(row.status)) ? row.stripe.subscription : null;
+  const customer = row?.stripe.customer ?? null;
+  const stored = row?.stripe.subscription && STRIPE_STATUSES.includes(normalStatus(row.status)) ? row.stripe.subscription : null;
+  if (!customer && !stored) return { customer: null, subs: [] };
+  const cfg = stripeConfig();
+  if (!cfg) return null;
+  if (!customer) return { customer, subs: [stored!] };
+  try { return { customer, subs: await liveSubscriptions(cfg, customer) }; }
+  catch (e) { console.error("club licence: could not list the team's subscriptions", customer, e); return null; }
 }
 
-/** After a licence went to `team`: its own subscription ends with a proration credit. false:
-    that failed (the caller takes the licence back). */
-async function endOwn(sub: string | null) {
-  if (!sub) return true;
+/** After a licence went to the team: its open Checkout Sessions expire (no subscription can
+    start behind the licence) and each of `subs` ends with a proration credit. */
+async function endOwn(own: { customer: string | null; subs: string[] }): Promise<{ ended: string[]; failed: boolean }> {
   const cfg = stripeConfig();
-  if (!cfg) return false;
-  try { await cancelWithCredit(cfg, sub); return true; }
-  catch (e) { console.error("club licence: could not end the team's own subscription", sub, e); return false; }
+  if (!own.customer && !own.subs.length) return { ended: [], failed: false };
+  if (!cfg) return { ended: [], failed: true };
+  let failed = false;
+  if (own.customer) {
+    try { await expireOpenSessions(cfg, own.customer); }
+    catch (e) { console.error("club licence: could not expire the team's checkouts", own.customer, e); failed = true; }
+  }
+  const ended: string[] = [];
+  for (const sub of own.subs) {
+    try { await cancelWithCredit(cfg, sub); ended.push(sub); }
+    catch (e) { console.error("club licence: could not end the team's own subscription", sub, e); failed = true; }
+  }
+  return { ended, failed };
 }
+
+/** The message after a takeover: nothing to end, all ended, or not all (a licence stays only
+    once something was ended: giving it again ends the rest). */
+async function afterTakeover(a: ClubAdminMe, t: Dict, undo: () => Promise<unknown>, done: string, own: { customer: string | null; subs: string[] }, detail: Record<string, unknown>): Promise<ClubResult> {
+  const r = await endOwn(own);
+  if (r.failed && !r.ended.length) {
+    await undo();
+    return no(t.club.ownCancelFailed);
+  }
+  await log(a, "club-licence", { ...detail, ...(r.ended.length ? { ended: r.ended } : {}), ...(r.failed ? { endFailed: true } : {}) });
+  if (r.failed) { revalidatePath(PAGE); return { ok: false, msg: t.club.ownCancelPartial }; }
+  return yes(r.ended.length ? t.club.ownCancelled : done);
+}
+
+const running = async (club: string) => billingRuns(await clubs().billing(club));
 
 export async function giveLicence(_prev: ClubResult, form: FormData): Promise<ClubResult> {
   const t = await getT();
@@ -71,16 +108,15 @@ export async function giveLicence(_prev: ClubResult, form: FormData): Promise<Cl
   const team = await clubTeam(a, field(form, "team"));
   const tier = field(form, "tier");
   if (!team || !isTier(tier)) return no(t.club.onlyAdmin);
-  const sub = await ownSubscription(team.id);
-  const r = await clubs().assign(a.club, team.id, tier, a.me.name, sub);
+  // nothing of the team's own is touched unless the club's subscription runs (the store checks again)
+  if (!(await running(a.club))) return no(t.club.notRunning);
+  const own = await ownSubscriptions(team.id);
+  if (!own) return no(t.club.ownCancelFailed);
+  const r = await clubs().assign(a.club, team.id, tier, a.me.name, own.subs.join(",") || null);
   if (r === "full") return no(t.club.licenceFull);
+  if (r === "not-running") return no(t.club.notRunning);
   if (r !== "ok") return no(t.club.onlyAdmin);
-  if (!(await endOwn(sub))) {
-    await clubs().unassign(a.club, team.id);
-    return no(t.club.ownCancelFailed);
-  }
-  await log(a, "club-licence", { do: "give", team: team.id, tier, ...(sub ? { ended: sub } : {}) });
-  return yes(sub ? t.club.ownCancelled : t.club.licenceGiven);
+  return afterTakeover(a, t, () => clubs().unassign(a.club, team.id), t.club.licenceGiven, own, { do: "give", team: team.id, tier });
 }
 
 export async function removeLicence(_prev: ClubResult, form: FormData): Promise<ClubResult> {
@@ -99,17 +135,20 @@ export async function moveLicence(_prev: ClubResult, form: FormData): Promise<Cl
   if (!a) return no(t.club.onlyAdmin);
   const [from, to] = await Promise.all([clubTeam(a, field(form, "team")), clubTeam(a, field(form, "to"))]);
   if (!from || !to || from.id === to.id) return no(t.club.onlyAdmin);
-  const sub = await ownSubscription(to.id);
-  const r = await clubs().move(a.club, from.id, to.id, a.me.name, sub);
+  if (!(await running(a.club))) return no(t.club.notRunning);
+  const own = await ownSubscriptions(to.id);
+  if (!own) return no(t.club.ownCancelFailed);
+  const r = await clubs().move(a.club, from.id, to.id, a.me.name, own.subs.join(",") || null);
   if (r === "taken") return no(t.club.licenceTaken);
+  if (r === "not-running") return no(t.club.notRunning);
   if (r !== "ok") return no(t.club.onlyAdmin);
-  if (!(await endOwn(sub))) {
-    await clubs().move(a.club, to.id, from.id, a.me.name, null); // back where it was
-    return no(t.club.ownCancelFailed);
-  }
-  await log(a, "club-licence", { do: "move", team: from.id, to: to.id, ...(sub ? { ended: sub } : {}) });
-  return yes(sub ? t.club.ownCancelled : t.club.licenceMoved);
+  // if nothing could be ended, the licence goes back where it was
+  return afterTakeover(a, t, () => clubs().move(a.club, to.id, from.id, a.me.name, null), t.club.licenceMoved, own, { do: "move", team: from.id, to: to.id });
 }
+
+/** Licences an unpaid invoice subscription may hold per tier (null: no cap). */
+const invoiceCap = (b: ClubBilling | null, invoice: boolean) => (invoice && !b?.paidAt ? FIRST_INVOICE_CAP : null);
+const overCap = (qty: Quantities, cap: number | null) => cap !== null && (qty.premium > cap || qty.premium_unlimited > cap);
 
 /** The numbers on the form, or null if one isn't a whole number 0-MAX_LICENCES. */
 function quantities(form: FormData): Quantities | null {
@@ -133,6 +172,8 @@ export async function setQuantities(_prev: ClubResult, form: FormData): Promise<
   if (!cfg || (qty.premium_unlimited > 0 && !cfg.priceUnlimited)) return no(t.premium.notSetUp);
   const b = await clubs().billing(a.club);
   if (!b?.subscription || !STRIPE_STATUSES.includes(normalStatus(b.status))) return no(t.club.failed);
+  const cap = invoiceCap(b, b.collection === "invoice");
+  if (overCap(qty, cap)) return no(t.club.invoiceCap(cap!));
   // never below what is in use (Stripe lowering it elsewhere drops the newest: clubs.ts)
   const inUse = await clubs().licences(a.club);
   const used = (tier: Tier) => inUse.filter(x => x.tier === tier).length;
@@ -171,6 +212,8 @@ export async function buyLicences(_prev: ClubResult, form: FormData): Promise<Cl
   const b = await C.billing(a.club);
   // the stored row decides first: a club with a subscription Stripe still bills never gets a second
   if (b?.subscription && STRIPE_STATUSES.includes(normalStatus(b.status))) return no(t.club.hasSubscription);
+  const cap = invoiceCap(b, invoice);
+  if (overCap(qty, cap)) return no(t.club.invoiceCap(cap!));
   const base = await origin();
   if (!base) return no(t.club.failed);
   const loc = await locale();
@@ -191,8 +234,10 @@ export async function buyLicences(_prev: ClubResult, form: FormData): Promise<Cl
     url = await clubCheckoutUrl(cfg, { club: a.club, qty, customer, origin: base, locale: loc });
   } catch (e) {
     console.error("club buy: stripe", e);
-    const vat = /tax_id|vat/i.test(String((e as Error)?.message));
-    return no(vat ? t.club.vatInvalid : t.club.failed);
+    const msg = String((e as Error)?.message);
+    // the day's idempotency key was used with other numbers: a subscription was (being) made today
+    if (/idempotent|idempotency/i.test(msg)) return no(t.club.hasSubscription);
+    return no(/tax_id|vat/i.test(msg) ? t.club.vatInvalid : t.club.failed);
   }
   await log(a, "club-checkout", { pay: "card", qty });
   redirect(url);

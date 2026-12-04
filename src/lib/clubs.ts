@@ -15,11 +15,15 @@
    - clubs.official_domain: the club's own mail domain, typed by the operator (a signal).
    - club_billing: one row per club with its Stripe customer and subscription, its status
      (premium | cancelled | past_due | basic, read by access.ts premiumOf like a team's), the
-     licences bought per tier and the last Stripe event applied ((created, id) order, as
-     plans.ts). Only Stripe's webhook writes the status and quantities.
+     licences bought per tier, and two Stripe cursors ((created, id) order, as plans.ts): one
+     for the status and ids, one for the quantities and how it is paid (only events that carry
+     a subscription's items move it, so a Checkout or invoice event never blocks them), and
+     when the club first paid (paid_at; until then an invoice purchase is capped). Only
+     Stripe's webhook writes the status and quantities.
    - club_licences: which team has one of the club's licences, and which tier. Never more per
-     tier than the club has bought: assign() checks under a lock per club, and when Stripe
-     lowers a quantity the newest assignments beyond it go in the same transaction.
+     tier than the club has bought, and only while the club's subscription runs: assign() and
+     move() check both under a lock per club, and when Stripe lowers a quantity the newest
+     assignments beyond it go in the same transaction.
    Everything here is new tables and one new nullable column (ADD COLUMN IF NOT EXISTS), made
    in one transaction behind an advisory lock. Nothing touches plays or team_status.
    Neon when DATABASE_URL is set, otherwise .data/clubs.json (dev only). */
@@ -47,6 +51,8 @@ export function normalPhone(raw: string): string | null {
 }
 /** Licences a club can hold per tier. */
 export const MAX_LICENCES = 200;
+/** Licences per tier on an invoice until the club has paid once (a first unpaid invoice stays sane). */
+export const FIRST_INVOICE_CAP = 20;
 
 export type ClubAdmin = { name: string; addedAt: string; addedBy: string | null };
 export type RequestStatus = "pending" | "approved" | "denied";
@@ -60,6 +66,10 @@ export type Quantities = { premium: number; premium_unlimited: number };
 export type ClubBilling = {
   club: string; status: string; ends: string | null; qty: Quantities; collection: "card" | "invoice" | null;
   customer: string | null; subscription: string | null; eventAt: number | null; eventId: string | null;
+  /** The quantities' own cursor (see above). */
+  qtyAt: number | null; qtyId: string | null;
+  /** When the club first paid (an invoice or a Checkout), or null. */
+  paidAt: string | null;
 };
 export type Licence = { team: string; club: string; tier: Tier; assignedAt: string; assignedBy: string | null; replaced: string | null };
 /** A team's club licence and its club's billing (access.ts withClub). */
@@ -68,12 +78,21 @@ export type TeamLicence = { club: string; tier: Tier; replaced: string | null; b
 export type ClubStripeChange = {
   plan: Plan | null; qty: Quantities | null; collection: "card" | "invoice" | null;
   customer: string | null; subscription: string | null; eventAt: number; eventId: string; reason: string;
+  /** The club has paid (invoice.paid, a paid Checkout). */
+  paid?: boolean;
 };
-export type AssignResult = "ok" | "full" | "not-in-club";
+export type AssignResult = "ok" | "full" | "not-in-club" | "not-running";
 
 export const NO_QTY: Quantities = { premium: 0, premium_unlimited: 0 };
 export const emptyBilling = (club: string): ClubBilling =>
-  ({ club, status: "basic", ends: null, qty: { ...NO_QTY }, collection: null, customer: null, subscription: null, eventAt: null, eventId: null });
+  ({ club, status: "basic", ends: null, qty: { ...NO_QTY }, collection: null, customer: null, subscription: null, eventAt: null, eventId: null, qtyAt: null, qtyId: null, paidAt: null });
+
+/** Today in Stockholm (YYYY-MM-DD), as access.ts todayIn. */
+const stockholmToday = () => new Intl.DateTimeFormat("sv-SE", { timeZone: "Europe/Stockholm" }).format(new Date());
+/** Does the club's subscription give its licences on `today`? (access.ts clubRunning; the
+    webhook writes only premium, cancelled, past_due and basic here.) */
+export const billingRuns = (b: { status: string; ends: string | null } | null | undefined, today = stockholmToday()) =>
+  !!b && (b.status === "premium" || ((b.status === "cancelled" || b.status === "past_due") && !!b.ends && b.ends >= today));
 
 /** Who may decide a pending request now: the club's admins while it has any and the request
     is younger than ADMIN_WINDOW_DAYS, else the operator. The club's admins may always. */
@@ -150,11 +169,12 @@ export interface ClubStore {
   /** Every club licence, by team (/platform). */
   allLicences(): Promise<Map<string, Licence>>;
   licenceOf(team: string): Promise<TeamLicence | null>;
-  /** Give `team` (of `club`) a licence of `tier` (or move it to that tier), if one is free. */
+  /** Give `team` (of `club`) a licence of `tier` (or move it to that tier), if one is free and
+      the club's subscription runs. */
   assign(club: string, team: string, tier: Tier, by: string, replaced?: string | null): Promise<AssignResult>;
   unassign(club: string, team: string): Promise<boolean>;
   /** Move the licence from one of the club's teams to another that has none. */
-  move(club: string, from: string, to: string, by: string, replaced?: string | null): Promise<"ok" | "missing" | "taken" | "not-in-club">;
+  move(club: string, from: string, to: string, by: string, replaced?: string | null): Promise<"ok" | "missing" | "taken" | "not-in-club" | "not-running">;
 }
 
 /* ---------- file store (dev) ---------- */
@@ -232,7 +252,7 @@ function fileStore(): ClubStore {
       });
     },
     async replaceAdmin(club, old, next, by) {
-      if (!(await coachOf(club, next))) return "not-allowed";
+      if (old === next || !(await coachOf(club, next))) return "not-allowed";
       return locked(FILE, async () => {
         const d = await readAll();
         if (!d.admins.some(a => a.club === club && a.name === old)) return "missing" as const;
@@ -303,14 +323,22 @@ function fileStore(): ClubStore {
     },
     async applyStripe(club, c) {
       return change(d => {
-        const b = (d.billing[club] ??= emptyBilling(club));
-        if (!notOlder({ at: b.eventAt, id: b.eventId }, c.eventAt, c.eventId)) return { applied: false, dropped: [] };
-        if (c.plan) { b.status = c.plan.status; b.ends = c.plan.ends; }
-        if (c.qty) b.qty = { ...c.qty };
-        if (c.collection) b.collection = c.collection;
-        b.customer = c.customer ?? b.customer;
-        b.subscription = c.subscription ?? b.subscription;
-        b.eventAt = c.eventAt; b.eventId = c.eventId;
+        const b = (d.billing[club] = { ...emptyBilling(club), ...d.billing[club] });
+        const st = notOlder({ at: b.eventAt, id: b.eventId }, c.eventAt, c.eventId);
+        const q = !!c.qty && notOlder({ at: b.qtyAt, id: b.qtyId }, c.eventAt, c.eventId);
+        if (c.paid && !b.paidAt) b.paidAt = new Date().toISOString();
+        if (!st && !q) return { applied: false, dropped: [] };
+        if (st) {
+          if (c.plan) { b.status = c.plan.status; b.ends = c.plan.ends; }
+          b.customer = c.customer ?? b.customer;
+          b.subscription = c.subscription ?? b.subscription;
+          b.eventAt = c.eventAt; b.eventId = c.eventId;
+        }
+        if (q) {
+          b.qty = { ...c.qty! };
+          if (c.collection) b.collection = c.collection;
+          b.qtyAt = c.eventAt; b.qtyId = c.eventId;
+        }
         return { applied: true, dropped: trim(d, club) };
       });
     },
@@ -330,6 +358,7 @@ function fileStore(): ClubStore {
       return change(d => {
         const was = d.licences[team];
         if (was && was.club !== club) return "not-in-club";
+        if (!billingRuns(d.billing[club])) return "not-running";
         const used = Object.values(d.licences).filter(l => l.club === club && l.tier === tier && l.team !== team).length;
         if (used >= qtyOf((d.billing[club] ?? emptyBilling(club)).qty, tier)) return "full";
         d.licences[team] = { team, club, tier, assignedAt: was?.tier === tier ? was.assignedAt : new Date().toISOString(), assignedBy: by, replaced: replaced ?? was?.replaced ?? null };
@@ -345,6 +374,7 @@ function fileStore(): ClubStore {
         const l = d.licences[from];
         if (!l || l.club !== club) return "missing";
         if (d.licences[to]) return "taken";
+        if (!billingRuns(d.billing[club])) return "not-running";
         delete d.licences[from];
         d.licences[to] = { ...l, team: to, assignedBy: by, replaced };
         return "ok";
@@ -364,12 +394,14 @@ const CLUB_LOCK = 7_331_008;
 type BillRow = {
   club_id: string; status: string; ends_on: string | null; qty_premium: number; qty_unlimited: number; collection: string | null;
   stripe_customer: string | null; stripe_subscription: string | null; stripe_event_at: string | number | null; stripe_event_id: string | null;
+  qty_event_at: string | number | null; qty_event_id: string | null; paid_at: string | Date | null;
 };
 const toBilling = (r: BillRow): ClubBilling => ({
   club: r.club_id, status: r.status, ends: r.ends_on, qty: { premium: Number(r.qty_premium), premium_unlimited: Number(r.qty_unlimited) },
   collection: r.collection === "card" || r.collection === "invoice" ? r.collection : null,
   customer: r.stripe_customer, subscription: r.stripe_subscription,
   eventAt: r.stripe_event_at === null ? null : Number(r.stripe_event_at), eventId: r.stripe_event_id,
+  qtyAt: r.qty_event_at === null ? null : Number(r.qty_event_at), qtyId: r.qty_event_id, paidAt: iso(r.paid_at),
 });
 type ReqRow = {
   id: string; club_id: string; name: string; email: string; note: string | null; locale: string | null; role: string | null; phone: string | null; status: string;
@@ -446,8 +478,15 @@ function neonStore(url: string): ClubStore {
           stripe_subscription text,
           stripe_event_at bigint,
           stripe_event_id text,
+          qty_event_at bigint,
+          qty_event_id text,
+          paid_at timestamptz,
           changed_at timestamptz NOT NULL DEFAULT now()
         )`,
+      // for a table made before these (a test branch)
+      sql`ALTER TABLE club_billing ADD COLUMN IF NOT EXISTS qty_event_at bigint`,
+      sql`ALTER TABLE club_billing ADD COLUMN IF NOT EXISTS qty_event_id text`,
+      sql`ALTER TABLE club_billing ADD COLUMN IF NOT EXISTS paid_at timestamptz`,
       sql`CREATE INDEX IF NOT EXISTS club_billing_customer ON club_billing (stripe_customer)`,
       sql`
         CREATE TABLE IF NOT EXISTS club_licences (
@@ -475,7 +514,7 @@ function neonStore(url: string): ClubStore {
   };
   const billing = async (club: string) => {
     await init();
-    const r = ((await sql`SELECT club_id, status, ends_on::text AS ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id FROM club_billing WHERE club_id = ${club}`) as BillRow[])[0];
+    const r = ((await sql`SELECT club_id, status, ends_on::text AS ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id, qty_event_at, qty_event_id, paid_at FROM club_billing WHERE club_id = ${club}`) as BillRow[])[0];
     return r ? toBilling(r) : null;
   };
   return {
@@ -514,28 +553,24 @@ function neonStore(url: string): ClubStore {
       return rows.length ? "ok" : still.length ? "last" : "missing";
     },
     async replaceAdmin(club, old, next, by) {
+      if (old === next) return "not-allowed";
       await init();
-      const [, ok] = await sql.transaction([
+      // one statement under the club's lock: the new one is inserted only from the old one's
+      // DELETE ... RETURNING, which happens only if the new one may be admin
+      const [, before, added] = await sql.transaction([
         lock(club),
-        sql`SELECT (EXISTS (SELECT 1 FROM club_admins WHERE club_id = ${club} AND name = ${old})) AS had,
-            (EXISTS (SELECT 1 FROM users u JOIN memberships m ON m.name = u.name JOIN teams t ON t.id = m.team_id
-              WHERE u.name = ${next} AND u.role = 'admin' AND t.club_id = ${club})) AS may`,
-      ]) as [unknown, { had: boolean; may: boolean }[]];
-      if (!ok[0]?.had) return "missing";
-      if (!ok[0]?.may) return "not-allowed";
-      // one transaction: the old one goes only if the new one comes, both under the lock
-      const [, , added] = await sql.transaction([
-        lock(club),
-        sql`DELETE FROM club_admins WHERE club_id = ${club} AND name = ${old}
-            AND EXISTS (SELECT 1 FROM users u JOIN memberships m ON m.name = u.name JOIN teams t ON t.id = m.team_id
-              WHERE u.name = ${next} AND u.role = 'admin' AND t.club_id = ${club})`,
-        sql`INSERT INTO club_admins (club_id, name, added_by)
-            SELECT ${club}, ${next}, ${by}
-            WHERE EXISTS (SELECT 1 FROM users u JOIN memberships m ON m.name = u.name JOIN teams t ON t.id = m.team_id
-              WHERE u.name = ${next} AND u.role = 'admin' AND t.club_id = ${club})
+        sql`SELECT EXISTS (SELECT 1 FROM club_admins WHERE club_id = ${club} AND name = ${old}) AS had`,
+        sql`WITH gone AS (
+              DELETE FROM club_admins WHERE club_id = ${club} AND name = ${old}
+                AND EXISTS (SELECT 1 FROM users u JOIN memberships m ON m.name = u.name JOIN teams t ON t.id = m.team_id
+                  WHERE u.name = ${next} AND u.role = 'admin' AND t.club_id = ${club})
+              RETURNING club_id
+            )
+            INSERT INTO club_admins (club_id, name, added_by)
+            SELECT club_id, ${next}, ${by} FROM gone
             ON CONFLICT (club_id, name) DO UPDATE SET added_by = EXCLUDED.added_by RETURNING name`,
-      ]) as [unknown, unknown, unknown[]];
-      return added.length ? "ok" : "not-allowed";
+      ]) as [unknown, { had: boolean }[], unknown[]];
+      return added.length ? "ok" : before[0]?.had ? "not-allowed" : "missing";
     },
     async domain(club) {
       await init();
@@ -625,7 +660,7 @@ function neonStore(url: string): ClubStore {
     billing,
     async allBilling() {
       await init();
-      const rows = (await sql`SELECT club_id, status, ends_on::text AS ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id FROM club_billing`) as BillRow[];
+      const rows = (await sql`SELECT club_id, status, ends_on::text AS ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id, qty_event_at, qty_event_id, paid_at FROM club_billing`) as BillRow[];
       return new Map(rows.map(r => [r.club_id, toBilling(r)]));
     },
     async clubOfStripe({ customer, subscription }) {
@@ -646,27 +681,38 @@ function neonStore(url: string): ClubStore {
       await init();
       const status = c.plan?.status ?? null, ends = c.plan ? c.plan.ends : null;
       const qp = c.qty ? c.qty.premium : null, qu = c.qty ? c.qty.premium_unlimited : null;
-      // one transaction under the club's lock: the row only if no newer event was applied
-      // ((created, id) order), then the newest licences beyond the (new) quantities go
-      const [, up, dropped] = await sql.transaction([
+      const paid = !!c.paid, at = c.eventAt, id = c.eventId;
+      // the status and ids move only for an event not older than the last one applied to them
+      // (the condition repeated per column: no SQL fragments, so the test's Postgres runs it too),
+      // the quantities (and how it is paid) only for one that carries them and isn't older than
+      // the last that did: an event without items never blocks a later-arriving one with them
+      // one transaction under the club's lock: the cursors as they were (for `applied`), the
+      // row, then the newest licences beyond the (new) quantities go
+      const [, was, , dropped] = await sql.transaction([
         lock(club),
-        sql`INSERT INTO club_billing AS b (club_id, status, ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription, stripe_event_at, stripe_event_id)
-            VALUES (${club}, coalesce(${status}::text, 'basic'), ${ends}::date, coalesce(${qp}::int, 0), coalesce(${qu}::int, 0), ${c.collection}::text,
-                    ${c.customer}::text, ${c.subscription}::text, ${c.eventAt}::bigint, ${c.eventId}::text)
+        sql`SELECT stripe_event_at, stripe_event_id, qty_event_at, qty_event_id FROM club_billing WHERE club_id = ${club}`,
+        sql`INSERT INTO club_billing AS b (club_id, status, ends_on, qty_premium, qty_unlimited, collection, stripe_customer, stripe_subscription,
+                                           stripe_event_at, stripe_event_id, qty_event_at, qty_event_id, paid_at)
+            VALUES (${club}, coalesce(${status}::text, 'basic'), ${ends}::date, coalesce(${qp}::int, 0), coalesce(${qu}::int, 0),
+                    CASE WHEN ${qp}::int IS NULL THEN NULL ELSE ${c.collection}::text END, ${c.customer}::text, ${c.subscription}::text,
+                    ${at}::bigint, ${id}::text,
+                    CASE WHEN ${qp}::int IS NULL THEN NULL ELSE ${at}::bigint END, CASE WHEN ${qp}::int IS NULL THEN NULL ELSE ${id}::text END,
+                    CASE WHEN ${paid}::boolean THEN now() END)
             ON CONFLICT (club_id) DO UPDATE SET
-              status = coalesce(${status}::text, b.status),
-              ends_on = CASE WHEN ${status}::text IS NULL THEN b.ends_on ELSE ${ends}::date END,
-              qty_premium = coalesce(${qp}::int, b.qty_premium),
-              qty_unlimited = coalesce(${qu}::int, b.qty_unlimited),
-              collection = coalesce(EXCLUDED.collection, b.collection),
-              stripe_customer = coalesce(EXCLUDED.stripe_customer, b.stripe_customer),
-              stripe_subscription = coalesce(EXCLUDED.stripe_subscription, b.stripe_subscription),
-              stripe_event_at = EXCLUDED.stripe_event_at,
-              stripe_event_id = EXCLUDED.stripe_event_id,
+              status = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) THEN coalesce(${status}::text, b.status) ELSE b.status END,
+              ends_on = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) AND ${status}::text IS NOT NULL THEN ${ends}::date ELSE b.ends_on END,
+              stripe_customer = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) THEN coalesce(EXCLUDED.stripe_customer, b.stripe_customer) ELSE b.stripe_customer END,
+              stripe_subscription = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) THEN coalesce(EXCLUDED.stripe_subscription, b.stripe_subscription) ELSE b.stripe_subscription END,
+              stripe_event_at = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) THEN ${at}::bigint ELSE b.stripe_event_at END,
+              stripe_event_id = CASE WHEN (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) THEN ${id}::text ELSE b.stripe_event_id END,
+              qty_premium = CASE WHEN (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) THEN ${qp}::int ELSE b.qty_premium END,
+              qty_unlimited = CASE WHEN (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) THEN ${qu}::int ELSE b.qty_unlimited END,
+              collection = CASE WHEN (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) THEN coalesce(${c.collection}::text, b.collection) ELSE b.collection END,
+              qty_event_at = CASE WHEN (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) THEN ${at}::bigint ELSE b.qty_event_at END,
+              qty_event_id = CASE WHEN (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) THEN ${id}::text ELSE b.qty_event_id END,
+              paid_at = CASE WHEN ${paid}::boolean THEN coalesce(b.paid_at, now()) ELSE b.paid_at END,
               changed_at = now()
-            WHERE b.stripe_event_at IS NULL
-               OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (EXCLUDED.stripe_event_at, EXCLUDED.stripe_event_id)
-            RETURNING club_id`,
+            WHERE (b.stripe_event_at IS NULL OR (b.stripe_event_at, coalesce(b.stripe_event_id, '')) <= (${at}::bigint, ${id}::text)) OR (${qp}::int IS NOT NULL AND (b.qty_event_at IS NULL OR (b.qty_event_at, coalesce(b.qty_event_id, '')) <= (${at}::bigint, ${id}::text))) OR (${paid}::boolean AND b.paid_at IS NULL)`,
         sql`DELETE FROM club_licences l USING (
               SELECT r.team_id FROM (
                 SELECT x.team_id, x.tier, row_number() OVER (PARTITION BY x.tier ORDER BY x.assigned_at, x.team_id) AS n
@@ -676,8 +722,12 @@ function neonStore(url: string): ClubStore {
             ) gone
             WHERE l.team_id = gone.team_id AND l.club_id = ${club}
             RETURNING l.team_id`,
-      ]) as [unknown, unknown[], { team_id: string }[]];
-      return { applied: up.length > 0, dropped: dropped.map(r => r.team_id) };
+      ]) as [unknown, { stripe_event_at: string | number | null; stripe_event_id: string | null; qty_event_at: string | number | null; qty_event_id: string | null }[], unknown, { team_id: string }[]];
+      const w = was[0];
+      const num = (v: string | number | null | undefined) => (v === null || v === undefined ? null : Number(v));
+      const applied = !w || notOlder({ at: num(w.stripe_event_at), id: w.stripe_event_id }, at, id)
+        || (!!c.qty && notOlder({ at: num(w.qty_event_at), id: w.qty_event_id }, at, id));
+      return { applied, dropped: dropped.map(r => r.team_id) };
     },
     async licences(club) {
       await init();
@@ -697,12 +747,16 @@ function neonStore(url: string): ClubStore {
     async assign(club, team, tier, by, replaced = null) {
       await init();
       // under the club's lock: the count is read after any other assignment has committed
-      const [, inClub, rows] = await sql.transaction([
+      const [, inClub, running, rows] = await sql.transaction([
         lock(club),
         sql`SELECT 1 FROM teams WHERE id = ${team} AND club_id = ${club}`,
+        sql`SELECT 1 WHERE EXISTS (SELECT 1 FROM club_billing cb WHERE cb.club_id = ${club} AND (cb.status = 'premium'
+                OR (cb.status IN ('cancelled', 'past_due') AND cb.ends_on >= (now() AT TIME ZONE 'Europe/Stockholm')::date)))`,
         sql`INSERT INTO club_licences AS l (team_id, club_id, tier, assigned_by, replaced_subscription)
             SELECT ${team}, ${club}, ${tier}, ${by}, ${replaced}::text
             WHERE EXISTS (SELECT 1 FROM teams WHERE id = ${team} AND club_id = ${club})
+              AND EXISTS (SELECT 1 FROM club_billing cb WHERE cb.club_id = ${club} AND (cb.status = 'premium'
+                OR (cb.status IN ('cancelled', 'past_due') AND cb.ends_on >= (now() AT TIME ZONE 'Europe/Stockholm')::date)))
               AND (SELECT count(*) FROM club_licences WHERE club_id = ${club} AND tier = ${tier} AND team_id <> ${team})
                 < coalesce((SELECT CASE WHEN ${tier} = 'premium_unlimited' THEN qty_unlimited ELSE qty_premium END FROM club_billing WHERE club_id = ${club}), 0)
             ON CONFLICT (team_id) DO UPDATE SET
@@ -712,8 +766,8 @@ function neonStore(url: string): ClubStore {
               replaced_subscription = coalesce(EXCLUDED.replaced_subscription, l.replaced_subscription)
             WHERE l.club_id = EXCLUDED.club_id
             RETURNING team_id`,
-      ]) as [unknown, unknown[], unknown[]];
-      return rows.length ? "ok" : inClub.length ? "full" : "not-in-club";
+      ]) as [unknown, unknown[], unknown[], unknown[]];
+      return rows.length ? "ok" : !inClub.length ? "not-in-club" : !running.length ? "not-running" : "full";
     },
     async unassign(club, team) {
       await init();
@@ -722,17 +776,21 @@ function neonStore(url: string): ClubStore {
     },
     async move(club, from, to, by, replaced = null) {
       await init();
-      const [, inClub, taken, rows] = await sql.transaction([
+      const [, inClub, taken, running, rows] = await sql.transaction([
         lock(club),
         sql`SELECT 1 FROM teams WHERE id = ${to} AND club_id = ${club}`,
         sql`SELECT 1 FROM club_licences WHERE team_id = ${to}`,
+        sql`SELECT 1 WHERE EXISTS (SELECT 1 FROM club_billing cb WHERE cb.club_id = ${club} AND (cb.status = 'premium'
+                OR (cb.status IN ('cancelled', 'past_due') AND cb.ends_on >= (now() AT TIME ZONE 'Europe/Stockholm')::date)))`,
         sql`UPDATE club_licences SET team_id = ${to}, assigned_by = ${by}, replaced_subscription = ${replaced}::text
             WHERE team_id = ${from} AND club_id = ${club}
               AND EXISTS (SELECT 1 FROM teams WHERE id = ${to} AND club_id = ${club})
               AND NOT EXISTS (SELECT 1 FROM club_licences WHERE team_id = ${to})
+              AND EXISTS (SELECT 1 FROM club_billing cb WHERE cb.club_id = ${club} AND (cb.status = 'premium'
+                OR (cb.status IN ('cancelled', 'past_due') AND cb.ends_on >= (now() AT TIME ZONE 'Europe/Stockholm')::date)))
             RETURNING team_id`,
-      ]) as [unknown, unknown[], unknown[], unknown[]];
-      return rows.length ? "ok" : !inClub.length ? "not-in-club" : taken.length ? "taken" : "missing";
+      ]) as [unknown, unknown[], unknown[], unknown[], unknown[]];
+      return rows.length ? "ok" : !inClub.length ? "not-in-club" : taken.length ? "taken" : !running.length ? "not-running" : "missing";
     },
   };
 }

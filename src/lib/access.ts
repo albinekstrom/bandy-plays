@@ -25,7 +25,7 @@
 
    A club licence (clubs.ts, #60): a team that one of its club's running licences is assigned
    to has Premium in that licence's tier, paid on the club's invoice (withClub). The
-   operator's running gift or trial still wins; otherwise the licence does, also over the
+   operator's running gift still wins; otherwise the licence does, over a trial and over the
    team's own subscription (which is cancelled when the licence is given: /klubb). */
 import "server-only";
 import { plans } from "./plans";
@@ -197,11 +197,11 @@ export function clubRunning(b: { status: string; ends: string | null } | null, t
   return !!b && STRIPE_STATUSES.includes(normalStatus(b.status)) && premiumOf({ status: b.status, ends: b.ends }, today).premium;
 }
 
-/** The team's Premium with its club licence (if any): the operator's running gift or trial
-    wins; else a licence whose club billing runs gives its tier (no notice: the club pays);
-    else the team's own. */
+/** The team's Premium with its club licence (if any): the operator's running gift wins; else
+    a licence whose club billing runs gives its tier (no notice: the club pays), also over a
+    trial; else the team's own. */
 export function withClub(own: Premium, lic: TeamLicence | null, today: string): Premium {
-  if (own.premium && (own.status === "gift" || own.status === "trial")) return own;
+  if (own.premium && own.status === "gift") return own;
   if (!lic || !clubRunning(lic.billing, today)) return own;
   return { ...own, premium: true, tier: lic.tier, notice: null, source: "club", club: lic.club };
 }

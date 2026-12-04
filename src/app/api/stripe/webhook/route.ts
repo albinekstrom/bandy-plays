@@ -4,7 +4,7 @@ import { plans, STRIPE_ACTOR } from "@/lib/plans";
 import { normalStatus, todayIn } from "@/lib/access";
 import { logSafely } from "@/lib/platformlog";
 import { usersReady } from "@/lib/users";
-import { clubChange, clubRefs, eventRefs, handled, parseEvent, stripeChange, verifySignature, webhookSecret } from "@/lib/stripe";
+import { clubChange, clubRefs, clubSubscriptionNow, eventRefs, handled, parseEvent, stripeChange, stripeConfig, verifySignature, webhookSecret } from "@/lib/stripe";
 import { clubs } from "@/lib/clubs";
 import { clubList } from "@/lib/platformdata";
 
@@ -19,7 +19,8 @@ import { clubList } from "@/lib/platformdata";
    A club's subscription (#60) is told apart first: the club whose stored subscription or
    customer the event names, else our metadata.club (for a completed Checkout Session that
    first). It gets the same claim, (created, id) order and price check (stripe.ts clubChange,
-   clubs.ts applyStripe), and never touches a team's own plan. */
+   clubs.ts applyStripe), and never touches a team's own plan. A completed club Checkout
+   fetches its subscription, so its licences are stored with it. */
 const MAX_BYTES = 512 * 1024;
 const answer = (body: Record<string, unknown>, status = 200) => NextResponse.json(body, { status });
 
@@ -46,7 +47,13 @@ export async function POST(req: Request) {
     const storedClub = await C.clubOfStripe(cr);
     const club = e.type === "checkout.session.completed" ? namedClub ?? storedClub : storedClub ?? namedClub;
     if (club) {
-      const change = clubChange(e, await C.billing(club), todayIn());
+      let change = clubChange(e, await C.billing(club), todayIn());
+      // a completed Checkout names the subscription but not its items: ask Stripe, so the
+      // licences are stored now (a failure answers 500 and Stripe retries)
+      const cfg = stripeConfig();
+      if (change && e.type === "checkout.session.completed" && change.subscription && cfg) {
+        change = { ...change, ...(await clubSubscriptionNow(cfg, change.subscription)) };
+      }
       const r = change ? await C.applyStripe(club, change) : { applied: false, dropped: [] as string[] };
       await P.finishEvent(e.id);
       await logSafely({

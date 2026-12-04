@@ -451,6 +451,9 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
   // the last one stays; replaced in one step
   assert.equal(await C.removeAdmin(X, "xa"), "last");
   assert.equal(await C.replaceAdmin(X, "xa", "cia", "t"), "not-allowed");
+  assert.deepEqual((await C.admins(X)).map(a => a.name), ["xa"]); // the refused one deleted nothing
+  assert.equal(await C.replaceAdmin(X, "xa", "xa", "t"), "not-allowed");
+  assert.equal(await C.replaceAdmin(X, "nobody", "xb", "t"), "missing");
   assert.equal(await C.replaceAdmin(X, "xa", "xb", "t"), "ok");
   assert.deepEqual((await C.admins(X)).map(a => a.name), ["xb"]);
   // a demoted account is no admin (checked on every read), and doesn't count for "the last"
@@ -510,6 +513,8 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
   await C.linkCustomer(X, "cus_x");
   await C.linkCustomer(X, "cus_other");
   assert.equal((await C.billing(X))!.customer, "cus_x");
+  // no running subscription: no licence is given (the SQL checks it too)
+  assert.equal(await C.assign(X, X1, "premium", "xb"), "not-running");
   assert.deepEqual(await C.applyStripe(X, ch(100, "evt_100", { plan: { status: "premium", ends: null }, subscription: "sub_x", qty: { premium: 2, premium_unlimited: 0 }, collection: "invoice" })), { applied: true, dropped: [] });
   assert.equal(await C.assign(X, X1, "premium", "xb"), "ok");
   assert.equal(await C.assign(X, X2, "premium_unlimited", "xb"), "full");
@@ -519,6 +524,10 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
   assert.equal(await C.assign(X, B, "premium", "xb"), "not-in-club");
   assert.equal(await C.move(X, X2, X1, "xb"), "taken");
   assert.equal(await C.move(X, X2, B, "xb"), "not-in-club");
+  // a subscription that has ended: nothing is given or moved
+  await pg.query(`UPDATE club_billing SET status = 'cancelled', ends_on = current_date - 1 WHERE club_id = '${X}'`);
+  assert.equal(await C.move(X, X2, X3, "xb", "sub_own"), "not-running");
+  await pg.query(`UPDATE club_billing SET status = 'premium', ends_on = NULL WHERE club_id = '${X}'`);
   assert.equal(await C.move(X, X2, X3, "xb", "sub_own"), "ok");
   assert.equal((await C.licenceOf(X3))?.replaced, "sub_own");
   assert.deepEqual((await C.licenceOf(X3))?.billing?.qty, { premium: 2, premium_unlimited: 0 });
@@ -532,8 +541,21 @@ test("pg: clubs (#60): init only adds; club admins are coaches of the club; requ
   assert.deepEqual((await C.licences(X)).map(l => l.team), [X1]);
   assert.deepEqual((await C.billing(X))!, {
     club: X, status: "premium", ends: null, qty: { premium: 1, premium_unlimited: 0 }, collection: "invoice",
-    customer: "cus_x", subscription: "sub_x", eventAt: 101, eventId: "evt_101",
+    customer: "cus_x", subscription: "sub_x", eventAt: 101, eventId: "evt_101", qtyAt: 101, qtyId: "evt_101", paidAt: null,
   });
+  // an event without quantities (an invoice, paid) moves only the status cursor: a
+  // later-arriving older event with quantities still sets them; paid_at is set once
+  assert.deepEqual(await C.applyStripe(X, ch(110, "evt_110", { paid: true })), { applied: true, dropped: [] });
+  const paidAt = (await C.billing(X))!.paidAt;
+  assert.ok(paidAt);
+  assert.deepEqual(await C.applyStripe(X, ch(105, "evt_105", { plan: { status: "basic", ends: null }, qty: { premium: 3, premium_unlimited: 0 }, collection: "card" })), { applied: true, dropped: [] });
+  let bx = (await C.billing(X))!;
+  assert.deepEqual([bx.status, bx.qty, bx.collection, bx.eventAt, bx.qtyAt], ["premium", { premium: 3, premium_unlimited: 0 }, "card", 110, 105]);
+  assert.deepEqual(await C.applyStripe(X, ch(104, "evt_104", { qty: { premium: 9, premium_unlimited: 0 } })), { applied: false, dropped: [] });
+  await C.applyStripe(X, ch(111, "evt_111", { paid: true }));
+  bx = (await C.billing(X))!;
+  assert.deepEqual([bx.qty.premium, bx.paidAt], [3, paidAt]);
+  await C.applyStripe(X, ch(112, "evt_112", { qty: { premium: 1, premium_unlimited: 0 }, collection: "invoice" }));
   assert.equal(await C.clubOfStripe({ customer: null, subscription: "sub_x" }), X);
   assert.equal(await C.clubOfStripe({ customer: "cus_x", subscription: "sub_unknown" }), X);
   assert.equal(await C.clubOfStripe({ customer: "cus_none", subscription: null }), null);

@@ -21,7 +21,7 @@ const COUNTRIES = ["SE", "NO", "FI", "DK"];
 
 /* The first purchase: licences per tier, and card (Stripe Checkout) or invoice (the details
    Stripe needs for it: name, address, the address invoices go to, the VAT number). */
-export function BuyForm({ unlimited, clubName }: { unlimited: boolean; clubName: string }) {
+export function BuyForm({ unlimited, clubName, cap }: { unlimited: boolean; clubName: string; cap: number | null }) {
   const t = useT();
   const C = t.club;
   const [pay, setPay] = useState<"card" | "invoice">("card");
@@ -38,7 +38,7 @@ export function BuyForm({ unlimited, clubName }: { unlimited: boolean; clubName:
           <label><input type="radio" name="pay" value="invoice" checked={pay === "invoice"} onChange={() => setPay("invoice")} />{C.payInvoice}</label>
         </div>
         {pay === "invoice" && <>
-          <p className="acc-note">{C.invoiceNote}</p>
+          <p className="acc-note">{C.invoiceNote}{cap !== null ? ` ${C.invoiceCap(cap)}` : ""}</p>
           <label>{C.orgName}<input name="org" className="field" defaultValue={clubName} maxLength={120} required autoComplete="organization" /></label>
           <label>{C.invoiceEmail}<input name="email" type="email" className="field" maxLength={254} required autoComplete="email" autoCapitalize="none" spellCheck={false} /></label>
           <label>{C.address}<input name="line1" className="field" maxLength={120} required autoComplete="address-line1" /></label>

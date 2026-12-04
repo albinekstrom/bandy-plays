@@ -398,7 +398,8 @@ export function clubChange(e: StripeEvent, billing: ClubBilling | null, today: s
       if (o.mode !== "subscription") return null;
       const paid = o.payment_status === "paid" || o.payment_status === "no_payment_required";
       next = paid ? { status: "premium", ends: null } : null;
-      break;
+      // the quantities are fetched from the subscription by the webhook (clubSubscriptionNow)
+      return { ...base, plan: next, qty: null, paid: o.payment_status === "paid" };
     }
     case "customer.subscription.created":
     case "customer.subscription.updated": {
@@ -428,7 +429,7 @@ export function clubChange(e: StripeEvent, billing: ClubBilling | null, today: s
     case "invoice.paid":
       if (!own) return null;
       next = plan.status === "past_due" ? { status: "premium", ends: null } : null;
-      break;
+      return { ...base, plan: next, qty: null, paid: true };
     default:
       return null;
   }
@@ -436,6 +437,15 @@ export function clubChange(e: StripeEvent, billing: ClubBilling | null, today: s
   // give nothing while the club's billing doesn't run, and come back if it is renewed)
   const qty = subEvent && e.type !== "customer.subscription.deleted" ? quantitiesOf(o, prices) : null;
   return { ...base, plan: next, qty };
+}
+
+/** A club subscription as Stripe has it now: its licences per tier and how it is paid (a
+    completed Checkout carries no items, so the webhook asks). */
+export async function clubSubscriptionNow(cfg: StripeConfig, subscription: string, prices: TierPrices = tierPrices()): Promise<{ qty: Quantities; collection: "card" | "invoice" | null }> {
+  const o = await call(`subscriptions/${encodeURIComponent(subscription)}`, null, cfg.secretKey);
+  if (!idOf(o.id)) throw new Error("stripe club subscription: not found");
+  const collection = o.collection_method === "send_invoice" ? "invoice" as const : o.collection_method === "charge_automatically" ? "card" as const : null;
+  return { qty: quantitiesOf(o, prices), collection };
 }
 
 /** The subscription items for `qty` licences: each tier's price with its quantity, and
@@ -487,7 +497,9 @@ export type InvoiceDetails = { name: string; email: string; line1: string; posta
 /** Payment by invoice: the club's billing details on its customer (name, the address
     invoices go to, the postal address, the VAT number as a tax id: eu_vat, Norway's no_vat), then the
     subscription with collection_method=send_invoice, 30 days to pay, automatic tax. Stripe
-    mails each invoice; the subscription is active at once (the webhook gives the licences). */
+    mails each invoice; the subscription is active at once (the webhook gives the licences).
+    One idempotency key per club and Stockholm day: two admins buying at once (or a double
+    submit) make one subscription; a second purchase that day with other numbers is refused. */
 export async function clubInvoiceSubscription(cfg: StripeConfig, o: { club: string; customer: string; qty: Quantities; details: InvoiceDetails; locale: "sv" | "en" }): Promise<string> {
   if (o.qty.premium_unlimited > 0 && !cfg.priceUnlimited) throw new Error("stripe club invoice: no unlimited price");
   const d = o.details;
@@ -516,7 +528,7 @@ export async function clubInvoiceSubscription(cfg: StripeConfig, o: { club: stri
     params[`items[${i}][price]`] = it.price;
     if (it.quantity) params[`items[${i}][quantity]`] = String(it.quantity);
   });
-  const id = str((await call("subscriptions", params, cfg.secretKey)).id);
+  const id = str((await call("subscriptions", params, cfg.secretKey, `lovtac-club-sub-${o.club}-${todayIn()}`)).id);
   if (!id) throw new Error("stripe club invoice: no subscription");
   return id;
 }

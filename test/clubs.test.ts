@@ -385,8 +385,13 @@ test("premium: a club licence gives its tier while the club's billing runs; the 
   const today = "2026-12-04";
   const own = A.premiumOf({ status: "trial", ends: "2026-12-20" }, today);
   const lic = { club: "c", tier: "premium_unlimited" as const, replaced: null, billing: { ...CL.emptyBilling("c"), status: "premium" } };
-  assert.equal(A.withClub(own, lic, today).source, undefined); // a running trial wins
-  assert.equal(A.withClub(A.premiumOf({ status: "trial", ends: "2026-12-01" }, today), lic, today).tier, "premium_unlimited"); // a trial that ran out doesn't
+  // a paid club licence wins over the operator's trial (running or not); his gift still wins
+  assert.deepEqual([A.withClub(own, lic, today).source, A.withClub(own, lic, today).tier], ["club", "premium_unlimited"]);
+  assert.equal(A.withClub(A.premiumOf({ status: "trial", ends: "2026-12-01" }, today), lic, today).tier, "premium_unlimited");
+  assert.equal(A.withClub(A.premiumOf({ status: "gift", ends: "2026-12-20" }, today), lic, today).source, undefined);
+  assert.equal(A.withClub(A.premiumOf({ status: "gift", ends: null }, today), lic, today).source, undefined);
+  // and with a club whose billing doesn't run, the trial stays
+  assert.equal(A.withClub(own, { ...lic, billing: { ...lic.billing, status: "basic" } }, today).status, "trial");
   assert.equal(A.withClub(A.premiumOf({ status: "past_due", ends: "2026-12-01" }, today), lic, today).notice, null); // no notice for the club's payment
   assert.equal(A.clubRunning({ status: "cancelled", ends: "2026-12-03" }, today), false);
   assert.equal(A.clubRunning({ status: "gift", ends: null }, today), false); // never an operator status on a club
@@ -431,27 +436,65 @@ function stubStripe(answer: (c: Call) => Response | null) {
 }
 const ok = (o: unknown) => new Response(JSON.stringify(o), { status: 200 });
 
-test("stripe: a team that pays for itself gets the licence and its own subscription ends with credit; if that fails, no licence", async () => {
+test("stripe: a takeover expires the team's checkouts and ends every live subscription with credit (also under a gift); if none can end, no licence; never while the club's subscription doesn't run", async () => {
   const C = CL.clubs();
   const T = (await import("../src/lib/i18n")).dictOf("sv");
   const T6 = (await u.createTeam({ name: "F10", clubId: CB })).id;
   const T7 = (await u.createTeam({ name: "F11", clubId: CB })).id;
-  await bill(CB, { premium: 3, premium_unlimited: 0 });
-  await P.plans().applyStripe(T6, { plan: { status: "premium", ends: null }, tier: "premium", customer: "cus_t6", subscription: "sub_t6", eventAt: 1, eventId: "evt_t6", reason: "test" });
-  await P.plans().applyStripe(T7, { plan: { status: "cancelled", ends: "2099-01-01" }, tier: "premium", customer: "cus_t7", subscription: "sub_t7", eventAt: 1, eventId: "evt_t7", reason: "test" });
-  const s = stubStripe(c => c.method === "DELETE" && c.path.startsWith("subscriptions/sub_t6") ? ok({ id: "sub_t6", status: "canceled" }) : null);
+  const T8 = (await u.createTeam({ name: "F9", clubId: CB })).id;
+  const T9 = (await u.createTeam({ name: "F8", clubId: CB })).id;
+  await bill(CB, { premium: 4, premium_unlimited: 0 });
+  const own = (team: string, status: "premium" | "cancelled", sub: string) => P.plans().applyStripe(team, { plan: { status, ends: status === "cancelled" ? "2099-01-01" : null }, tier: "premium", customer: "cus_" + sub, subscription: sub, eventAt: 1, eventId: "evt_" + sub, reason: "test" });
+  await own(T6, "premium", "sub_t6");
+  await own(T7, "cancelled", "sub_t7");
+  await own(T8, "premium", "sub_t8");
+  await P.plans().set(T8, { status: "gift", ends: "2099-01-01" }, "olof", "test"); // a gift on top of a running subscription
+  await own(T9, "premium", "sub_t9");
+  // Stripe: each customer's live subscriptions (T6 also an old ended one), an open checkout on T6's
+  const live: Record<string, { id: string; status: string }[]> = {
+    cus_sub_t6: [{ id: "sub_t6", status: "active" }, { id: "sub_t6_old", status: "canceled" }, { id: "sub_t6_b", status: "past_due" }],
+    cus_sub_t7: [{ id: "sub_t7", status: "active" }],
+    cus_sub_t8: [{ id: "sub_t8", status: "active" }],
+  };
+  const s = stubStripe(c => {
+    const m = /^subscriptions\?customer=([^&]+)/.exec(c.path);
+    if (c.method === "GET" && m) return ok({ data: live[m[1]] ?? [] });
+    if (c.method === "GET" && c.path.startsWith("checkout/sessions?customer=cus_sub_t6")) return ok({ data: [{ id: "cs_t6" }] });
+    if (c.method === "GET" && c.path.startsWith("checkout/sessions?")) return ok({ data: [] });
+    if (c.method === "POST" && c.path === "checkout/sessions/cs_t6/expire") return ok({ id: "cs_t6" });
+    if (c.method === "DELETE" && /^subscriptions\/sub_t(6|6_b|8)\?/.test(c.path)) return ok({ status: "canceled" });
+    return null; // sub_t7 can't be cancelled
+  });
   try {
     await asCoach("bo");
     assert.deepEqual(await act.giveLicence(null, form({ team: T6, tier: "premium" })), { ok: true, msg: T.club.ownCancelled });
-    assert.deepEqual(s.calls.map(c => `${c.method} ${c.path}`), ["DELETE subscriptions/sub_t6?prorate=true&invoice_now=true"]);
-    // what /premium tells the team's coaches: the club pays, and their own subscription was replaced
-    assert.deepEqual([(await C.licenceOf(T6))?.tier, (await C.licenceOf(T6))?.replaced], ["premium", "sub_t6"]);
+    assert.deepEqual(s.calls.map(c => `${c.method} ${c.path.replace(/\?.*/, "")}`), [
+      "GET subscriptions", "GET checkout/sessions", "POST checkout/sessions/cs_t6/expire",
+      "DELETE subscriptions/sub_t6", "DELETE subscriptions/sub_t6_b",
+    ]);
+    assert.ok(s.calls.filter(c => c.method === "DELETE").every(c => c.path.endsWith("?prorate=true&invoice_now=true")));
+    // what /premium tells the team's coaches: the club pays, and their own subscriptions were replaced
+    assert.deepEqual([(await C.licenceOf(T6))?.tier, (await C.licenceOf(T6))?.replaced], ["premium", "sub_t6,sub_t6_b"]);
     assert.equal((await A.teamPremium(T6)).source, "club");
-    // Stripe refuses the cancel: the licence is taken back
+    // a gift on top of a running subscription: that subscription ends too
+    s.calls.length = 0;
+    assert.deepEqual(await act.giveLicence(null, form({ team: T8, tier: "premium" })), { ok: true, msg: T.club.ownCancelled });
+    assert.ok(s.calls.some(c => c.method === "DELETE" && c.path.startsWith("subscriptions/sub_t8?")));
+    // Stripe refuses the only cancel: the licence is taken back
     assert.deepEqual(await act.giveLicence(null, form({ team: T7, tier: "premium" })), { ok: false, msg: T.club.ownCancelFailed });
     assert.equal(await C.licenceOf(T7), null);
     const log = await L.platformLog().query({ event: "club-licence" }, 10);
-    assert.ok(log.some(e => e.name === "bo" && e.detail?.team === T6 && e.detail?.ended === "sub_t6"));
+    assert.ok(log.some(e => e.name === "bo" && e.detail?.team === T6 && (e.detail?.ended as string[]).join() === "sub_t6,sub_t6_b"));
+    // the club's subscription has ended: nothing is given or moved, and nothing of the team's own is touched
+    await bill(CB, { premium: 4, premium_unlimited: 0 }, "basic");
+    s.calls.length = 0;
+    assert.deepEqual(await act.giveLicence(null, form({ team: T9, tier: "premium" })), { ok: false, msg: T.club.notRunning });
+    assert.deepEqual(await act.moveLicence(null, form({ team: T6, to: T9 })), { ok: false, msg: T.club.notRunning });
+    assert.deepEqual(s.calls, []);
+    assert.equal(await C.licenceOf(T9), null);
+    assert.equal(await C.assign(CB, T9, "premium", "bo"), "not-running"); // the store refuses it too
+    assert.equal(await C.move(CB, T6, T9, "bo"), "not-running");
+    await bill(CB, { premium: 4, premium_unlimited: 0 });
   } finally { s.restore(); }
 });
 
@@ -496,10 +539,14 @@ test("stripe: changing the numbers is one prorated update of the club's subscrip
     const inv = { premium: "2", unlimited: "1", pay: "invoice", org: "Fjärde BK", email: "Faktura@FjardeBK.se", line1: "Isvägen 1", postal: "12345", city: "Surte", country: "SE" };
     assert.deepEqual(await act.buyLicences(null, form({ ...inv, line1: "" })), { ok: false, msg: T.club.invoiceMissing });
     assert.deepEqual(await act.buyLicences(null, form({ ...inv, vat: "123" })), { ok: false, msg: T.club.vatInvalid });
+    // the first invoice is capped per tier until the club has paid once
+    assert.deepEqual(await act.buyLicences(null, form({ ...inv, premium: String(CL.FIRST_INVOICE_CAP + 1) })), { ok: false, msg: T.club.invoiceCap(CL.FIRST_INVOICE_CAP) });
     assert.equal(s2.calls.length, 0);
     assert.deepEqual(await act.buyLicences(null, form({ ...inv, vat: "se 8024-0000 0001" })), { ok: true, msg: T.club.invoiceStarted("faktura@fjardebk.se") });
     const byPath = (p: string) => s2.calls.find(c => c.method === "POST" && c.path === p)!;
     assert.equal(byPath("customers").idem, `lovtac-club-customer-${CD}`);
+    // one subscription per club and day, however many submit at once
+    assert.equal(byPath("subscriptions").idem, `lovtac-club-sub-${CD}-${A.todayIn()}`);
     assert.equal(byPath("customers").body["metadata[club]"], CD);
     assert.deepEqual(byPath("customers/cus_cd/tax_ids").body, { type: "eu_vat", value: "SE802400000001" });
     assert.equal(byPath("customers/cus_cd").body["address[postal_code]"], "12345");
@@ -519,6 +566,15 @@ test("stripe: changing the numbers is one prorated update of the club's subscrip
     assert.equal(cs.body["automatic_tax[enabled]"], "true");
     assert.equal(cs.body["tax_id_collection[enabled]"], "true");
     assert.equal(cs.body.client_reference_id, undefined); // never read as a team
+    // the unpaid invoice subscription: raising it is capped too, until an invoice is paid
+    const ch = { customer: "cus_cd", subscription: "sub_cd", reason: "test" };
+    await CL.clubs().applyStripe(CD, { ...ch, plan: { status: "premium", ends: null }, qty: { premium: 2, premium_unlimited: 1 }, collection: "invoice", eventAt: ++at, eventId: `evt_${at}` });
+    const big = form({ premium: String(CL.FIRST_INVOICE_CAP + 5), unlimited: "1" });
+    assert.deepEqual(await act.setQuantities(null, big), { ok: false, msg: T.club.invoiceCap(CL.FIRST_INVOICE_CAP) });
+    await CL.clubs().applyStripe(CD, { ...ch, plan: null, qty: null, collection: null, paid: true, eventAt: ++at, eventId: `evt_${at}` });
+    assert.deepEqual(await act.setQuantities(null, big), { ok: false, msg: T.club.failed }); // past the cap: on to Stripe (stubbed away)
+    // a second purchase while the stored subscription runs is refused before Stripe
+    assert.deepEqual(await act.buyLicences(null, form({ ...inv, vat: "" })), { ok: false, msg: T.club.hasSubscription });
   } finally { s2.restore(); }
 });
 
@@ -526,7 +582,10 @@ test("stripe: changing the numbers is one prorated update of the club's subscrip
 
 const sign = (body: string, t = Math.floor(Date.now() / 1000)) => `t=${t},v1=${createHmac("sha256", SECRET).update(`${t}.${body}`).digest("hex")}`;
 let n = 0;
-const event = (type: string, object: Record<string, unknown>, created = 1_900_000_000 + ++n) => ({ id: `evt_c${n}_${type.replace(/\W/g, "")}`, type, created, data: { object } });
+const event = (type: string, object: Record<string, unknown>, created?: number) => {
+  const k = ++n; // ids never repeat, whatever the time
+  return { id: `evt_c${k}_${type.replace(/\W/g, "")}`, type, created: created ?? 2_000_000_000 + k, data: { object } };
+};
 async function post(e: unknown) {
   const body = JSON.stringify(e);
   const r = await hook.POST(new Request("http://localhost:3000/api/stripe/webhook", { method: "POST", headers: { "content-type": "application/json", "stripe-signature": sign(body) }, body }));
@@ -544,13 +603,33 @@ test("webhook: a club's checkout, quantities, order, once; lowered → the newes
   const E1 = (await u.createTeam({ name: "E1", clubId: CE })).id;
   const E2 = (await u.createTeam({ name: "E2", clubId: CE })).id;
   const before = await P.plans().get(E1);
-  const done = event("checkout.session.completed", { mode: "subscription", payment_status: "paid", metadata: { club: CE }, customer: "cus_ce", subscription: "sub_ce" });
-  assert.deepEqual(await post(done), { status: 200, json: { ok: true } });
-  assert.deepEqual(await post(done), { status: 200, json: { duplicate: true } });
+  // a completed Checkout carries no items: the webhook asks Stripe for the subscription
+  let stripeUp = true;
+  const s = stubStripe(c => c.method === "GET" && c.path === "subscriptions/sub_ce" && stripeUp
+    ? ok({ id: "sub_ce", status: "active", collection_method: "charge_automatically", items: items(2, 0) }) : null);
+  const t0 = 1_950_000_000;
+  const done = event("checkout.session.completed", { mode: "subscription", payment_status: "paid", metadata: { club: CE }, customer: "cus_ce", subscription: "sub_ce" }, t0);
+  try {
+    // Stripe down: 500, the claim is given back, and Stripe's retry stores it
+    stripeUp = false;
+    assert.equal((await post(done)).status, 500);
+    stripeUp = true;
+    assert.deepEqual(await post(done), { status: 200, json: { ok: true } });
+    assert.deepEqual(await post(done), { status: 200, json: { duplicate: true } });
+  } finally { s.restore(); }
   let b = (await C.billing(CE))!;
-  assert.deepEqual([b.status, b.customer, b.subscription], ["premium", "cus_ce", "sub_ce"]);
+  assert.deepEqual([b.status, b.customer, b.subscription, b.qty, b.collection, !!b.paidAt], ["premium", "cus_ce", "sub_ce", { premium: 2, premium_unlimited: 0 }, "card", true]);
+  // the subscription's own created event, older than the Checkout, arriving late: the
+  // licences are already there and stay (it changes nothing)
+  await post(event("customer.subscription.created", { id: "sub_ce", customer: "cus_ce", status: "active", collection_method: "charge_automatically", items: items(7, 0) }, t0 - 1));
+  b = (await C.billing(CE))!;
+  assert.deepEqual([b.status, b.qty], ["premium", { premium: 2, premium_unlimited: 0 }]);
+  // an invoice (no items) never blocks a later-arriving, older update that carries them
+  await post(event("invoice.paid", { customer: "cus_ce", subscription: "sub_ce" }, t0 + 10));
+  await post(event("customer.subscription.updated", { id: "sub_ce", customer: "cus_ce", status: "active", items: items(3, 0) }, t0 + 5));
+  assert.equal((await C.billing(CE))!.qty.premium, 3);
+  await post(event("customer.subscription.updated", { id: "sub_ce", customer: "cus_ce", status: "active", items: items(2, 0) }, t0 + 11));
   // later events find the club by its subscription (no metadata needed)
-  await post(event("customer.subscription.created", { id: "sub_ce", customer: "cus_ce", status: "active", collection_method: "charge_automatically", items: items(2, 0) }));
   b = (await C.billing(CE))!;
   assert.deepEqual([b.qty, b.collection], [{ premium: 2, premium_unlimited: 0 }, "card"]);
   assert.equal(await C.assign(CE, E1, "premium", "x"), "ok");

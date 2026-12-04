@@ -30,7 +30,7 @@ export default async function PremiumPage({ searchParams }: PageProps<"/premium"
   const row = me ? await plans().get(me.team) : null;
   const lic = me ? await clubs().licenceOf(me.team) : null;
   const today = todayIn();
-  // a club's licence (#60) comes before the team's own plan, unless the operator's gift or trial runs
+  // a club's licence (#60) comes before the team's own plan, unless the operator's gift runs
   const now = withClub(premiumOf(row ?? DEFAULT_PLAN, today), lic, today);
   const club = now.source === "club" ? (await clubList()).find(c => c.id === now.club)?.name ?? "" : null;
   const fmt = new Intl.DateTimeFormat(intlTag(await locale()), { day: "numeric", month: "long", year: "numeric", timeZone: "UTC" });
